@@ -1,0 +1,78 @@
+import { print } from "std/io"
+import { basename, join, parent } from "std/path"
+import { canonical, createNew, ensureDir, exists, symlink } from "./os"
+import { validName } from "./project"
+
+const library = `export function greet(name: string): string {
+  return \`Hello, \${name}!\`
+}
+`
+const test = `import { greet } from "../src/lib"
+
+export function main(): void {
+  assert(greet("Gale") == "Hello, Gale!")
+}
+`
+const app = `import { print } from "std/io"
+import { args } from "std/process"
+import { greet } from "./lib"
+
+export function main(): void {
+  const names = args()
+  print(greet(names.length == 0 ? "Gale" : names.join(" ")))
+}
+`
+
+type File = { path: string, source: string }
+
+export function init(args: string[]): void throws string {
+  let directory: string | null = null
+  let requested: string | null = null
+  let lib = false
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (arg == "--lib") lib = true
+    else if (arg == "--name") {
+      i++
+      if (i >= args.length) throw "--name needs a value"
+      requested = args[i]
+    } else if (!arg.startsWith("-") && directory == null) directory = arg
+    else throw "unexpected init argument `" + arg + "`"
+  }
+  const path = directory ?? "."
+  try ensureDir(path)
+  const root = try canonical(path)
+  const name = requested ?? basename(root)
+  if (!validName(name)) throw "invalid package name; specify --name with letters, digits, '-' or '_'"
+  const kind = lib ? "lib" : "bin"
+  const entry = lib ? "src/lib.gl" : "src/main.gl"
+  const manifest = `[package]
+name = "${name}"
+version = "0.1.0"
+kind = "${kind}"
+entry = "${entry}"
+`
+  let files: File[] = [
+    { path: join(root, "gale.toml"), source: manifest },
+    { path: join(root, "src/lib.gl"), source: library },
+    { path: join(root, "tests/greet.gl"), source: test },
+  ]
+  if (!lib) files.push({ path: join(root, entry), source: app })
+  const ignore = join(root, ".gitignore")
+  if (!exists(ignore)) files.push({ path: ignore, source: "/.gale/\n" })
+
+  // Check the entire plan before creating any files. Never follow a source
+  // directory symlink, and keep an existing .gitignore exactly as it was.
+  for (const file of files) {
+    if (symlink(parent(file.path)) || symlink(file.path) || exists(file.path)) {
+      throw "refusing to overwrite " + file.path
+    }
+  }
+  try ensureDir(join(root, "src"))
+  try ensureDir(join(root, "tests"))
+  for (const file of files) {
+    if (symlink(parent(file.path))) throw "refusing to overwrite " + file.path
+    try createNew(file.path, file.source)
+  }
+  print("Created " + kind + " `" + name + "` in " + root)
+}

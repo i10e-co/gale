@@ -1,0 +1,56 @@
+import { route, router, Endpoint } from "std/rpc"
+import { openapi, typescript } from "std/rpcDocs"
+import { getString, getRaw } from "std/json"
+import { print } from "std/io"
+
+export function main(): void {
+  let save = route("users.save")
+  save.method = "PUT"
+  save.path = "/users/:id"
+  save.status = 201
+  save.description = "Save a \"user\""
+  save.tags = ["people"]
+  save.errors = [{ status: 409, code: "NAME", message: "Taken" }, { status: 409, code: "ID", message: "Duplicate" }]
+  save.mappings = [
+    { field: "user", source: "path", key: "id" },
+    { field: "dry", source: "query", key: "preview" },
+    { field: "token", source: "header", key: "X-Token" }
+  ]
+  const inputSchema = `{"type":"object","properties":{"user":{"type":"integer"},"token":{"type":"string"},"dry":{"type":"boolean"},"name":{"anyOf":[{"type":"string"},{"type":"null"}]}},"required":["user","token","dry","name"]}`
+  const outputSchema = `{"type":"object","properties":{"ids":{"type":"array","items":{"type":"integer"}}},"required":["ids"]}`
+  const ep: Endpoint = { route: save, inputSchema, outputSchema, streaming: false, invoke: (ctx, body) => panic("unexpected call") }
+  let watch = ep
+  watch.streaming = true
+  watch.route.name = "users.watch"
+  watch.route.method = "GET"
+  watch.route.status = 200
+  watch.inputSchema = `{"type":"object","properties":{"user":{"type":"integer"}},"required":["user"]}`
+  watch.route.mappings = [save.mappings[0]]
+  const api = router([ep, watch])
+  const spec = openapi(api)
+  const rpc = "/paths/~1rpc~1users.save/post"
+  const rest = "/paths/~1users~1{id}/put"
+  const stream = "/paths/~1users~1{id}/get"
+  const body = "/requestBody/content/application~1json/schema"
+  assert(getString(spec, "/openapi") == "3.1.0")
+  assert(getString(spec, rpc + "/description") == save.description)
+  assert(getString(spec, rpc + "/tags/0") == "people")
+  assert(getString(spec, rpc + body + "/properties/user/type") == "integer")
+  assert(getString(spec, rest + "/parameters/0/in") == "query")
+  assert(getString(spec, rest + "/parameters/1/name") == "X-Token")
+  assert(getString(spec, rest + "/parameters/2/name") == "id")
+  assert(getRaw(spec, rest + body + "/required") == `["name"]`)
+  assert(getRaw(spec, rest + body + "/properties/token") == "")
+  assert(getString(spec, rest + "/responses/201/content/application~1json/schema/properties/ids/type") == "array")
+  assert(getString(spec, rest + "/responses/409/content/application~1json/examples/fault1/value/code") == "ID")
+  assert(getRaw(spec, stream + "/requestBody") == "")
+  assert(getString(spec, stream + "/responses/200/content/text~1event-stream/x-event-data-schema/type") == "object")
+  const client = typescript(api)
+  assert(client.includes(`"users.save": { status: 409; code: "NAME"`))
+  assert(client.includes(`["users.save"]`))
+  assert(client.includes(`"name": string | null`))
+  assert(client.includes(`Promise<{ "ids": Array<number> }>`))
+  assert(client.includes(`subscribe<{ "ids": Array<number> }>("/rpc/users.watch"`))
+  print("ok")
+}
+// out: ok

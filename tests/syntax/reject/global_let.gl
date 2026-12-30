@@ -1,0 +1,2 @@
+// error: a top-level variable must be `const`
+let counter = 0

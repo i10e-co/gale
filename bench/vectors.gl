@@ -1,0 +1,24 @@
+// Small methods on structs.
+import { print } from "std/io"
+import { sqrt } from "std/math"
+
+type Vec = { x: float, y: float }
+
+impl Vec {
+  function add(self, o: Vec): Vec { return { x: self.x + o.x, y: self.y + o.y } }
+  function scale(self, k: float): Vec { return { x: self.x * k, y: self.y * k } }
+  function dot(self, o: Vec): float { return self.x * o.x + self.y * o.y }
+  function length(self): float { return sqrt(self.dot(self)) }
+}
+
+export function main(): void {
+  let p: Vec = { x: 0, y: 0 }
+  let v: Vec = { x: 1, y: 0.5 }
+  let total = 0.0
+  for (let i = 0; i < 20000000; i++) {
+    p = p.add(v.scale(0.001))
+    v = v.add({ x: -p.x * 0.0001, y: -p.y * 0.0001 })
+    total += p.length()
+  }
+  print(total)
+}

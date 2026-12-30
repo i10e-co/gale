@@ -1,0 +1,34 @@
+import { getRaw } from "std/json"
+import { Server } from "../src/server"
+import { contentLength } from "../src/transport"
+
+export function main(): void throws string {
+  assert(try contentLength("Content-Type: application/vscode-jsonrpc; charset=utf-8\r\ncontent-length: 42") == 42)
+  assert(catch (contentLength("Content-Length: -1")) { e => 0 } == 0)
+  assert(catch (contentLength("X-Other: 12")) { e => 0 } == 0)
+
+  let server = new Server("")
+  const early = try server.dispatch(`{"method":"shutdown","id":1}`)
+  assert(getRaw(early, "/error/code") == "-32002")
+  const init = try server.dispatch(`{"method":"initialize","id":"42","params":{}}`)
+  assert(getRaw(init, "/id") == `"42"`)
+  assert(getRaw(init, "/result/capabilities/completionProvider/triggerCharacters") == `["."]`)
+  assert(try server.dispatch(`{"method":"initialized","params":{}}`) == "")
+  assert(try server.dispatch(`{"method":"$/cancelRequest","params":{"id":7}}`) == "")
+  assert(try server.dispatch(`{"id":7,"result":null}`) == "")
+  const unknown = try server.dispatch(`{"id":2,"method":"textDocument/rename"}`)
+  assert(getRaw(unknown, "/error/code") == "-32601")
+  const invalid = try server.dispatch(`{"id":3,"method":"textDocument/hover","params":{"textDocument":{"uri":"untitled:1"}}}`)
+  assert(getRaw(invalid, "/error/code") == "-32602")
+  const badUri = try server.dispatch(`{"id":3,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":"file:///a%"}}}`)
+  assert(getRaw(badUri, "/error/code") == "-32602")
+  const badPosition = try server.dispatch(`{"id":3,"method":"textDocument/hover","params":{"textDocument":{"uri":"untitled:1"},"position":{"line":-1,"character":0}}}`)
+  assert(getRaw(badPosition, "/error/code") == "-32602")
+  const missing = try server.dispatch(`{"id":4,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":"untitled:1"}}}`)
+  assert(getRaw(missing, "/result") == "null")
+  assert(try server.dispatch(`{"method":"textDocument/didChange","params":{"textDocument":{"uri":"untitled:1"},"contentChanges":[]}}`) == "")
+  const done = try server.dispatch(`{"method":"shutdown","id":5}`)
+  assert(getRaw(done, "/result") == "null")
+  assert(try server.dispatch(`{"method":"exit"}`) == "")
+  assert(server.phase == "exited")
+}

@@ -1,0 +1,56 @@
+import { Request, Response } from "std/server"
+import { dispatch, Router } from "std/rpc"
+import { Channel, cancellationToken } from "std/task"
+import { api } from "./api"
+
+function call(app: Router, name: string, token: string, body: string, last: string): Response {
+  const request: Request = {
+    method: "POST", path: "/rpc/jobs." + name, query: "", body,
+    headers: ["Authorization: Bearer " + token, "Content-Type: application/json", "Last-Event-ID: " + last],
+    token: cancellationToken(), disconnected: () => false
+  }
+  return dispatch(app, request)
+}
+
+// Simulate a browser that disconnects immediately after one event.
+function readOne(response: Response): string {
+  assert(response.status == 200 && response.streaming)
+  const received = new Channel<string>()
+  response.run({ send: text => {
+    received.send(text)
+    return false
+  } })
+  return received.tryReceive() ?? ""
+}
+
+export function main(): void {
+  const app = api("a", "b")
+  assert(call(app, "watch", "invalid", "{}", "").status == 401)
+  assert(call(app, "start", "a", `{"title":"private","trusted":true}`, "").status == 400)
+  const first = readOne(call(app, "watch", "a", "{}", ""))
+  assert(first.includes("id: 0\n"))
+  assert(call(app, "start", "a", `{"title":"private"}`, "").status == 200)
+  assert(!readOne(call(app, "watch", "b", "{}", "")).includes("private"))
+  assert(call(app, "stop", "b", `{"id":1}`, "").status == 409)
+  const waiting = readOne(call(app, "watch", "a", "{}", "1"))
+  assert(waiting.includes("private") && waiting.includes("waiting") && waiting.includes("id: 2\n"))
+  assert(waiting.includes(`"action":"publish"`) && waiting.includes(`"agentId":1`))
+  const request = `{"id":1,"revision":2,"choice":"trust"}`
+  assert(call(app, "decide", "b", request, "").status == 409)
+  assert(call(app, "decide", "a", request, "").status == 200)
+  assert(call(app, "decide", "a", request, "").status == 409)
+  assert(call(app, "stop", "a", `{"id":1}`, "").status == 200)
+  assert(readOne(call(app, "watch", "a", "{}", "2")).includes("cancelled"))
+
+  assert(call(app, "open", "a", `{"name":"team"}`, "").status == 200)
+  const run = `{"sessionId":1,"title":"session report"}`
+  assert(call(app, "run", "b", run, "").status == 409)
+  assert(call(app, "run", "a", run, "").status == 200)
+  const close = `{"sessionId":1}`
+  assert(call(app, "close", "b", close, "").status == 409)
+  assert(!readOne(call(app, "watch", "b", "{}", "")).includes("team"))
+  assert(call(app, "close", "a", close, "").status == 200)
+  assert(call(app, "run", "a", run, "").status == 409)
+  const closed = readOne(call(app, "watch", "a", "{}", ""))
+  assert(closed.includes(`"closed":true`) && closed.includes("coordinator"))
+}

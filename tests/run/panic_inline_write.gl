@@ -1,0 +1,9 @@
+// panic: index -1 is out of range for length 3
+type Packet = extern "C" { bytes: u8[3] }
+function change(inout packet: Packet, index: int): void {
+  packet.bytes[index] = 42
+}
+export function main(): void {
+  let packet: Packet = { bytes: [1, 2, 3] }
+  change(&packet, -1)
+}

@@ -1,0 +1,23 @@
+// The running program.
+import { millis } from "std/time"
+
+export function clock(): int { return millis() }
+
+extern "C" {
+  function gale_executable_path(): string
+}
+
+// Canonical path of this program, independent of argv[0] and PATH.
+// Returns an empty string when the OS cannot resolve the executable.
+export function executablePath(): string {
+  unsafe { return gale_executable_path() }
+}
+
+export extern "intrinsic" {
+  // The command-line arguments, without the program name.
+  function args(): string[]
+  // Stops the program with an exit code.
+  function exit(code: int): never
+  // The value of an environment variable, or null.
+  function env(name: string): string | null
+}

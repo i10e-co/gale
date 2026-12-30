@@ -1,0 +1,8 @@
+[package]
+name = "syntax"
+description = "Gale source text to syntax tree: tokens, lexer, parser, error messages"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

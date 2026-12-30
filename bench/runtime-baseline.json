@@ -1,0 +1,998 @@
+{
+  "utc": "2026-12-14T01:13:00+00:00",
+  "gs_sha256": {
+    "native": "bc3cf9de81540defd7aac4ceb8921683b775ec3e38c9f57e4301f4ff5412ab50",
+    "llvm": "3d6e00185c7e5c8c6c79d8cc6d40360e2883657dad3eff93e0c4e0d74b9356ae"
+  },
+  "host": {
+    "cpu": "Apple M1",
+    "arch": "arm64",
+    "memory_bytes": 17179869184,
+    "macOS": "26.3.1",
+    "build": "25D771280a",
+    "sdk": "26.5",
+    "python": "3.13.7"
+  },
+  "protocol": {
+    "fixtures": "34761b1e92e0c647ce9ddf04def74f44f84a2694",
+    "wisp_tree_sha256": "50fe6954ce75464cf1bfd7065511b870f36aad83305fd188d5671310132a3ac7",
+    "runs": 7,
+    "flags": [
+      "build",
+      "--release",
+      "--backend",
+      "<backend>",
+      "-o",
+      "<exe>"
+    ],
+    "env": {
+      "PATH": "/usr/bin:/bin",
+      "MACOSX_DEPLOYMENT_TARGET": "11.0",
+      "NO_COLOR": "1",
+      "WISP_PROVIDER": "responses",
+      "WISP_MODEL": "test",
+      "WISP_BASE_URL": "http://127.0.0.1:1/v1",
+      "no_proxy": "*",
+      "GLRS_LEAKCHECK": "1"
+    },
+    "stdin_wisp": "--new: 64 x /memory add Phase zero\n/memory\n/context\n/reset\n/memory clear\nthen /exit",
+    "startup_ms": "spawn to exit: hello or wisp --new with /exit (fresh HOME)",
+    "sampling": "one warmup each; native then LLVM per repetition; wait4 RSS and rates include startup and shutdown",
+    "comparison": "flag median worse by >3 baseline MAD; higher units_per_s is better; repeat to confirm"
+  },
+  "contracts": {
+    "native": {
+      "arrays": 0,
+      "bytes": 0,
+      "closures": 0,
+      "command": 0,
+      "errors": 0,
+      "http_json": 0,
+      "http_loopback": 0,
+      "io_errors": 0,
+      "maps": 0,
+      "net": 0,
+      "numbers": 0,
+      "panic_cast": 101,
+      "panic_divide": 101,
+      "panic_handle": 101,
+      "panic_index": 101,
+      "panic_message": 101,
+      "panic_overflow": 101,
+      "pool": 0,
+      "recursion": 0,
+      "strings": 0,
+      "structs": 0,
+      "tasks": 0,
+      "unions": 0
+    },
+    "llvm": {
+      "arrays": 0,
+      "bytes": 0,
+      "closures": 0,
+      "command": 0,
+      "errors": 0,
+      "http_json": 0,
+      "http_loopback": 0,
+      "io_errors": 0,
+      "maps": 0,
+      "net": 0,
+      "numbers": 0,
+      "panic_cast": 101,
+      "panic_divide": 101,
+      "panic_handle": 101,
+      "panic_index": 101,
+      "panic_message": 101,
+      "panic_overflow": 101,
+      "pool": 0,
+      "recursion": 0,
+      "strings": 0,
+      "structs": 0,
+      "tasks": 0,
+      "unions": 0
+    }
+  },
+  "results": {
+    "native": {
+      "hello": {
+        "source": "docs/examples/01_hello.gl",
+        "unit": "launch",
+        "units": 1,
+        "link": {
+          "objects": [
+            "fixture.o"
+          ],
+          "archives_sha256": {
+            "libglrs_runtime.a": "f7ebab3693790303b417f4ed6cf9b991869931f8c8e29d111e10eb3372f2d889"
+          },
+          "object_imports": [
+            "_glrs_array_free",
+            "_glrs_array_release",
+            "_glrs_array_unique",
+            "_glrs_obj_free",
+            "_glrs_obj_release",
+            "_glrs_panic",
+            "_glrs_print",
+            "_glrs_sb_finish",
+            "_glrs_sb_i64",
+            "_glrs_sb_new",
+            "_glrs_sb_str",
+            "_glrs_str_free",
+            "_glrs_str_release"
+          ],
+          "dylibs": [
+            "/usr/lib/libSystem.B.dylib",
+            "/usr/lib/libiconv.2.dylib"
+          ],
+          "defined_glrs_names": 14
+        },
+        "metrics": {
+          "build_ms": {
+            "median": 95.8223,
+            "mad": 4.7251,
+            "samples": [
+              91.0972,
+              90.3702,
+              90.3375,
+              97.1492,
+              95.8223,
+              97.9827,
+              107.7735
+            ]
+          },
+          "executable_bytes": {
+            "median": 477976,
+            "mad": 0,
+            "samples": [
+              477976,
+              477976,
+              477976,
+              477976,
+              477976,
+              477976,
+              477976
+            ]
+          },
+          "peak_rss_bytes": {
+            "median": 1441792,
+            "mad": 0,
+            "samples": [
+              1441792,
+              1441792,
+              1441792,
+              1441792,
+              1441792,
+              1441792,
+              1441792
+            ]
+          },
+          "units_per_s": {
+            "median": 550.3326,
+            "mad": 15.7986,
+            "samples": [
+              566.1312,
+              530.9265,
+              590.3334,
+              550.3326,
+              556.4186,
+              526.9284,
+              548.1579
+            ]
+          },
+          "startup_ms": {
+            "median": 1.8171,
+            "mad": 0.0507,
+            "samples": [
+              1.7664,
+              1.8835,
+              1.694,
+              1.8171,
+              1.7972,
+              1.8978,
+              1.8243
+            ]
+          }
+        }
+      },
+      "strings": {
+        "source": "bench/strings.gl",
+        "unit": "items",
+        "units": 400000,
+        "link": {
+          "objects": [
+            "fixture.o"
+          ],
+          "archives_sha256": {
+            "libglrs_runtime.a": "f7ebab3693790303b417f4ed6cf9b991869931f8c8e29d111e10eb3372f2d889"
+          },
+          "object_imports": [
+            "_glrs_array_free",
+            "_glrs_array_new",
+            "_glrs_array_push_slot",
+            "_glrs_array_release",
+            "_glrs_array_unique",
+            "_glrs_obj_free",
+            "_glrs_obj_release",
+            "_glrs_panic",
+            "_glrs_print",
+            "_glrs_sb_finish",
+            "_glrs_sb_i64",
+            "_glrs_sb_new",
+            "_glrs_sb_str",
+            "_glrs_str_append",
+            "_glrs_str_free",
+            "_glrs_str_release",
+            "_glrs_str_split",
+            "_glrs_str_starts_with"
+          ],
+          "dylibs": [
+            "/usr/lib/libSystem.B.dylib",
+            "/usr/lib/libiconv.2.dylib"
+          ],
+          "defined_glrs_names": 20
+        },
+        "metrics": {
+          "build_ms": {
+            "median": 94.2573,
+            "mad": 0.4584,
+            "samples": [
+              93.1647,
+              94.2932,
+              93.2392,
+              95.3701,
+              94.2573,
+              94.4615,
+              93.7989
+            ]
+          },
+          "executable_bytes": {
+            "median": 478936,
+            "mad": 0,
+            "samples": [
+              478936,
+              478936,
+              478936,
+              478936,
+              478936,
+              478936,
+              478936
+            ]
+          },
+          "peak_rss_bytes": {
+            "median": 2064384,
+            "mad": 16384,
+            "samples": [
+              2064384,
+              2064384,
+              2080768,
+              2080768,
+              2048000,
+              2048000,
+              2080768
+            ]
+          },
+          "units_per_s": {
+            "median": 2619800.6168,
+            "mad": 13649.4662,
+            "samples": [
+              2633450.083,
+              2628133.119,
+              2629368.3578,
+              2619800.6168,
+              2492056.5697,
+              2535846.5686,
+              2441808.0216
+            ]
+          }
+        }
+      },
+      "wordcount": {
+        "source": "bench/wordcount.gl",
+        "unit": "words",
+        "units": 2000000,
+        "link": {
+          "objects": [
+            "fixture.o"
+          ],
+          "archives_sha256": {
+            "libglrs_runtime.a": "f7ebab3693790303b417f4ed6cf9b991869931f8c8e29d111e10eb3372f2d889"
+          },
+          "object_imports": [
+            "_glrs_array_free",
+            "_glrs_array_new",
+            "_glrs_array_push_slot",
+            "_glrs_array_release",
+            "_glrs_array_unique",
+            "_glrs_index_fail",
+            "_glrs_obj_free",
+            "_glrs_obj_release",
+            "_glrs_panic",
+            "_glrs_print",
+            "_glrs_sb_finish",
+            "_glrs_sb_i64",
+            "_glrs_sb_new",
+            "_glrs_sb_str",
+            "_glrs_str_eq",
+            "_glrs_str_free",
+            "_glrs_str_hash",
+            "_glrs_str_release"
+          ],
+          "dylibs": [
+            "/usr/lib/libSystem.B.dylib",
+            "/usr/lib/libiconv.2.dylib"
+          ],
+          "defined_glrs_names": 19
+        },
+        "metrics": {
+          "build_ms": {
+            "median": 111.0602,
+            "mad": 1.8378,
+            "samples": [
+              118.963,
+              112.4473,
+              110.1724,
+              111.0602,
+              109.2224,
+              109.0413,
+              113.1189
+            ]
+          },
+          "executable_bytes": {
+            "median": 497928,
+            "mad": 0,
+            "samples": [
+              497928,
+              497928,
+              497928,
+              497928,
+              497928,
+              497928,
+              497928
+            ]
+          },
+          "peak_rss_bytes": {
+            "median": 1753088,
+            "mad": 0,
+            "samples": [
+              1769472,
+              1769472,
+              1753088,
+              1785856,
+              1753088,
+              1753088,
+              1753088
+            ]
+          },
+          "units_per_s": {
+            "median": 4931567.8265,
+            "mad": 20911.5819,
+            "samples": [
+              4835718.0604,
+              4939822.1602,
+              4910656.2446,
+              4952811.0649,
+              4796262.7559,
+              4950962.7807,
+              4931567.8265
+            ]
+          }
+        }
+      },
+      "wisp": {
+        "source": "native/wisp.gl",
+        "unit": "commands",
+        "units": 320,
+        "link": {
+          "objects": [
+            "wisp.o"
+          ],
+          "archives_sha256": {
+            "libglrs_runtime.a": "f7ebab3693790303b417f4ed6cf9b991869931f8c8e29d111e10eb3372f2d889"
+          },
+          "object_imports": [
+            "_glrs_args",
+            "_glrs_array_clear",
+            "_glrs_array_free",
+            "_glrs_array_insert_slot",
+            "_glrs_array_new",
+            "_glrs_array_push_slot",
+            "_glrs_array_release",
+            "_glrs_array_remove_at",
+            "_glrs_array_slice",
+            "_glrs_array_unique",
+            "_glrs_byte",
+            "_glrs_cancel_new",
+            "_glrs_cancel_request",
+            "_glrs_cancel_requested",
+            "_glrs_channel_new",
+            "_glrs_channel_receive",
+            "_glrs_channel_send",
+            "_glrs_clock",
+            "_glrs_command_run_cancellable",
+            "_glrs_env",
+            "_glrs_exit",
+            "_glrs_fs_atomic",
+            "_glrs_fs_chdir",
+            "_glrs_fs_cwd",
+            "_glrs_fs_list",
+            "_glrs_fs_lock",
+            "_glrs_fs_mkdirs",
+            "_glrs_fs_modified",
+            "_glrs_fs_read",
+            "_glrs_fs_remove",
+            "_glrs_fs_uuid",
+            "_glrs_http_send_cancellable",
+            "_glrs_index_fail",
+            "_glrs_json_quote",
+            "_glrs_json_string",
+            "_glrs_mutex_data",
+            "_glrs_mutex_lock",
+            "_glrs_mutex_new",
+            "_glrs_mutex_unlock",
+            "_glrs_obj_free",
+            "_glrs_obj_new",
+            "_glrs_obj_release",
+            "_glrs_panic",
+            "_glrs_parse_float",
+            "_glrs_parse_int",
+            "_glrs_print",
+            "_glrs_read_line",
+            "_glrs_sb_f64",
+            "_glrs_sb_finish",
+            "_glrs_sb_i64",
+            "_glrs_sb_new",
+            "_glrs_sb_str",
+            "_glrs_sleep",
+            "_glrs_spawn",
+            "_glrs_str_append",
+            "_glrs_str_byte_at",
+            "_glrs_str_char_at",
+            "_glrs_str_chars",
+            "_glrs_str_cmp",
+            "_glrs_str_concat",
+            "_glrs_str_ends_with",
+            "_glrs_str_eq",
+            "_glrs_str_free",
+            "_glrs_str_hash",
+            "_glrs_str_includes",
+            "_glrs_str_index_of",
+            "_glrs_str_lower",
+            "_glrs_str_new",
+            "_glrs_str_release",
+            "_glrs_str_repeat",
+            "_glrs_str_replace_all",
+            "_glrs_str_slice",
+            "_glrs_str_split",
+            "_glrs_str_starts_with",
+            "_glrs_str_trim",
+            "_glrs_term_discard_pending",
+            "_glrs_term_interactive",
+            "_glrs_term_plain",
+            "_glrs_term_raw",
+            "_glrs_term_read_byte",
+            "_glrs_term_session",
+            "_glrs_term_size",
+            "_glrs_term_width",
+            "_glrs_term_write"
+          ],
+          "dylibs": [
+            "/usr/lib/libSystem.B.dylib",
+            "/usr/lib/libcurl.4.dylib",
+            "/usr/lib/libiconv.2.dylib"
+          ],
+          "defined_glrs_names": 85
+        },
+        "metrics": {
+          "build_ms": {
+            "median": 1372.036,
+            "mad": 4.1479,
+            "samples": [
+              1377.0014,
+              1411.5592,
+              1368.4633,
+              1371.9064,
+              1367.8881,
+              1388.493,
+              1372.036
+            ]
+          },
+          "executable_bytes": {
+            "median": 1151176,
+            "mad": 0,
+            "samples": [
+              1151176,
+              1151176,
+              1151176,
+              1151176,
+              1151176,
+              1151176,
+              1151176
+            ]
+          },
+          "peak_rss_bytes": {
+            "median": 6471680,
+            "mad": 16384,
+            "samples": [
+              6471680,
+              6438912,
+              6471680,
+              6422528,
+              6438912,
+              6471680,
+              6488064
+            ]
+          },
+          "units_per_s": {
+            "median": 5647.3911,
+            "mad": 151.2105,
+            "samples": [
+              5550.8536,
+              6010.7819,
+              5571.1801,
+              5647.3911,
+              5893.9187,
+              6143.8919,
+              5496.1806
+            ]
+          },
+          "startup_ms": {
+            "median": 5.7975,
+            "mad": 0.1482,
+            "samples": [
+              5.7016,
+              5.8189,
+              5.9504,
+              5.5324,
+              5.7975,
+              5.61,
+              5.9457
+            ]
+          }
+        }
+      }
+    },
+    "llvm": {
+      "hello": {
+        "source": "docs/examples/01_hello.gl",
+        "unit": "launch",
+        "units": 1,
+        "link": {
+          "objects": [
+            "fixture.o"
+          ],
+          "archives_sha256": {
+            "libglrs_runtime.a": "f7ebab3693790303b417f4ed6cf9b991869931f8c8e29d111e10eb3372f2d889"
+          },
+          "object_imports": [
+            "_glrs_print",
+            "_glrs_retain",
+            "_glrs_sb_finish",
+            "_glrs_sb_i64",
+            "_glrs_sb_new",
+            "_glrs_sb_str",
+            "_glrs_str_release"
+          ],
+          "dylibs": [
+            "/usr/lib/libSystem.B.dylib",
+            "/usr/lib/libiconv.2.dylib"
+          ],
+          "defined_glrs_names": 9
+        },
+        "metrics": {
+          "build_ms": {
+            "median": 72.6534,
+            "mad": 0.8857,
+            "samples": [
+              74.2911,
+              72.1835,
+              72.0092,
+              71.7677,
+              72.6534,
+              75.0101,
+              77.8699
+            ]
+          },
+          "executable_bytes": {
+            "median": 477160,
+            "mad": 0,
+            "samples": [
+              477160,
+              477160,
+              477160,
+              477160,
+              477160,
+              477160,
+              477160
+            ]
+          },
+          "peak_rss_bytes": {
+            "median": 1441792,
+            "mad": 0,
+            "samples": [
+              1441792,
+              1441792,
+              1441792,
+              1441792,
+              1441792,
+              1441792,
+              1441792
+            ]
+          },
+          "units_per_s": {
+            "median": 557.6467,
+            "mad": 26.4228,
+            "samples": [
+              584.0695,
+              508.6687,
+              580.5374,
+              573.0797,
+              557.6467,
+              510.671,
+              508.9059
+            ]
+          },
+          "startup_ms": {
+            "median": 1.7933,
+            "mad": 0.0812,
+            "samples": [
+              1.7121,
+              1.9659,
+              1.7225,
+              1.745,
+              1.7933,
+              1.9582,
+              1.965
+            ]
+          }
+        }
+      },
+      "strings": {
+        "source": "bench/strings.gl",
+        "unit": "items",
+        "units": 400000,
+        "link": {
+          "objects": [
+            "fixture.o"
+          ],
+          "archives_sha256": {
+            "libglrs_runtime.a": "f7ebab3693790303b417f4ed6cf9b991869931f8c8e29d111e10eb3372f2d889"
+          },
+          "object_imports": [
+            "_glrs_array_new",
+            "_glrs_array_push_slot",
+            "_glrs_array_release",
+            "_glrs_index_fail",
+            "_glrs_panic",
+            "_glrs_print",
+            "_glrs_retain",
+            "_glrs_sb_finish",
+            "_glrs_sb_i64",
+            "_glrs_sb_new",
+            "_glrs_sb_str",
+            "_glrs_str_concat",
+            "_glrs_str_release",
+            "_glrs_str_split",
+            "_glrs_str_starts_with"
+          ],
+          "dylibs": [
+            "/usr/lib/libSystem.B.dylib",
+            "/usr/lib/libiconv.2.dylib"
+          ],
+          "defined_glrs_names": 18
+        },
+        "metrics": {
+          "build_ms": {
+            "median": 79.1365,
+            "mad": 0.2244,
+            "samples": [
+              79.2554,
+              79.4049,
+              79.1365,
+              78.956,
+              80.7575,
+              77.9086,
+              78.9121
+            ]
+          },
+          "executable_bytes": {
+            "median": 479096,
+            "mad": 0,
+            "samples": [
+              479096,
+              479096,
+              479096,
+              479096,
+              479096,
+              479096,
+              479096
+            ]
+          },
+          "peak_rss_bytes": {
+            "median": 2506752,
+            "mad": 32768,
+            "samples": [
+              2490368,
+              2686976,
+              2473984,
+              2654208,
+              2686976,
+              2506752,
+              2473984
+            ]
+          },
+          "units_per_s": {
+            "median": 1201322.2028,
+            "mad": 8777.8387,
+            "samples": [
+              1236924.5173,
+              1234557.2627,
+              1233162.9898,
+              1196271.671,
+              1192544.3641,
+              1201322.2028,
+              1199433.5675
+            ]
+          }
+        }
+      },
+      "wordcount": {
+        "source": "bench/wordcount.gl",
+        "unit": "words",
+        "units": 2000000,
+        "link": {
+          "objects": [
+            "fixture.o"
+          ],
+          "archives_sha256": {
+            "libglrs_runtime.a": "f7ebab3693790303b417f4ed6cf9b991869931f8c8e29d111e10eb3372f2d889"
+          },
+          "object_imports": [
+            "_glrs_array_new",
+            "_glrs_array_push_slot",
+            "_glrs_array_release",
+            "_glrs_array_unique",
+            "_glrs_index_fail",
+            "_glrs_panic",
+            "_glrs_print",
+            "_glrs_retain",
+            "_glrs_sb_finish",
+            "_glrs_sb_i64",
+            "_glrs_sb_new",
+            "_glrs_sb_str",
+            "_glrs_str_eq",
+            "_glrs_str_hash",
+            "_glrs_str_release"
+          ],
+          "dylibs": [
+            "/usr/lib/libSystem.B.dylib",
+            "/usr/lib/libiconv.2.dylib"
+          ],
+          "defined_glrs_names": 16
+        },
+        "metrics": {
+          "build_ms": {
+            "median": 94.2853,
+            "mad": 0.8448,
+            "samples": [
+              100.0923,
+              94.5673,
+              98.8595,
+              94.2853,
+              93.4405,
+              93.4458,
+              93.0458
+            ]
+          },
+          "executable_bytes": {
+            "median": 495448,
+            "mad": 0,
+            "samples": [
+              495448,
+              495448,
+              495448,
+              495448,
+              495448,
+              495448,
+              495448
+            ]
+          },
+          "peak_rss_bytes": {
+            "median": 1769472,
+            "mad": 16384,
+            "samples": [
+              1769472,
+              1769472,
+              1753088,
+              1802240,
+              1785856,
+              1753088,
+              1769472
+            ]
+          },
+          "units_per_s": {
+            "median": 2970191.3438,
+            "mad": 1724.0586,
+            "samples": [
+              2970191.3438,
+              2970084.0144,
+              2973130.3331,
+              2973645.5091,
+              2948270.2038,
+              2968485.2647,
+              2971915.4024
+            ]
+          }
+        }
+      },
+      "wisp": {
+        "source": "native/wisp.gl",
+        "unit": "commands",
+        "units": 320,
+        "link": {
+          "objects": [
+            "wisp.o"
+          ],
+          "archives_sha256": {
+            "libglrs_runtime.a": "f7ebab3693790303b417f4ed6cf9b991869931f8c8e29d111e10eb3372f2d889"
+          },
+          "object_imports": [
+            "_glrs_args",
+            "_glrs_array_clear",
+            "_glrs_array_insert_slot",
+            "_glrs_array_new",
+            "_glrs_array_push_slot",
+            "_glrs_array_release",
+            "_glrs_array_remove_at",
+            "_glrs_array_slice",
+            "_glrs_array_unique",
+            "_glrs_byte",
+            "_glrs_cancel_new",
+            "_glrs_cancel_request",
+            "_glrs_cancel_requested",
+            "_glrs_channel_new",
+            "_glrs_channel_receive",
+            "_glrs_channel_send",
+            "_glrs_clock",
+            "_glrs_command_run_cancellable",
+            "_glrs_env",
+            "_glrs_exit",
+            "_glrs_fs_atomic",
+            "_glrs_fs_chdir",
+            "_glrs_fs_cwd",
+            "_glrs_fs_list",
+            "_glrs_fs_lock",
+            "_glrs_fs_mkdirs",
+            "_glrs_fs_modified",
+            "_glrs_fs_read",
+            "_glrs_fs_remove",
+            "_glrs_fs_uuid",
+            "_glrs_http_send_cancellable",
+            "_glrs_index_fail",
+            "_glrs_json_quote",
+            "_glrs_json_string",
+            "_glrs_mutex_data",
+            "_glrs_mutex_lock",
+            "_glrs_mutex_new",
+            "_glrs_mutex_unlock",
+            "_glrs_obj_new",
+            "_glrs_obj_release",
+            "_glrs_panic",
+            "_glrs_parse_float",
+            "_glrs_parse_int",
+            "_glrs_print",
+            "_glrs_read_line",
+            "_glrs_retain",
+            "_glrs_sb_f64",
+            "_glrs_sb_finish",
+            "_glrs_sb_i64",
+            "_glrs_sb_new",
+            "_glrs_sb_str",
+            "_glrs_sleep",
+            "_glrs_spawn",
+            "_glrs_str_byte_at",
+            "_glrs_str_char_at",
+            "_glrs_str_chars",
+            "_glrs_str_cmp",
+            "_glrs_str_concat",
+            "_glrs_str_ends_with",
+            "_glrs_str_eq",
+            "_glrs_str_hash",
+            "_glrs_str_includes",
+            "_glrs_str_index_of",
+            "_glrs_str_lower",
+            "_glrs_str_new",
+            "_glrs_str_release",
+            "_glrs_str_repeat",
+            "_glrs_str_replace_all",
+            "_glrs_str_slice",
+            "_glrs_str_split",
+            "_glrs_str_starts_with",
+            "_glrs_str_trim",
+            "_glrs_term_discard_pending",
+            "_glrs_term_interactive",
+            "_glrs_term_plain",
+            "_glrs_term_raw",
+            "_glrs_term_read_byte",
+            "_glrs_term_session",
+            "_glrs_term_size",
+            "_glrs_term_width",
+            "_glrs_term_write"
+          ],
+          "dylibs": [
+            "/usr/lib/libSystem.B.dylib",
+            "/usr/lib/libcurl.4.dylib",
+            "/usr/lib/libiconv.2.dylib"
+          ],
+          "defined_glrs_names": 82
+        },
+        "metrics": {
+          "build_ms": {
+            "median": 1176.2639,
+            "mad": 7.9715,
+            "samples": [
+              1170.7836,
+              1197.5936,
+              1195.9385,
+              1170.4886,
+              1164.4256,
+              1176.2639,
+              1184.2354
+            ]
+          },
+          "executable_bytes": {
+            "median": 987112,
+            "mad": 0,
+            "samples": [
+              987112,
+              987112,
+              987112,
+              987112,
+              987112,
+              987112,
+              987112
+            ]
+          },
+          "peak_rss_bytes": {
+            "median": 6553600,
+            "mad": 0,
+            "samples": [
+              6553600,
+              6488064,
+              6504448,
+              6537216,
+              6553600,
+              6553600,
+              6553600
+            ]
+          },
+          "units_per_s": {
+            "median": 5720.5596,
+            "mad": 160.749,
+            "samples": [
+              5720.5596,
+              5551.5557,
+              5851.8522,
+              5559.8106,
+              6182.659,
+              5598.5735,
+              6122.1367
+            ]
+          },
+          "startup_ms": {
+            "median": 5.6872,
+            "mad": 0.0489,
+            "samples": [
+              5.6649,
+              5.8824,
+              5.7335,
+              5.6872,
+              5.6383,
+              5.8714,
+              5.6
+            ]
+          }
+        }
+      }
+    }
+  }
+}

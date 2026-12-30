@@ -1,0 +1,144 @@
+// Binary-safe static files. Build the map once, before starting the server.
+import { Request, Response, response, header } from "std/server"
+import { fromBytes } from "std/bytes"
+import { join, basename } from "std/path"
+import { linkMode, readOptional } from "std/fs"
+
+export type Asset = { path: string, mime: string, body: string, etag: string }
+
+export function mimeType(path: string): string {
+  const name = basename(path).toLowerCase()
+  if (name.endsWith(".html") || name.endsWith(".htm")) return "text/html; charset=utf-8"
+  if (name.endsWith(".css")) return "text/css; charset=utf-8"
+  if (name.endsWith(".js") || name.endsWith(".mjs")) return "text/javascript; charset=utf-8"
+  if (name.endsWith(".json") || name.endsWith(".map")) return "application/json"
+  if (name.endsWith(".webmanifest")) return "application/manifest+json"
+  if (name.endsWith(".txt")) return "text/plain; charset=utf-8"
+  if (name.endsWith(".wasm")) return "application/wasm"
+  if (name.endsWith(".svg")) return "image/svg+xml"
+  if (name.endsWith(".png")) return "image/png"
+  if (name.endsWith(".jpg") || name.endsWith(".jpeg")) return "image/jpeg"
+  if (name.endsWith(".gif")) return "image/gif"
+  if (name.endsWith(".webp")) return "image/webp"
+  if (name.endsWith(".avif")) return "image/avif"
+  if (name.endsWith(".ico")) return "image/vnd.microsoft.icon"
+  if (name.endsWith(".woff2")) return "font/woff2"
+  if (name.endsWith(".woff")) return "font/woff"
+  if (name.endsWith(".ttf")) return "font/ttf"
+  if (name.endsWith(".otf")) return "font/otf"
+  if (name.endsWith(".pdf")) return "application/pdf"
+  return "application/octet-stream"
+}
+
+export function asset(path: string, body: string): Asset {
+  const etag = `W/"${body.length}-${hashOf(body)}"`
+  return { path, mime: mimeType(path), body, etag }
+}
+
+function digit(b: int): int {
+  if (b >= 48 && b <= 57) return b - 48
+  if (b >= 97 && b <= 102) return b - 87
+  if (b >= 65 && b <= 70) return b - 55
+  return -1
+}
+
+function pair(data: string, i: int): int {
+  const high = digit(int(data.byteAt(i)))
+  const low = digit(int(data.byteAt(i + 1)))
+  if (high < 0 || low < 0) return -1
+  return high * 16 + low
+}
+
+function unhex(data: string): string {
+  assert(data.length % 2 == 0)
+  let bytes: u8[] = []
+  for (let i = 0; i < data.length; i += 2) {
+    const b = pair(data, i)
+    assert(b >= 0)
+    bytes.push(u8(b))
+  }
+  return fromBytes(bytes)
+}
+
+// For generated modules only. Input consists of trusted hex literals.
+export function addEmbedded(inout files: Map<string, Asset>, key: string, data: string): void {
+  const path = unhex(key)
+  files.set(path, asset(path, unhex(data)))
+}
+
+// Validate before fallback or filesystem access. Decode exactly once, never
+// treating an escaped slash as a directory boundary.
+function keyFor(path: string): string {
+  if (!path.startsWith("/")) return ""
+  let bytes: u8[] = []
+  for (let i = 0; i < path.length; i++) {
+    let b = int(path.byteAt(i))
+    if (b == 63) break
+    if (b == 37) {
+      if (i + 2 >= path.length) return ""
+      b = pair(path, i + 1)
+      if (b == 47) return ""
+      i += 2
+    }
+    if (b <= 0 || b == 92) return ""
+    bytes.push(u8(b))
+  }
+  const key = fromBytes(bytes)
+  if (key.includes("/.") || key.includes("//")) return ""
+  return key.endsWith("/") ? key + "index.html" : key
+}
+
+export function findAsset(assets: Map<string, Asset>, path: string): Asset | null {
+  const key = keyFor(path)
+  if (key == "") return null
+  return assets.get(key)
+}
+
+function matches(request: Request, tag: string): bool {
+  for (const field of header(request, "If-None-Match").split(",")) {
+    const value = field.trim()
+    if (value == "*" || value == tag || "W/" + value == tag) return true
+  }
+  return false
+}
+
+function serve(request: Request, lookup: (string) => Asset | null, spa: bool): Response {
+  if (request.method != "GET" && request.method != "HEAD") {
+    let denied = response(405, "text/plain", "Method Not Allowed")
+    denied.headers = ["Allow: GET, HEAD"]
+    return denied
+  }
+  const key = keyFor(request.path)
+  if (key == "") return response(404, "text/plain", "Not Found")
+  let file = lookup(key)
+  if (file == null && spa && (!basename(key).includes(".") || key.endsWith("/index.html"))) {
+    file = lookup("/index.html")
+  }
+  if (file == null) return response(404, "text/plain", "Not Found")
+  const cached = matches(request, file.etag)
+  let result = response(cached ? 304 : 200, file.mime, cached ? "" : file.body)
+  result.headers = ["Cache-Control: no-cache", "ETag: " + file.etag, "X-Content-Type-Options: nosniff"]
+  return result
+}
+
+export function serveAssets(request: Request, assets: Map<string, Asset>, spa: bool): Response {
+  return serve(request, (key) => assets.get(key), spa)
+}
+
+// Only use a trusted local tree. linkMode checks are not atomic with reads.
+function readAsset(root: string, key: string): Asset | null {
+  let path = root
+  const parts = key.slice(1, key.length).split("/")
+  for (let i = 0; i < parts.length; i++) {
+    path = join(path, parts[i])
+    const kind = (linkMode(path) ?? 0) & 0xf000
+    if (kind != (i == parts.length - 1 ? 0x8000 : 0x4000)) return null
+  }
+  const file = readOptional(path)
+  if (file.missing || file.error != "") return null
+  return asset(key, file.data)
+}
+
+export function serveDirectory(request: Request, root: string, spa: bool): Response {
+  return serve(request, (key) => readAsset(root, key), spa)
+}

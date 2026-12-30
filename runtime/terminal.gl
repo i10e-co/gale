@@ -1,0 +1,348 @@
+// POSIX terminals. Str arguments are borrowed addresses: rc, byte length, bytes.
+import { address, addressOf, atomicCAS, atomicLoad, atomicStore, bytesAddress,
+  functionAddress, load, loadByte, loadInt, pointer, staticWord, store,
+  storeByte, storeInt } from "std/memory"
+
+extern "C" {
+  function gale_str_new(bytes: int, len: int): int
+  function gale_alloc(n: int): int
+  function gale_free(p: int): void
+  function gale_foreground_lock(): void
+  function gale_foreground_unlock(): void
+  function gale_darwin(): bool
+  function gale_write_all(fd: i32, data: int, len: int): bool
+
+  function isatty(fd: i32): i32
+  function tcgetattr(fd: i32, mode: int): i32
+  function tcsetattr(fd: i32, when: i32, mode: int): i32
+  function tcgetpgrp(fd: i32): i32
+  function getpgrp(): i32
+  function tcflush(fd: i32, queue: i32): i32
+  // Apple arm64 passes ioctl's variadic argument on the stack. Pass the
+  // address both as argument 9 (first stack slot) and argument 3 (Linux).
+  function ioctl(fd: i32, request: int, arg: int, x3: int, x4: int, x5: int,
+    x6: int, x7: int, stackArg: int): i32
+  function poll(fds: int, count: int, timeout: i32): i32
+  function read(fd: i32, data: int, len: int): int
+  function write(fd: i32, data: int, len: int): int
+  function newlocale(mask: i32, name: int, base: int): int
+  function uselocale(locale: int): int
+  function freelocale(locale: int): void
+  function wcwidth(c: i32): i32
+  function sigaction(sig: i32, action: int, previous: int): i32
+  function sigemptyset(mask: int): i32
+  function atexit(callback: int): i32
+  function _exit(code: i32): never
+  function memcpy(dst: int, src: int, len: int): int
+  function memset(dst: int, value: i32, len: int): int
+  function calloc(count: int, size: int): int
+  function free(p: int): void
+}
+
+export function gale_term_interactive(): int {
+  unsafe { return isatty(0) == 1 && isatty(1) == 1 ? 1 : 0 }
+}
+
+// Storage for either Darwin's 72-byte termios or Linux's 60-byte termios.
+// c_lflag follows three tcflag_t fields (8 bytes on Darwin, 4 on Linux).
+const modeSize = 72
+
+export function gale_term_discard_pending(): int {
+  unsafe {
+    if (isatty(2) != 1) return 0
+    const darwin = gale_darwin()
+    const mode = gale_alloc(modeSize)
+    const canonical = tcgetattr(0, mode) == 0 &&
+      (int(load(pointer<u32>(mode + (darwin ? 24 : 12)))) & (darwin ? 0x100 : 2)) != 0
+    gale_free(mode)
+    if (!canonical || tcgetpgrp(0) != getpgrp()) return 0
+    return tcflush(0, darwin ? 1 : 0) == 0 ? 1 : 0 // TCIFLUSH
+  }
+}
+
+type WindowSize = { rows: u16, cols: u16, x: u16, y: u16 }
+
+export function gale_term_size(axis: int): int {
+  unsafe {
+    let size: WindowSize = { rows: 0, cols: 0, x: 0, y: 0 }
+    const p = address(addressOf(&size))
+    const request = gale_darwin() ? 0x40087468 : 0x5413 // TIOCGWINSZ
+    ioctl(1, request, p, 0, 0, 0, 0, 0, p)
+    return axis == 0 ? int(size.cols) : int(size.rows)
+  }
+}
+
+type PollFd = extern "C" { fd: i32, events: i16, revents: i16 }
+
+export function gale_term_read_byte(ms: int): int {
+  unsafe {
+    let fd: PollFd = { fd: 0, events: 1, revents: 0 } // POLLIN
+    let byte: u8 = 0
+    const ready = poll(address(addressOf(&fd)), 1, i32(min(max(ms, -1), 2147483647)))
+    if (ready == 0) return -2
+    if (ready == 1 && read(0, address(addressOf(&byte)), 1) == 1) return int(byte)
+    return -1
+  }
+}
+
+// Consume one scalar, or one ill-formed subsequence as in from_utf8_lossy.
+// Leave the first byte that cannot extend a valid prefix for the next call.
+function nextScalar(inout p: int, end: int): int {
+  unsafe {
+    const first = loadByte(p)
+    p++
+    if (first < 0x80) return first
+    if (first < 0xc2 || first > 0xf4) return 0xfffd
+    const size = first < 0xe0 ? 2 : first < 0xf0 ? 3 : 4
+    let c = first & (size == 2 ? 31 : size == 3 ? 15 : 7)
+    for (let i = 1; i < size; i++) {
+      if (p == end) return 0xfffd
+      const b = loadByte(p)
+      if (b < 0x80 || b > 0xbf) return 0xfffd
+      if (i == 1 && ((first == 0xe0 && b < 0xa0) || (first == 0xed && b >= 0xa0) ||
+          (first == 0xf0 && b < 0x90) || (first == 0xf4 && b >= 0x90))) return 0xfffd
+      p++
+      c = c * 64 + (b & 63)
+    }
+    return c
+  }
+}
+
+function hidden(c: int): bool {
+  return c < 32 || (c >= 0x7f && c <= 0x9f) || c == 0x61c ||
+    (c >= 0x200b && c <= 0x200f) || (c >= 0x2028 && c <= 0x202e) ||
+    (c >= 0x2060 && c <= 0x206f) || c == 0xfeff
+}
+
+type Buffer = { data: int, len: int }
+
+function clean(text: int, expand: bool): Buffer {
+  unsafe {
+    const len = loadInt(text + 8)
+    let p = text + 16
+    const end = p + len
+    // At most one replacement character (3 bytes) or one expanded tab per byte.
+    const data = gale_alloc(len * (expand ? 4 : 3))
+    let out = data
+    while (p < end) {
+      const start = p
+      const c = nextScalar(&p, end)
+      if (c == 13 && (expand || (p < end && loadByte(p) == 10))) continue
+      if (c == 9 && expand) {
+        memset(out, 32, 4)
+        out += 4
+      } else if (c != 9 && c != 10 && hidden(c)) {
+        storeByte(out, 32)
+        out++
+      } else if (c == 0xfffd) {
+        storeByte(out, 0xef)
+        storeByte(out + 1, 0xbf)
+        storeByte(out + 2, 0xbd)
+        out += 3
+      } else if (c < 128) {
+        storeByte(out, c)
+        out++
+      } else {
+        memcpy(out, start, p - start)
+        out += p - start
+      }
+    }
+    return { data, len: out - data }
+  }
+}
+
+export function gale_term_write(text: int, diagnostic: int): void {
+  unsafe {
+    // Write directly to the descriptor; no user-space buffer to flush.
+    if (diagnostic == 2 || (diagnostic == 0 && isatty(1) != 1)) {
+      gale_write_all(1, text + 16, loadInt(text + 8))
+    } else {
+      const b = clean(text, false)
+      gale_write_all(diagnostic == 1 ? 2 : 1, b.data, b.len)
+      gale_free(b.data)
+    }
+  }
+}
+
+export function gale_term_plain(text: int): int {
+  unsafe {
+    const b = clean(text, true)
+    const result = gale_str_new(b.data, b.len)
+    gale_free(b.data)
+    return result
+  }
+}
+
+// Cache a process-lifetime LC_CTYPE handle. -1 records that all attempts failed.
+function widthLocale(): int {
+  unsafe {
+    const slot = staticWord()
+    let locale = atomicLoad(slot)
+    if (locale == 0) {
+      const mask: i32 = gale_darwin() ? 2 : 1
+      locale = newlocale(mask, bytesAddress("en_US.UTF-8"), 0)
+      if (locale == 0) locale = newlocale(mask, bytesAddress("C.UTF-8"), 0)
+      if (locale == 0) locale = newlocale(mask, bytesAddress(""), 0)
+      if (locale == 0) locale = -1
+      const previous = atomicCAS(slot, 0, locale)
+      if (previous != 0) {
+        if (locale != -1) freelocale(locale)
+        locale = previous
+      }
+    }
+    return locale == -1 ? 0 : locale
+  }
+}
+
+export function gale_term_width(text: int): int {
+  unsafe {
+    const old = uselocale(widthLocale())
+    let p = text + 16
+    const end = p + loadInt(text + 8)
+    let width = 0
+    while (p < end) {
+      const n = wcwidth(i32(nextScalar(&p, end)))
+      width += n == -1 ? 1 : int(n)
+    }
+    uselocale(old)
+    return width
+  }
+}
+
+// The foreground lock serializes session changes with command signal handling.
+// Keep a single fixed block alive across sessions, even during teardown: a
+// signal or atexit callback may still be reading it. Layout: reset bytes,
+// saved termios, working termios, four previous sigactions and the new action.
+const resetLimit = 512
+const actionSize = 152 // Darwin uses 16; Linux LP64 needs 152. Both masks start at 8.
+function storageWord(): int { unsafe { return staticWord() } }
+function lengthWord(): int { unsafe { return staticWord() } }
+function rawWord(): int { unsafe { return staticWord() } } // saved termios address or 0
+
+// Atomic exchange with zero. No allocation, locking or managed I/O in callbacks.
+function take(word: int): int {
+  unsafe {
+    let value = atomicLoad(word)
+    while (value != 0) {
+      const prior = atomicCAS(word, value, 0)
+      if (prior == value) return value
+      value = prior
+    }
+    return 0
+  }
+}
+
+function restore(): void {
+  unsafe {
+    const saved = take(rawWord())
+    if (saved != 0) tcsetattr(0, 2, saved) // TCSAFLUSH
+    const len = take(lengthWord())
+    if (len != 0) write(1, atomicLoad(storageWord()), len)
+  }
+}
+
+function stop(sig: int): void {
+  restore()
+  // The signal arrives as a C int in the low bits of the callback word.
+  unsafe { _exit(i32(128 | (sig & 127))) }
+}
+
+function signalAt(i: int): i32 {
+  return i == 0 ? 2 : i == 1 ? 1 : i == 2 ? 15 : 3 // INT, HUP, TERM, QUIT
+}
+
+function restoreActions(previous: int, count: int): void {
+  unsafe {
+    for (let i = 0; i < count; i++) sigaction(signalAt(i), previous + i * actionSize, 0)
+  }
+}
+
+function session(reset: int): int {
+  unsafe {
+    const len = loadInt(reset + 8)
+    let storage = atomicLoad(storageWord())
+    if (len == 0) {
+      if (atomicLoad(lengthWord()) != 0) {
+        restore()
+        restoreActions(storage + resetLimit + 2 * modeSize, 4)
+      }
+      return 1
+    }
+    if (gale_term_interactive() == 0 || len > resetLimit || atomicLoad(lengthWord()) != 0) return 0
+    const first = storage == 0
+    if (first) {
+      storage = calloc(1, resetLimit + 2 * modeSize + 5 * actionSize)
+      if (storage == 0) return 0
+    }
+    memcpy(storage, reset + 16, len)
+    const previous = storage + resetLimit + 2 * modeSize
+    const action = previous + 4 * actionSize
+    storeInt(action, functionAddress(stop))
+    sigemptyset(action + 8)
+    for (let i = 0; i < 4; i++) {
+      if (sigaction(signalAt(i), action, previous + i * actionSize) != 0) {
+        restoreActions(previous, i)
+        if (first) free(storage)
+        return 0
+      }
+    }
+    if (first) {
+      atomicStore(storageWord(), storage)
+      atexit(functionAddress(restore))
+    }
+    atomicStore(lengthWord(), len)
+    return 1
+  }
+}
+
+export function gale_term_session(reset: int): int {
+  unsafe {
+    gale_foreground_lock()
+    const result = session(reset)
+    gale_foreground_unlock()
+    return result
+  }
+}
+
+// Only low flag bits change on these little-endian targets. Leave the high
+// half of Darwin's 64-bit flags and all other termios fields untouched.
+function clearFlags(p: int, mask: int): void {
+  unsafe {
+    const flags = pointer<u32>(p)
+    store(flags, u32(int(load(flags)) & (-1 - mask)))
+  }
+}
+
+function rawMode(enabled: int): int {
+  unsafe {
+    if (atomicLoad(lengthWord()) == 0) return 0
+    const saved = atomicLoad(storageWord()) + resetLimit
+    if (enabled == 0) {
+      if (atomicLoad(rawWord()) != 0 && tcsetattr(0, 2, saved) != 0) return 0
+      atomicStore(rawWord(), 0)
+      return 1
+    }
+    if (atomicLoad(rawWord()) != 0 || tcgetattr(0, saved) != 0) return 0
+    const raw = saved + modeSize
+    memcpy(raw, saved, modeSize)
+    const darwin = gale_darwin()
+    // ICRNL, INLCR, IGNCR, IXON, ISTRIP, BRKINT, PARMRK.
+    clearFlags(raw, 0x100 | 0x40 | 0x80 | (darwin ? 0x200 : 0x400) | 0x20 | 2 | 8)
+    // ECHO, ICANON, ISIG, IEXTEN.
+    clearFlags(raw + (darwin ? 24 : 12), darwin ? 0x588 : 0x800b)
+    const cc = raw + (darwin ? 32 : 17)
+    storeByte(cc + (darwin ? 16 : 6), 1) // VMIN
+    storeByte(cc + (darwin ? 17 : 5), 0) // VTIME
+    atomicStore(rawWord(), saved)
+    return tcsetattr(0, 0, raw) == 0 ? 1 : 0 // TCSANOW
+  }
+}
+
+export function gale_term_raw(enabled: int): int {
+  unsafe {
+    gale_foreground_lock()
+    const result = rawMode(enabled)
+    gale_foreground_unlock()
+    return result
+  }
+}

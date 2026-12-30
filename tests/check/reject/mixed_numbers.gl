@@ -1,0 +1,6 @@
+// error: cannot combine `int` and `u8`
+function f(): int {
+  const a = 10
+  const c: u8 = 255
+  return a + c
+}

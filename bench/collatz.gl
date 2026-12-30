@@ -1,0 +1,22 @@
+// Integer division and remainder in a loop.
+import { print } from "std/io"
+
+export function main(): void {
+  let longest = 0
+  let best = 0
+  for (let start = 1; start < 3000000; start++) {
+    let n = start
+    let steps = 0
+    while (n != 1) {
+      if (n % 2 == 0) n = n / 2
+      else n = 3 * n + 1
+      steps++
+    }
+    if (steps > longest) {
+      longest = steps
+      best = start
+    }
+  }
+  print(best)
+  print(longest)
+}

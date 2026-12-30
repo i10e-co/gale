@@ -1,0 +1,5 @@
+// error: JSON shape too complex
+import { schema } from "std/json"
+// This recursion changes its type argument on every step.
+type Tree<T> = { children: Tree<T[]>[] }
+function bad(): void { schema<Tree<int>>() }

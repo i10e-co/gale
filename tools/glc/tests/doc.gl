@@ -1,0 +1,52 @@
+import { api } from "../src/doc"
+
+export function main(): void throws string {
+  const source = `// export const notReal = 1
+const other = "export function fake()"
+const template = \`export const ghost = \${other}\`
+function secret(): int { return 1 } // trailing
+export const count = 2
+
+/// One line
+// and another.
+export function
+  map<T>(input: { x: T }, f: (T) => T): { y: T } throws string {
+  return { y: f(input.x) }
+}
+impl Point {
+  // Length in pixels.
+  function size(self): int { return self.x }
+}
+type Hidden = { x: int }
+impl Hidden { function skip(self): int { return 2 } }
+/** A public
+ * coordinate. */
+export type Point = { x: int }
+// Separated by a blank line
+
+export type Choice =
+  | "left"
+  | "right"
+export interface Sized {
+  size(self): int
+}
+extern "C" { function internal(): int }
+// Platform API.
+export extern "C" {
+  type Id
+  // Read the id.
+  function getId(): Id
+}
+`
+  const entries = try api(source)
+  assert(entries.map(e => e.name) == ["count", "map", "Point", "Choice", "Sized", "Id", "getId", "Point.size"])
+  assert(entries[0].signature == "export const count = 2" && entries[0].description == "")
+  assert(entries[1].description == "One line\nand another." && entries[1].line == 9)
+  assert(entries[1].signature.endsWith(": { y: T } throws string"))
+  assert(entries[2].description == "A public\ncoordinate.")
+  assert(entries[3].description == "" && entries[3].signature.endsWith("| \"right\""))
+  assert(entries[4].signature == "export interface Sized {\n  size(self): int\n}")
+  assert(entries[5].signature == "export extern \"C\" { type Id }")
+  assert(entries[6].description == "Platform API.\nRead the id.")
+  assert(entries[7].signature == "function size(self): int" && entries[7].description == "Length in pixels.")
+}

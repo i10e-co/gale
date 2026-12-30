@@ -1,0 +1,3 @@
+# Keep short records and calls on one line, as in the compiler sources.
+max_width = 120
+use_small_heuristics = "Max"

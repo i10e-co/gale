@@ -1,0 +1,214 @@
+import { CancellationToken, cancellationToken } from "std/task"
+
+// HTTP(S). Network failures and invalid requests throw HttpError;
+// HTTP statuses (including 4xx and 5xx) remain ordinary responses.
+export type HttpRequest = {
+  method: string, url: string, body: string, headers: string[], timeoutSeconds: int
+}
+export type HttpResponse = { status: int, body: string }
+export type HttpError = { message: string }
+
+export extern "C" {
+  type HttpClient
+  type HttpStream
+}
+// Original field lines of the final response, in order, without CRLF.
+export type StreamingResponse = { status: int, headers: string[], body: HttpStream }
+
+// Field names are case-insensitive. Preserve repeated values (e.g. Set-Cookie)
+// separately rather than splitting or combining them at commas.
+export function responseHeaders(response: StreamingResponse, name: string): string[] {
+  const key = name.toLowerCase()
+  let values: string[] = []
+  for (const line of response.headers) {
+    const colon = line.indexOf(":")
+    if (colon > 0 && line.slice(0, colon).toLowerCase() == key) {
+      values.push(line.slice(colon + 1, line.length).trim())
+    }
+  }
+  return values
+}
+
+// First matching value, including the empty string, or null if absent.
+export function responseHeader(response: StreamingResponse, name: string): string | null {
+  const values = responseHeaders(response, name)
+  if (values.length == 0) return null
+  return values[0]
+}
+
+extern "C" {
+  function gale_http_send_cancellable(method: string, url: string, body: string, headers: string, seconds: int, token: CancellationToken): string
+  function gale_http_send_with(client: HttpClient, method: string, url: string, body: string, headers: string, seconds: int, token: CancellationToken): string
+  function gale_http_client(): HttpClient
+  function gale_http_close_client(client: HttpClient): int
+  function gale_http_stream_new(token: CancellationToken): HttpStream
+  function gale_http_stream_with(client: HttpClient, token: CancellationToken): HttpStream
+  function gale_http_begin(stream: HttpStream, method: string, url: string, body: string, headers: string, seconds: int, upload: int): string
+  function gale_http_write(stream: HttpStream, data: string): string
+  function gale_http_finish(stream: HttpStream): string
+  function gale_http_read(stream: HttpStream): string
+  function gale_http_abort(stream: HttpStream): string
+}
+
+function validate(request: HttpRequest): string throws HttpError {
+  const method = request.method
+  if (method != "GET" && method != "HEAD" && method != "POST" && method != "PUT" &&
+      method != "PATCH" && method != "DELETE" && method != "OPTIONS") {
+    throw { message: "unsupported HTTP method" }
+  }
+  if ((method == "HEAD" || method == "GET") && request.body.length != 0) {
+    throw { message: "GET and HEAD cannot have a request body" }
+  }
+  if (request.timeoutSeconds < 1) throw { message: "invalid timeout" }
+  // Validate each original line before joining so an embedded newline can
+  // never become a second field. The transport validates field names and
+  // owns Host, framing and hop-by-hop headers for both HTTP backends.
+  if (request.headers.length > 512) throw { message: "too many HTTP headers" }
+  let remaining = 65536
+  for (const line of request.headers) {
+    if (line.length > remaining || line.includes("\r") || line.includes("\n") || line.includes("\0") || line.indexOf(":") <= 0) {
+      throw { message: "invalid HTTP header" }
+    }
+    remaining -= line.length + 1
+  }
+  return request.headers.join("\n")
+}
+
+function buffered(raw: string): HttpResponse throws HttpError {
+  // The runtime prefixes a complete body with the three-digit status.
+  const status = parseInt(raw.slice(0, 3)) ?? 0
+  const body = raw.slice(3, raw.length)
+  if (status == 0) throw { message: body }
+  return { status, body }
+}
+
+// The default calls never share a connection. No request is replayed.
+export function send(request: HttpRequest): HttpResponse throws HttpError {
+  return try sendCancellable(request, cancellationToken())
+}
+
+export function sendCancellable(request: HttpRequest, token: CancellationToken): HttpResponse throws HttpError {
+  const lines = try validate(request)
+  unsafe {
+    return try buffered(gale_http_send_cancellable(request.method, request.url, request.body, lines, request.timeoutSeconds, token))
+  }
+}
+
+// Opt in to one socket, pinned to the first validated scheme, host and
+// port. Copies share the client; concurrent or pipelined requests fail.
+// Reuse requires a fully consumed HTTP/1.1 response and is limited to 16
+// requests and 15 seconds idle (checked at checkout). Drop or close when done.
+export function httpClient(): HttpClient {
+  unsafe { return gale_http_client() }
+}
+
+export function closeClient(client: HttpClient): void throws HttpError {
+  unsafe { if (gale_http_close_client(client) == 0) throw { message: "HTTP client busy" } }
+}
+
+export function sendWith(client: HttpClient, request: HttpRequest, token: CancellationToken): HttpResponse throws HttpError {
+  const lines = try validate(request)
+  unsafe {
+    return try buffered(gale_http_send_with(client, request.method, request.url, request.body, lines, request.timeoutSeconds, token))
+  }
+}
+
+function check(raw: string): void throws HttpError {
+  if (raw.startsWith("-")) throw { message: raw.slice(1, raw.length) }
+}
+
+function begin(handle: HttpStream, request: HttpRequest, upload: bool): string throws HttpError {
+  const lines = try validate(request)
+  unsafe {
+    const raw = gale_http_begin(handle, request.method, request.url, request.body, lines, request.timeoutSeconds, upload ? 1 : 0)
+    try check(raw)
+    return raw
+  }
+}
+
+function streamingResponse(raw: string, body: HttpStream): StreamingResponse {
+  const status = parseInt(raw.slice(0, 3)) ?? 0
+  let headers: string[] = []
+  if (raw.length > 3) headers = raw.slice(3, raw.length).split("\n")
+  return { status, headers, body }
+}
+
+// Return after final headers. A single absolute deadline covers setup,
+// upload, response and time spent between calls. Copies share one cursor.
+export function stream(request: HttpRequest): StreamingResponse throws HttpError {
+  return try streamCancellable(request, cancellationToken())
+}
+
+export function streamCancellable(request: HttpRequest, token: CancellationToken): StreamingResponse throws HttpError {
+  unsafe {
+    const body = gale_http_stream_new(token)
+    return streamingResponse(try begin(body, request, false), body)
+  }
+}
+
+export function streamWith(client: HttpClient, request: HttpRequest, token: CancellationToken): StreamingResponse throws HttpError {
+  unsafe {
+    const body = gale_http_stream_with(client, token)
+    return streamingResponse(try begin(body, request, false), body)
+  }
+}
+
+// Pull up to 16 KiB of bytes (16 MiB total), not necessarily a whole UTF-8
+// character, line or event. Only null means the HTTP framing is complete.
+// Treat all data as provisional until then; a later chunk can still fail.
+export function readChunk(body: HttpStream): string | null throws HttpError {
+  unsafe {
+    const raw = gale_http_read(body)
+    if (raw == "") return null
+    try check(raw)
+    return raw.slice(1, raw.length)
+  }
+}
+
+// Abort an upload or response without draining or reusing its connection.
+// Dropping the last reference does the same. To interrupt a blocked call
+// from another task use cancel(token), not a concurrent cursor operation.
+export function abortStream(handle: HttpStream): void throws HttpError {
+  unsafe { try check(gale_http_abort(handle)) }
+}
+
+// Begin an HTTP/1.1 chunked upload. Use an empty request.body and a method
+// other than GET or HEAD. writeChunk sends immediately; empty writes do
+// nothing. finishUpload ends the request and switches the cursor to reads.
+export function beginUpload(request: HttpRequest, token: CancellationToken): HttpStream throws HttpError {
+  unsafe {
+    const handle = gale_http_stream_new(token)
+    try begin(handle, request, true)
+    return handle
+  }
+}
+
+export function beginUploadWith(client: HttpClient, request: HttpRequest, token: CancellationToken): HttpStream throws HttpError {
+  unsafe {
+    const handle = gale_http_stream_with(client, token)
+    try begin(handle, request, true)
+    return handle
+  }
+}
+
+export function writeChunk(upload: HttpStream, data: string): void throws HttpError {
+  unsafe { try check(gale_http_write(upload, data)) }
+}
+
+export function finishUpload(upload: HttpStream): StreamingResponse throws HttpError {
+  unsafe {
+    const raw = gale_http_finish(upload)
+    try check(raw)
+    return streamingResponse(raw, upload)
+  }
+}
+
+// Compatibility: POST helpers report transport errors as status zero.
+export function post(url: string, body: string, headers: string[]): HttpResponse {
+  return postTimeout(url, body, headers, 600)
+}
+
+export function postTimeout(url: string, body: string, headers: string[], seconds: int): HttpResponse {
+  const request: HttpRequest = { method: "POST", url, body, headers, timeoutSeconds: seconds }
+  return catch (send(request)) { e => ({ status: 0, body: e.message }) }
+}

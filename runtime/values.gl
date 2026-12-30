@@ -1,0 +1,745 @@
+// Strings, copy-on-write arrays and builders are passed across the runtime
+// boundary as raw addresses. A managed parameter here could itself need the
+// retain/release or string conversion operation that we're implementing.
+import {
+  address, addressOf, atomicLoad, bitCast, bytesAddress, functionAddress,
+  invoke, loadByte, loadInt, storeByte, storeInt, zeroed
+} from "std/memory"
+import { decimal } from "./decimal"
+import { wrappingMul64, xor64 } from "std/math"
+
+extern "C" {
+  function gale_alloc(n: int): int
+  function gale_realloc(p: int, n: int): int
+  function gale_capacity(p: int, size: int): int
+  function gale_free(p: int): void
+  function gale_release_count(p: int): bool
+  function gale_retain(p: int): void
+  function gale_panic(msg: int, loc: int): never
+  function gale_index_fail(i: int, len: int, loc: int): never
+  function gale_errno(): int
+  function gale_clear_errno(): void
+
+  function memcpy(dst: int, src: int, n: int): int
+  function memmove(dst: int, src: int, n: int): int
+  function memcmp(a: int, b: int, n: int): i32
+  function memmem(text: int, len: int, part: int, n: int): int
+  function strlen(p: int): int
+  function strtoll(p: int, end: int, radix: i32): int
+  function strtod(p: int, end: int): float
+}
+
+const maxSize = 9223372036854775807
+const strHeader = 16
+const arrayHeader = 48
+
+// All three headers have a length in the second word. The first word of a
+// string or array is the atomic count; the first word of a builder is its buf.
+function length(p: int): int {
+  unsafe { return loadInt(p + 8) }
+}
+
+// Both slice operations count negative indices from the end and clamp them.
+function clampIndex(i: int, len: int): int {
+  if (i < 0) return i < -len ? 0 : len + i
+  return i > len ? len : i
+}
+
+function stringTooLarge(): never {
+  unsafe { gale_panic(bytesAddress("out of memory"), bytesAddress("string")) }
+}
+
+// String bytes need not be UTF-8 and can contain NUL. Keep an extra NUL
+// beyond the explicit length for callers that do want a C string.
+function strSize(len: int): int {
+  if (len < 0 || len > maxSize - strHeader - 1) stringTooLarge()
+  return strHeader + len + 1
+}
+
+function strAlloc(len: int): int {
+  unsafe {
+    const s = gale_alloc(strSize(len))
+    storeInt(s, 1)
+    storeInt(s + 8, len)
+    storeByte(s + strHeader + len, 0)
+    return s
+  }
+}
+
+export function gale_byte(b: int): int {
+  const s = strAlloc(1)
+  unsafe { storeByte(s + strHeader, b) }
+  return s
+}
+
+export function gale_str_new(p: int, len: int): int {
+  const s = strAlloc(len)
+  unsafe { if (len != 0) memcpy(s + strHeader, p, len) }
+  return s
+}
+
+export function gale_str_free(s: int): void {
+  unsafe { gale_free(s) }
+}
+
+export function gale_str_release(s: int): void {
+  unsafe { if (s != 0 && gale_release_count(s)) gale_str_free(s) }
+}
+
+function joinedLength(left: int, right: int): int {
+  if (right > maxSize - left) stringTooLarge()
+  return left + right
+}
+
+export function gale_str_concat(a: int, b: int): int {
+  const left = length(a)
+  const right = length(b)
+  const s = strAlloc(joinedLength(left, right))
+  unsafe {
+    memcpy(s + strHeader, a + strHeader, left)
+    memcpy(s + strHeader + left, b + strHeader, right)
+  }
+  return s
+}
+
+function stringCapacity(s: int, len: int): int {
+  unsafe { return gale_capacity(s, strSize(len)) }
+}
+
+export function gale_str_append(cell: int, b: int): void {
+  unsafe {
+    let a = loadInt(cell)
+    // b is borrowed. Even a unique a must not be reallocated if it is b.
+    if (a == b || atomicLoad(a) != 1) {
+      const result = gale_str_concat(a, b)
+      gale_str_release(a)
+      storeInt(cell, result)
+      return
+    }
+    const left = length(a)
+    const right = length(b)
+    const len = joinedLength(left, right)
+    const need = strSize(len)
+    const have = stringCapacity(a, left)
+    if (have < need) {
+      if (have > maxSize / 2) stringTooLarge()
+      const doubled = have * 2
+      a = gale_realloc(a, doubled > need ? doubled : need)
+      if (a == 0) stringTooLarge()
+    }
+    memcpy(a + strHeader + left, b + strHeader, right)
+    storeInt(a + 8, len)
+    storeByte(a + strHeader + len, 0)
+    storeInt(cell, a)
+  }
+}
+
+export function gale_str_eq(a: int, b: int): bool {
+  unsafe {
+    return a == b || (length(a) == length(b) && memcmp(a + strHeader, b + strHeader, length(a)) == 0)
+  }
+}
+
+export function gale_str_cmp(a: int, b: int): int {
+  const left = length(a)
+  const right = length(b)
+  unsafe {
+    const cmp = memcmp(a + strHeader, b + strHeader, left < right ? left : right)
+    if (cmp != 0) return cmp < 0 ? -1 : 1
+  }
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+// FNV-1a with the Gale offset basis and a nonnegative 63-bit result.
+export function gale_str_hash(s: int, seed: int): int {
+  const data = s + strHeader
+  const len = length(s)
+  let h = xor64(1469598103934665603, bitCast<int, u64>(seed))
+  unsafe {
+    for (let i = 0; i < len; i++) {
+      h = wrappingMul64(xor64(h, u64(loadByte(data + i))), 1099511628211)
+    }
+  }
+  return int(h / 2)
+}
+
+export function gale_str_slice(s: int, start: int, end: int): int {
+  const first = clampIndex(start, length(s))
+  const last = clampIndex(end, length(s))
+  return gale_str_new(s + strHeader + first, last > first ? last - first : 0)
+}
+
+// Return an absolute byte index. Split and replace advance by the whole
+// pattern after a match; an empty pattern is handled separately there.
+function findFrom(s: int, part: int, start: int): int {
+  const n = length(part)
+  if (n == 0) return start
+  const text = s + strHeader
+  unsafe {
+    const p = memmem(text + start, length(s) - start, part + strHeader, n)
+    return p == 0 ? -1 : p - text
+  }
+}
+
+export function gale_str_index_of(s: int, part: int): int {
+  return findFrom(s, part, 0)
+}
+
+export function gale_str_includes(s: int, part: int): bool {
+  return findFrom(s, part, 0) >= 0
+}
+
+export function gale_str_starts_with(s: int, part: int): bool {
+  const n = length(part)
+  unsafe { return n <= length(s) && memcmp(s + strHeader, part + strHeader, n) == 0 }
+}
+
+export function gale_str_ends_with(s: int, part: int): bool {
+  const n = length(part)
+  const skip = length(s) - n
+  unsafe { return skip >= 0 && memcmp(s + strHeader + skip, part + strHeader, n) == 0 }
+}
+
+function space(c: int): bool {
+  return c == 32 || c == 9 || c == 10 || c == 13
+}
+
+type Span = { data: int, len: int }
+
+function trimmed(s: int): Span {
+  let data = s + strHeader
+  const end = data + length(s)
+  let last = end
+  unsafe {
+    while (data < last && space(loadByte(data))) data++
+    while (last > data && space(loadByte(last - 1))) last--
+  }
+  return { data, len: last - data }
+}
+
+export function gale_str_trim(s: int): int {
+  const text = trimmed(s)
+  return gale_str_new(text.data, text.len)
+}
+
+function asciiCase(s: int, first: int, delta: int): int {
+  const len = length(s)
+  const result = strAlloc(len)
+  unsafe {
+    for (let i = 0; i < len; i++) {
+      const c = loadByte(s + strHeader + i)
+      storeByte(result + strHeader + i, c >= first && c < first + 26 ? c + delta : c)
+    }
+  }
+  return result
+}
+
+export function gale_str_upper(s: int): int { return asciiCase(s, 97, -32) }
+export function gale_str_lower(s: int): int { return asciiCase(s, 65, 32) }
+
+export function gale_str_repeat(s: int, n: int): int {
+  const width = length(s)
+  if (n <= 0 || width == 0) return strAlloc(0)
+  if (n > maxSize / width) stringTooLarge()
+  const len = n * width
+  const result = strAlloc(len)
+  unsafe {
+    for (let i = 0; i < len; i += width) memcpy(result + strHeader + i, s + strHeader, width)
+  }
+  return result
+}
+
+export function gale_str_replace_all(s: int, from: int, to: int): int {
+  const pattern = length(from)
+  const replacement = length(to)
+  if (pattern == 0) {
+    unsafe { gale_retain(s) }
+    return s
+  }
+  let count = 0
+  let at = findFrom(s, from, 0)
+  while (at >= 0) {
+    count++
+    at = findFrom(s, from, at + pattern)
+  }
+  // The matches are disjoint, so their total length fits in the input.
+  const kept = length(s) - count * pattern
+  if (count != 0 && replacement > (maxSize - kept) / count) stringTooLarge()
+  const result = strAlloc(kept + count * replacement)
+  let src = 0
+  let dst = result + strHeader
+  unsafe {
+    for (let i = 0; i < count; i++) {
+      at = findFrom(s, from, src)
+      memcpy(dst, s + strHeader + src, at - src)
+      dst += at - src
+      memcpy(dst, to + strHeader, replacement)
+      dst += replacement
+      src = at + pattern
+    }
+    memcpy(dst, s + strHeader + src, length(s) - src)
+  }
+  return result
+}
+
+// Byte-indexed even for malformed UTF-8. Only the lead byte determines
+// the width; the last character can be truncated.
+function charWidth(first: int, remaining: int): int {
+  if (first < 0xc0 || first >= 0xf8) return 1
+  const width = first < 0xe0 ? 2 : first < 0xf0 ? 3 : 4
+  return width < remaining ? width : remaining
+}
+
+export function gale_str_byte_at(s: int, i: int, loc: int): u8 {
+  unsafe {
+    if (i < 0 || i >= length(s)) gale_index_fail(i, length(s), loc)
+    return u8(loadByte(s + strHeader + i))
+  }
+}
+
+export function gale_str_char_at(s: int, i: int, loc: int): int {
+  const first = gale_str_byte_at(s, i, loc)
+  return gale_str_new(s + strHeader + i, charWidth(int(first), length(s) - i))
+}
+
+// Arrays: rc, length, capacity, element size, copy, drop, then inline data.
+// New slots are uninitialized; the caller fills them before the next call.
+function arrayTooLarge(): never {
+  unsafe { gale_panic(bytesAddress("out of memory"), bytesAddress("array")) }
+}
+
+function arraySize(cap: int, size: int): int {
+  if (cap < 0 || size < 0 || (size != 0 && cap > (maxSize - arrayHeader) / size)) arrayTooLarge()
+  return arrayHeader + cap * size
+}
+
+function element(a: int, i: int): int {
+  unsafe { return a + arrayHeader + i * loadInt(a + 24) }
+}
+
+export function gale_array_new(len: int, size: int, copy: int, drop: int): int {
+  unsafe {
+    const a = gale_alloc(arraySize(len, size))
+    storeInt(a, 1)
+    storeInt(a + 8, len)
+    storeInt(a + 16, len)
+    storeInt(a + 24, size)
+    storeInt(a + 32, copy)
+    storeInt(a + 40, drop)
+    return a
+  }
+}
+
+function applyElements(a: int, len: int, callback: int): void {
+  if (callback == 0) return
+  unsafe {
+    for (let i = 0; i < len; i++) invoke(callback, element(a, i))
+  }
+}
+
+export function gale_array_free(a: int): void {
+  unsafe {
+    applyElements(a, length(a), loadInt(a + 40))
+    gale_free(a)
+  }
+}
+
+export function gale_array_release(a: int): void {
+  unsafe { if (a != 0 && gale_release_count(a)) gale_array_free(a) }
+}
+
+// Copy only live elements, not the potentially changing reference count.
+// The copy callback runs on each destination after all bytes are in place.
+function copyRange(a: int, start: int, len: int, cap: int): int {
+  unsafe {
+    const size = loadInt(a + 24)
+    const copy = loadInt(a + 32)
+    const b = gale_array_new(cap, size, copy, loadInt(a + 40))
+    storeInt(b + 8, len)
+    memcpy(b + arrayHeader, element(a, start), len * size)
+    applyElements(b, len, copy)
+    return b
+  }
+}
+
+export function gale_array_unique(slot: int): void {
+  unsafe {
+    const a = loadInt(slot)
+    if (atomicLoad(a) != 1) {
+      storeInt(slot, copyRange(a, 0, length(a), loadInt(a + 16)))
+      gale_array_release(a)
+    }
+  }
+}
+
+function reserveOne(slot: int): int {
+  gale_array_unique(slot)
+  unsafe {
+    const a = loadInt(slot)
+    const oldCap = loadInt(a + 16)
+    if (length(a) < oldCap) return a
+    const cap = oldCap < 2 ? 4 : oldCap > maxSize / 2 ? maxSize : oldCap * 2
+    if (cap <= length(a)) arrayTooLarge()
+    const b = gale_realloc(a, arraySize(cap, loadInt(a + 24)))
+    if (b == 0) arrayTooLarge()
+    storeInt(b + 16, cap)
+    storeInt(slot, b)
+    return b
+  }
+}
+
+export function gale_array_push_slot(slot: int): int {
+  const a = reserveOne(slot)
+  const len = length(a)
+  unsafe { storeInt(a + 8, len + 1) }
+  return element(a, len)
+}
+
+// Pop and remove transfer ownership to out, without a copy or drop callback.
+export function gale_array_pop(slot: int, out: int): bool {
+  unsafe {
+    if (length(loadInt(slot)) == 0) return false
+    gale_array_unique(slot)
+    const a = loadInt(slot)
+    const last = length(a) - 1
+    storeInt(a + 8, last)
+    const size = loadInt(a + 24)
+    if (size != 0) memcpy(out, element(a, last), size)
+    return true
+  }
+}
+
+export function gale_array_insert_slot(slot: int, i: int, loc: int): int {
+  unsafe {
+    const len = length(loadInt(slot))
+    if (i < 0 || i > len) gale_index_fail(i, len, loc)
+    const a = reserveOne(slot)
+    const p = element(a, i)
+    const size = loadInt(a + 24)
+    memmove(p + size, p, (len - i) * size)
+    storeInt(a + 8, len + 1)
+    return p
+  }
+}
+
+export function gale_array_remove_at(slot: int, i: int, out: int, loc: int): void {
+  unsafe {
+    const len = length(loadInt(slot))
+    if (i < 0 || i >= len) gale_index_fail(i, len, loc)
+    gale_array_unique(slot)
+    const a = loadInt(slot)
+    const p = element(a, i)
+    const size = loadInt(a + 24)
+    if (size != 0) memcpy(out, p, size)
+    memmove(p, p + size, (len - i - 1) * size)
+    storeInt(a + 8, len - 1)
+  }
+}
+
+export function gale_array_clear(slot: int): void {
+  unsafe {
+    const a = loadInt(slot)
+    const empty = gale_array_new(0, loadInt(a + 24), loadInt(a + 32), loadInt(a + 40))
+    gale_array_release(a)
+    storeInt(slot, empty)
+  }
+}
+
+export function gale_array_slice(a: int, start: int, end: int): int {
+  const first = clampIndex(start, length(a))
+  const last = clampIndex(end, length(a))
+  const len = last > first ? last - first : 0
+  return copyRange(a, first, len, len)
+}
+
+function copyString(p: int): void {
+  unsafe { gale_retain(loadInt(p)) }
+}
+
+function dropString(p: int): void {
+  unsafe { gale_str_release(loadInt(p)) }
+}
+
+export function gale_str_array(): int {
+  unsafe { return gale_array_new(0, 8, functionAddress(copyString), functionAddress(dropString)) }
+}
+
+// Consumes one owned reference to s.
+export function gale_str_array_push(slot: int, s: int): void {
+  unsafe { storeInt(gale_array_push_slot(slot), s) }
+}
+
+export function gale_str_split(s: int, sep: int): int {
+  const width = length(sep)
+  if (width == 0) return gale_str_chars(s)
+  let out = gale_str_array()
+  let start = 0
+  unsafe {
+    const slot = address(addressOf(&out))
+    let at = findFrom(s, sep, start)
+    while (at >= 0) {
+      gale_str_array_push(slot, gale_str_new(s + strHeader + start, at - start))
+      start = at + width
+      at = findFrom(s, sep, start)
+    }
+    gale_str_array_push(slot, gale_str_new(s + strHeader + start, length(s) - start))
+  }
+  return out
+}
+
+export function gale_str_chars(s: int): int {
+  let out = gale_str_array()
+  const len = length(s)
+  let i = 0
+  unsafe {
+    const slot = address(addressOf(&out))
+    while (i < len) {
+      const p = s + strHeader + i
+      const n = charWidth(loadByte(p), len - i)
+      gale_str_array_push(slot, gale_str_new(p, n))
+      i += n
+    }
+  }
+  return out
+}
+
+// Keep the initial bytes next to the public Builder header (buf, len, cap).
+// A small builder can become the finished string without a second allocation.
+const builderHeader = 24
+const inlineBytes = 32
+
+export function gale_sb_new(): int {
+  unsafe {
+    const b = gale_alloc(builderHeader + inlineBytes)
+    storeInt(b, b + builderHeader)
+    storeInt(b + 8, 0)
+    storeInt(b + 16, inlineBytes)
+    return b
+  }
+}
+
+export function gale_sb_bytes(b: int, p: int, n: int): void {
+  if (n == 0) return
+  if (n < 0) stringTooLarge()
+  const old = length(b)
+  const len = joinedLength(old, n)
+  unsafe {
+    let buf = loadInt(b)
+    let cap = loadInt(b + 16)
+    if (len > cap) {
+      while (len > cap) {
+        if (cap > maxSize / 2) stringTooLarge()
+        cap *= 2
+      }
+      // Reserve the final string header and NUL on overflow. The builder's
+      // address stays stable as the separate allocation grows.
+      if (buf == b + builderHeader) {
+        const next = gale_alloc(strSize(cap)) + strHeader
+        memcpy(next, buf, old)
+        buf = next
+      } else {
+        buf = gale_realloc(buf - strHeader, strSize(cap)) + strHeader
+      }
+      storeInt(b, buf)
+      storeInt(b + 16, cap)
+    }
+    memcpy(buf + old, p, n)
+    storeInt(b + 8, len)
+  }
+}
+
+export function gale_sb_cstr(b: int, s: int): void {
+  unsafe { gale_sb_bytes(b, s, strlen(s)) }
+}
+
+export function gale_sb_str(b: int, s: int): void {
+  gale_sb_bytes(b, s + strHeader, length(s))
+}
+
+export function gale_sb_quoted(b: int, s: int): void {
+  const data = s + strHeader
+  const len = length(s)
+  unsafe {
+    gale_sb_bytes(b, bytesAddress("\""), 1)
+    let start = 0
+    for (let i = 0; i < len; i++) {
+      const c = loadByte(data + i)
+      let escape = 0
+      if (c == 34) escape = bytesAddress("\\\"")
+      else if (c == 92) escape = bytesAddress("\\\\")
+      else if (c == 10) escape = bytesAddress("\\n")
+      else if (c == 9) escape = bytesAddress("\\t")
+      else continue
+      gale_sb_bytes(b, data + start, i - start)
+      gale_sb_bytes(b, escape, 2)
+      start = i + 1
+    }
+    gale_sb_bytes(b, data + start, len - start)
+    gale_sb_bytes(b, bytesAddress("\""), 1)
+  }
+}
+
+// At most twenty decimal digits, including the sign. Use a stack buffer and
+// unsigned magnitude so the most negative signed value needs no special case.
+function appendInteger(b: int, magnitude: u64, negative: bool): void {
+  let n = magnitude
+  unsafe {
+    let digits = zeroed<u8[24]>()
+    const end = address(addressOf(&digits)) + digits.length
+    let p = end
+    while (true) {
+      p--
+      storeByte(p, 48 + int(n % 10))
+      n /= 10
+      if (n == 0) break
+    }
+    if (negative) {
+      p--
+      storeByte(p, 45)
+    }
+    gale_sb_bytes(b, p, end - p)
+  }
+}
+
+export function gale_sb_i64(b: int, v: int): void {
+  if (v < 0) appendInteger(b, u64(-(v + 1)) + 1, true)
+  else appendInteger(b, u64(v), false)
+}
+
+export function gale_sb_u64(b: int, v: u64): void {
+  appendInteger(b, v, false)
+}
+
+export function gale_sb_f64(b: int, v: float): void {
+  unsafe {
+    const magnitude = bitCast<float, int>(v) & maxSize
+    if (magnitude > 0x7ff0000000000000) {
+      gale_sb_bytes(b, bytesAddress("NaN"), 3)
+      return
+    }
+    if (magnitude == 0x7ff0000000000000) {
+      if (v < 0.0) gale_sb_bytes(b, bytesAddress("-Infinity"), 9)
+      else gale_sb_bytes(b, bytesAddress("Infinity"), 8)
+      return
+    }
+    if (magnitude == 0) {
+      gale_sb_bytes(b, bytesAddress("0"), 1)
+      return
+    }
+    if (v < 0.0) gale_sb_bytes(b, bytesAddress("-"), 1)
+    let scratch = zeroed<u8[32]>()
+    const n = decimal(magnitude, &scratch)
+    gale_sb_bytes(b, address(addressOf(&scratch)), n)
+  }
+}
+
+export function gale_sb_finish(b: int): int {
+  unsafe {
+    const len = length(b)
+    const buf = loadInt(b)
+    let s = b
+    if (buf == b + builderHeader) {
+      memmove(s + strHeader, buf, len)
+    } else {
+      s = buf - strHeader
+      gale_free(b)
+      storeInt(s + 8, len)
+    }
+    storeInt(s, 1)
+    storeByte(s + strHeader + len, 0)
+    return s
+  }
+}
+
+// Input limits count all trimmed bytes, even after an embedded NUL. Like
+// strtoll/strtod, conversion itself stops at the first NUL.
+export function gale_parse_int(s: int, out: int): bool {
+  const text = trimmed(s)
+  if (text.len == 0 || text.len >= 63) return false
+  let p = text.data
+  const end = p + text.len
+  unsafe {
+    if (loadByte(p) == 0) {
+      // Preserve the host's no-digits convention (EINVAL on Darwin and
+      // musl; glibc accepts a leading NUL). Ignore stale errno values.
+      gale_clear_errno()
+      strtoll(p, 0, 10)
+      if (gale_errno() != 0) return false
+      storeInt(out, 0)
+      return true
+    }
+    // In addition to our trim set strtoll skips leading VT and FF.
+    while (p < end) {
+      const c = loadByte(p)
+      if (c != 32 && (c < 9 || c > 13)) break
+      p++
+    }
+    if (p == end) return false
+    const negative = loadByte(p) == 45
+    if (negative || loadByte(p) == 43) p++
+    if (p == end || loadByte(p) == 0) return false
+    // Accumulate a negative value to include INT64_MIN. Checking the last
+    // digit here avoids depending on the platform-specific errno accessor.
+    let value = 0
+    while (p < end) {
+      const c = loadByte(p)
+      if (c == 0) break
+      if (c < 48 || c > 57) return false
+      const digit = c - 48
+      if (value < -922337203685477580 || (value == -922337203685477580 && digit > (negative ? 8 : 7))) return false
+      value = value * 10 - digit
+      p++
+    }
+    storeInt(out, negative ? value : -value)
+    return true
+  }
+}
+
+// With at most 15 digits the integer and the power of ten are both exact
+// binary64 values. A single division therefore rounds the decimal just once.
+function smallDecimal(text: Span, out: int): bool {
+  if (text.len > 15) return false
+  unsafe {
+    let p = text.data
+    const end = p + text.len
+    const negative = loadByte(p) == 45
+    if (negative || loadByte(p) == 43) p++
+    let n = 0
+    let scale = 1
+    let fraction = false
+    let digits = false
+    while (p < end) {
+      const c = loadByte(p)
+      if (c == 46 && !fraction) fraction = true
+      else {
+        if (c < 48 || c > 57) return false
+        n = n * 10 + (c - 48)
+        if (fraction) scale *= 10
+        digits = true
+      }
+      p++
+    }
+    if (!digits) return false
+    const value = float(n) / float(scale)
+    storeInt(out, bitCast<float, int>(negative ? -value : value))
+    return true
+  }
+}
+
+export function gale_parse_float(s: int, out: int): bool {
+  const text = trimmed(s)
+  if (text.len == 0 || text.len >= 127) return false
+  if (smallDecimal(text, out)) return true
+  // Delegate full-precision rounding, hex floats and libc's inf/nan syntax
+  // to strtod on the bounded copy. As before, ERANGE is not a parse error.
+  let end = 0
+  unsafe {
+    let scratch = zeroed<u8[128]>()
+    const buf = address(addressOf(&scratch))
+    memcpy(buf, text.data, text.len)
+    const value = strtod(buf, address(addressOf(&end)))
+    if (loadByte(end) != 0) return false
+    storeInt(out, bitCast<float, int>(value))
+    return true
+  }
+}

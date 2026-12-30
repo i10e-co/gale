@@ -1,0 +1,24 @@
+// A tight floating-point loop.
+import { print } from "std/io"
+
+export function main(): void {
+  const size = 1200
+  let inside = 0
+  for (let py = 0; py < size; py++) {
+    for (let px = 0; px < size; px++) {
+      const cx = float(px) * 3.0 / float(size) - 2.0
+      const cy = float(py) * 2.0 / float(size) - 1.0
+      let x = 0.0
+      let y = 0.0
+      let k = 0
+      while (k < 100 && x * x + y * y < 4.0) {
+        const t = x * x - y * y + cx
+        y = 2.0 * x * y + cy
+        x = t
+        k++
+      }
+      if (k == 100) inside++
+    }
+  }
+  print(inside)
+}

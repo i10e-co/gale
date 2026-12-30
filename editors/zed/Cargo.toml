@@ -1,0 +1,17 @@
+[package]
+name = "zed_gale"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+# Zed builds this crate to WebAssembly on its own. It is not part of the
+# compiler workspace.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+zed_extension_api = "0.7.0"

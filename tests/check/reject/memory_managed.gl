@@ -1,0 +1,5 @@
+// error: `bitCast` requires equal-width integer or floating-point types
+import { bitCast } from "std/memory"
+export function main(): void {
+  unsafe { const bad = bitCast<int, string>(0) }
+}

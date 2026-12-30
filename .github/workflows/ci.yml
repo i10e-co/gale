@@ -1,0 +1,71 @@
+name: Gale CI
+
+on:
+  push:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  commits:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test CI policy
+        run: python3 -m unittest discover -s tests -p test_ci.py -v
+      - name: Check PR title, every new commit and patch whitespace
+        run: python3 tools/ci.py commits
+
+  checks:
+    name: ${{ matrix.check }}
+    # Both Gale code generators run on Apple silicon. Each performance job
+    # builds and measures both revisions on the very same machine.
+    runs-on: macos-15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [style, performance]
+    env:
+      RUSTUP_TOOLCHAIN: 1.99.1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare the compiler toolchain
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+          if ! test -x "$(brew --prefix)/opt/llvm@23/bin/llvm-config"; then
+            brew install llvm@23
+          fi
+          prefix="$(brew --prefix llvm@23)"
+          "$prefix/bin/llvm-config" --version | grep '^23\.1\.'
+          echo "LLVM_SYS_231_PREFIX=$prefix" >> "$GITHUB_ENV"
+      - name: Install Python formatter and linter
+        if: matrix.check == 'style'
+        run: python3 -m pip install ruff==0.14.14
+      - name: Run ${{ matrix.check }} checks
+        run: python3 tools/ci.py ${{ matrix.check }}
+      - name: Run the handbook examples
+        if: matrix.check == 'style'
+        run: GLC=target/release/glc python3 tests/test_handbook.py
+      - name: Verify RPC and PTYs on Apple silicon
+        if: matrix.check == 'style'
+        run: |
+          python3 tests/rpc.py target/release/galec --backend native
+          python3 tests/dev.py target/release/glc --backend native
+          python3 tests/pty.py target/release/glc --backend native

@@ -1,0 +1,40 @@
+// A tree of tagged unions, built and evaluated recursively.
+import { print } from "std/io"
+
+type Expr =
+  | { kind: "num", value: int }
+  | { kind: "add", args: Expr[] }
+  | { kind: "mul", args: Expr[] }
+
+function build(depth: int, seed: int): Expr {
+  if (depth == 0) return { kind: "num", value: seed % 7 + 1 }
+  const a = build(depth - 1, seed * 3 + 1)
+  const b = build(depth - 1, seed * 5 + 2)
+  if (depth % 2 == 0) return { kind: "add", args: [a, b] }
+  return { kind: "mul", args: [a, b] }
+}
+
+function evaluate(e: Expr): int {
+  return match (e) {
+    { kind: "num", value } => value,
+    { kind: "add", args } => {
+      let s = 0
+      for (const a of args) s = (s + evaluate(a)) % 1000003
+      s
+    },
+    { kind: "mul", args } => {
+      let p = 1
+      for (const a of args) p = (p * evaluate(a)) % 1000003
+      p
+    },
+  }
+}
+
+export function main(): void {
+  let total = 0
+  for (let r = 0; r < 20; r++) {
+    const t = build(16, r)
+    total = (total + evaluate(t)) % 1000003
+  }
+  print(total)
+}

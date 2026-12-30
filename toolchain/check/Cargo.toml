@@ -1,0 +1,12 @@
+[package]
+name = "check"
+description = "Gale syntax tree to typed program: names, imports, types and safety rules"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+syntax = { path = "../syntax" }
+serde = { version = "1", features = ["derive"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+semver = "1"

@@ -1,0 +1,6 @@
+// panic: division by zero
+import { print } from "std/io"
+export function main(): void {
+  const d = [0][0]
+  print(10 / d)
+}

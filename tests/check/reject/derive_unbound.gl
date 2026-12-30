@@ -1,0 +1,6 @@
+// error: cannot derive `stringify` for `Action`: $.callback: unsupported JSON type
+import { stringify } from "std/json"
+type Action = { callback: () => void }
+function render<T>(t: T): string { return stringify(t) }
+function forward<T>(t: T): string { return render(t) }
+function bad(action: Action): string { return forward(action) }

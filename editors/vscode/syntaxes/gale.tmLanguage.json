@@ -1,0 +1,151 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Gale",
+  "scopeName": "source.gale",
+  "fileTypes": ["gl"],
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#typescript-only" },
+    { "include": "#declarations" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#calls" },
+    { "include": "#properties" },
+    { "include": "#operators" },
+    { "include": "#punctuation" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.double-slash.gale", "match": "//.*$" },
+        { "name": "comment.block.gale", "begin": "/\\*", "end": "\\*/" }
+      ]
+    },
+    "escapes": {
+      "name": "constant.character.escape.gale",
+      "match": "\\\\(?:u\\{[0-9A-Fa-f]+\\}|[ntr0\\\\\"'`$])"
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.gale",
+          "begin": "\"",
+          "end": "\"|$",
+          "patterns": [{ "include": "#escapes" }]
+        },
+        {
+          "name": "string.quoted.single.gale",
+          "begin": "'",
+          "end": "'|$",
+          "patterns": [{ "include": "#escapes" }]
+        },
+        {
+          "name": "string.template.gale",
+          "begin": "`",
+          "end": "`",
+          "patterns": [
+            { "include": "#escapes" },
+            {
+              "name": "meta.template.expression.gale",
+              "begin": "\\$\\{",
+              "end": "\\}",
+              "beginCaptures": { "0": { "name": "punctuation.definition.template-expression.begin.gale" } },
+              "endCaptures": { "0": { "name": "punctuation.definition.template-expression.end.gale" } },
+              "contentName": "meta.embedded.line.gale",
+              "patterns": [{ "include": "$self" }]
+            }
+          ]
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.hex.gale", "match": "\\b0[xX][0-9A-Fa-f_]+\\b" },
+        { "name": "constant.numeric.decimal.gale", "match": "\\b[0-9][0-9_]*(?:\\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9]+)?\\b" }
+      ]
+    },
+    "typescript-only": {
+      "comment": "TypeScript features that Gale does not have. The compiler explains the replacement.",
+      "patterns": [
+        { "name": "invalid.illegal.gale", "match": "===|!==" },
+        { "name": "invalid.illegal.gale", "match": "\\b(?:var|undefined|class|enum)\\b" }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(function)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.function.gale" },
+            "2": { "name": "entity.name.function.gale" }
+          }
+        },
+        {
+          "match": "\\b(type|interface)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.gale" },
+            "2": { "name": "entity.name.type.gale" }
+          }
+        },
+        {
+          "match": "\\b(impl)\\b(?:\\s*<[^>]*>)?\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.gale" },
+            "2": { "name": "entity.name.type.gale" }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        { "name": "keyword.control.gale", "match": "\\b(?:if|else|for|while|break|continue|return|throw|try|catch|match)\\b" },
+        { "name": "keyword.control.import.gale", "match": "\\b(?:import|export|from)\\b" },
+        { "name": "keyword.operator.expression.gale", "match": "\\b(?:as|of|new|await)\\b" },
+        { "name": "storage.type.gale", "match": "\\b(?:const|let|function|type|interface|impl|extern)\\b" },
+        { "name": "storage.modifier.gale", "match": "\\b(?:inout|unsafe|async|throws)\\b" },
+        { "name": "constant.language.gale", "match": "\\b(?:true|false|null)\\b" },
+        { "name": "variable.language.self.gale", "match": "\\bself\\b" }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "support.type.primitive.gale",
+          "match": "\\b(?:int|float|bool|string|void|never|i8|i16|i32|i64|u8|u16|u32|u64|usize|isize|f32|f64)\\b"
+        },
+        { "name": "entity.name.type.gale", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" }
+      ]
+    },
+    "calls": {
+      "match": "\\b(?!(?:if|for|while|match|catch|return)\\b)([a-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+      "captures": { "1": { "name": "entity.name.function.call.gale" } }
+    },
+    "properties": {
+      "match": "(?<=\\.)([A-Za-z_][A-Za-z0-9_]*)\\b(?!\\s*\\()",
+      "captures": { "1": { "name": "variable.other.property.gale" } }
+    },
+    "operators": {
+      "patterns": [
+        { "name": "storage.type.function.arrow.gale", "match": "=>" },
+        { "name": "keyword.operator.reference.gale", "match": "&(?=[A-Za-z_(])" },
+        { "name": "keyword.operator.optional.gale", "match": "\\?\\.|\\?\\?" },
+        { "name": "keyword.operator.comparison.gale", "match": "==|!=|<=|>=" },
+        { "name": "keyword.operator.logical.gale", "match": "&&|\\|\\||!" },
+        { "name": "keyword.operator.increment.gale", "match": "\\+\\+|--" },
+        { "name": "keyword.operator.assignment.gale", "match": "[-+*/%]?=" },
+        { "name": "keyword.operator.arithmetic.gale", "match": "[-+*/%]" },
+        { "name": "keyword.operator.gale", "match": "[<>|&?]" }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        { "name": "punctuation.separator.comma.gale", "match": "," },
+        { "name": "punctuation.terminator.statement.gale", "match": ";" },
+        { "name": "punctuation.accessor.gale", "match": "\\." },
+        { "name": "punctuation.separator.colon.gale", "match": ":" }
+      ]
+    }
+  }
+}

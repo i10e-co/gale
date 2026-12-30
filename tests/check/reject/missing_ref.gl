@@ -1,0 +1,6 @@
+// error: this parameter is `inout`, so the call must show that the value can change
+function bump(inout n: int): void { n += 1 }
+function f(): void {
+  let a = 1
+  bump(a)
+}

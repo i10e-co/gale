@@ -1,0 +1,22 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "build gale-lsp",
+      "type": "shell",
+      "command": "cargo build -p language-server",
+      "problemMatcher": ["$rustc"]
+    },
+    {
+      "label": "compile extension",
+      "type": "npm",
+      "script": "compile",
+      "path": "editors/vscode",
+      "problemMatcher": ["$tsc"]
+    },
+    {
+      "label": "build gale extension",
+      "dependsOn": ["build gale-lsp", "compile extension"]
+    }
+  ]
+}

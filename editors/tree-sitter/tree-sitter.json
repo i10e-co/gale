@@ -1,0 +1,19 @@
+{
+  "grammars": [
+    {
+      "name": "gale",
+      "camelcase": "Gale",
+      "scope": "source.gale",
+      "path": ".",
+      "file-types": [
+        "gl"
+      ],
+      "highlights": "../zed/languages/gale/highlights.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT",
+    "description": "Tree-sitter grammar for the Gale language"
+  }
+}

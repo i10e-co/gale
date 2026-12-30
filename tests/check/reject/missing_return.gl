@@ -1,0 +1,4 @@
+// error: function `f` does not return a value on every path
+function f(b: bool): int {
+  if (b) return 1
+}

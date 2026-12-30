@@ -1,0 +1,80 @@
+import { store, openSession, runReport, closeSession, create, snapshot, step, decide, stop, launch } from "./jobs"
+import { Job } from "./models"
+import { sleep } from "std/task"
+
+function requireJob(value: Job | null): Job {
+  if (value == null) panic("expected job")
+  return value
+}
+
+function testSessions(): void {
+  const db = store()
+  assert(openSession(db, " ") == null)
+  assert(runReport(db, 0, "missing") == null && runReport(db, 1, "missing") == null)
+  assert(openSession(db, "First") != null && openSession(db, "Second") != null)
+  const a = requireJob(runReport(db, 1, "A"))
+  const b = requireJob(runReport(db, 1, "B"))
+  const c = requireJob(runReport(db, 2, "C"))
+  const standalone = requireJob(create(db, "D"))
+  const waiting = requireJob(step(db, a))
+  const permission = waiting.pending
+  if (permission == null) panic("expected pending permission")
+  assert(permission.action == "publish" && permission.agentId == 1 && permission.revision == waiting.revision)
+  assert(waiting.agents[0].role == "coordinator" && waiting.agents[1].parentId == 0)
+  assert(waiting.agents[1].phase == "waiting" && waiting.agents[2].phase == "queued")
+  const approved = requireJob(decide(db, { id: a.id, revision: permission.revision, choice: "trust" }))
+  assert(approved.pending == null)
+  const next = requireJob(step(db, approved))
+  const publishing = requireJob(step(db, next))
+  assert(publishing.agents[1].phase == "done" && publishing.agents[2].phase == "publishing")
+  const sibling = requireJob(step(db, b))
+  assert(!sibling.trusted && sibling.pending != null)
+  assert(closeSession(db, 1) != null && closeSession(db, 1) == null)
+  assert(runReport(db, 1, "too late") == null && step(db, publishing) == null)
+  assert(decide(db, { id: b.id, revision: sibling.revision, choice: "once" }) == null)
+  const board = snapshot(db)
+  assert(board.sessions[0].closed && !board.sessions[1].closed)
+  assert(board.jobs[0].published == 1 && board.jobs[0].agents[2].phase == "cancelled")
+  assert(board.jobs[1].pending == null && board.jobs[1].phase == "cancelled")
+  assert(step(db, c) != null && step(db, standalone) != null)
+}
+
+export function main(): void {
+  testSessions()
+  const db = store()
+  const other = store()
+  assert(create(db, " ") == null)
+  const a = requireJob(create(db, "A"))
+  const b = requireJob(create(db, "B"))
+  const before = snapshot(db)
+  const first = requireJob(step(db, a))
+  assert(step(db, first) == null && first.published == 0)
+  assert(stop(other, a.id) == null && snapshot(other).jobs.length == 0)
+  const second = requireJob(step(db, b))
+  const approved = requireJob(decide(db, { id: a.id, revision: first.revision, choice: "once" }))
+  const prepared = requireJob(step(db, approved))
+  const again = requireJob(step(db, prepared))
+  assert(again.published == 1 && again.phase == "waiting")
+  assert(decide(db, { id: a.id, revision: first.revision, choice: "trust" }) == null)
+  assert(decide(db, { id: a.id, revision: again.revision, choice: "bogus" }) == null)
+  const trusted = requireJob(decide(db, { id: a.id, revision: again.revision, choice: "trust" }))
+  let current = trusted
+  for (let i = 0; i < 3; i++) current = requireJob(step(db, current))
+  assert(current.phase == "done" && current.published == 3)
+  assert(stop(db, a.id) == null && step(db, trusted) == null)
+  const denied = requireJob(decide(db, { id: b.id, revision: second.revision, choice: "deny" }))
+  assert(!denied.trusted && denied.published == 0 && step(db, denied) == null)
+  assert(before.jobs[0].phase == "preparing" && before.revision == 2)
+
+  // No subscriber is attached. The second worker must progress even if the
+  // first job is cancelled while its worker sleeps.
+  const c = requireJob(create(db, "C"))
+  const d = requireJob(create(db, "D"))
+  launch(db, c)
+  launch(db, d)
+  requireJob(stop(db, c.id))
+  for (let i = 0; i < 100 && snapshot(db).jobs[3].phase != "waiting"; i++) sleep(30)
+  const resumed = snapshot(db)
+  assert(resumed.jobs[2].phase == "cancelled" && step(db, c) == null)
+  assert(resumed.jobs[3].phase == "waiting" && !resumed.jobs[3].trusted)
+}

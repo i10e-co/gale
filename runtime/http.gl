@@ -1,0 +1,305 @@
+// One HTTP wire implementation on both platforms. Only the socket and TLS
+// bindings vary by target; a failed transfer is never replayed automatically.
+import { address, addressOf, atomicCAS, atomicStore, bytesAddress, functionAddress, load,
+  loadInt, pointer, sizeOf, store, storeByte } from "std/memory"
+import { Buffer, Request, cancelled, checkTime, fieldName, text } from "./http_common"
+import { Reader, begin, closeClient, finishUpload, newClient, nextPart, reader, release, transfer, writeChunk } from "./http_wire"
+
+extern "C" {
+  function gale_obj_new(n: int, drop: int): int
+  function gale_retain(p: int): void
+  function gale_obj_release(p: int): void
+  function gale_str_new(bytes: int, len: int): int
+  function gale_clock(): int
+  function gale_darwin(): bool
+  function gale_free(p: int): void
+  function inet_pton(family: i32, src: int, dst: int): i32
+}
+
+// A borrowed Str is { rc, length, bytes... }. Copy small fields only; the
+// body stays borrowed through transfer, including embedded zero bytes.
+function input(raw: int, limit: int, error: string): string throws string {
+  unsafe {
+    const n = loadInt(raw + 8)
+    if (n < 0 || n > limit) throw error
+    return text(raw + 16, n)
+  }
+}
+
+type Endpoint = { secure: bool, authority: string, host: string, port: string, path: string }
+
+type IPv6Address = { hi: int, lo: int }
+
+function ipv6(host: string): bool {
+  if (host.length > 45 || host.includes("%")) return false
+  let bytes: IPv6Address = { hi: 0, lo: 0 }
+  unsafe { return inet_pton(gale_darwin() ? 30 : 10, bytesAddress(host), address(addressOf(&bytes))) == 1 }
+}
+
+function endpoint(url: string): Endpoint throws string {
+  for (let i = 0; i < url.length; i++) {
+    const c = int(url.byteAt(i))
+    if (c <= 32 || c == 127 || c == 92) throw "invalid URL"
+  }
+  const scheme = url.slice(0, 8).toLowerCase()
+  const secure = scheme == "https://"
+  if (!secure && !scheme.startsWith("http://")) throw "invalid URL"
+  const start = secure ? 8 : 7
+  const fragment = url.indexOf("#")
+  const end = fragment < 0 ? url.length : fragment
+  let i = start
+  while (i < end && url.byteAt(i) != 47 && url.byteAt(i) != 63) i++
+  const authority = url.slice(start, i)
+  let path = url.slice(i, end)
+  if (!path.startsWith("/")) path = "/" + path
+
+  // A single unambiguous authority supplies DNS, TLS verification and Host.
+  // No embedded credentials, percent escapes, zone identifiers or raw IPv6.
+  let host = ""
+  let offset = 0
+  if (authority.startsWith("[")) {
+    const bracket = authority.indexOf("]")
+    if (bracket < 2) throw "invalid URL"
+    host = authority.slice(1, bracket)
+    if (!ipv6(host)) throw "invalid URL"
+    offset = bracket + 1
+  } else {
+    const colon = authority.indexOf(":")
+    offset = colon < 0 ? authority.length : colon
+    host = authority.slice(0, offset)
+    if (host == "" || host.length > 254 || host.startsWith(".") || host.includes("..")) throw "invalid URL"
+    for (let j = 0; j < host.length; j++) {
+      const c = int(host.byteAt(j))
+      if ((c < 48 || c > 57) && (c < 65 || c > 90) && (c < 97 || c > 122) &&
+          c != 45 && c != 46 && c != 95) throw "invalid URL"
+    }
+  }
+  let port = secure ? "443" : "80"
+  if (offset != authority.length) {
+    if (authority.byteAt(offset) != 58) throw "invalid URL"
+    port = authority.slice(offset + 1, authority.length)
+    if (port.length < 1 || port.length > 5) throw "invalid URL"
+    let n = 0
+    for (let j = 0; j < port.length; j++) {
+      const c = int(port.byteAt(j))
+      if (c < 48 || c > 57) throw "invalid URL"
+      n = n * 10 + c - 48
+    }
+    if (n < 1 || n > 65535) throw "invalid URL"
+    port = string(n)
+  }
+  return { secure, authority, host, port, path }
+}
+
+function request(methodPtr: int, urlPtr: int, body: int, lines: int, seconds: int, token: int, upload: bool): Request throws string {
+  let now = 0
+  let length = 0
+  unsafe {
+    now = gale_clock()
+    length = loadInt(body + 8)
+  }
+  if (cancelled(token)) throw "cancelled"
+  if (seconds < 1 || seconds > (9223372036854775807 - now) / 1000) throw "invalid timeout"
+  const deadline = now + seconds * 1000
+  const method = try input(methodPtr, 7, "unsupported HTTP method")
+  if (method != "GET" && method != "HEAD" && method != "POST" && method != "PUT" &&
+      method != "PATCH" && method != "DELETE" && method != "OPTIONS") throw "unsupported HTTP method"
+  if ((method == "GET" || method == "HEAD") && (upload || length != 0)) throw "GET and HEAD cannot have a request body"
+  if (upload && length != 0) throw "streaming upload requires an empty initial body"
+  const hasBody = upload || length != 0 || method == "POST" || method == "PUT" || method == "PATCH"
+  const url = try input(urlPtr, 65536, "invalid URL")
+  const target = try endpoint(url)
+  const fields = try input(lines, 65536, "invalid HTTP header")
+  let headers: string[] = []
+  let accept = false
+  let contentType = false
+  if (fields != "") {
+    headers = fields.split("\n")
+    if (headers.length > 512) throw "too many HTTP headers"
+    for (const line of headers) {
+      const name = fieldName(line)
+      // The transport alone controls authority, framing and hop-by-hop
+      // semantics, including the choice of a single body length or chunking.
+      if (name == "" || name == "host" || name == "content-length" || name == "transfer-encoding" ||
+          name == "connection" || name == "proxy-connection" || name == "upgrade" || name == "expect" ||
+          name == "trailer" || name == "te" || name == "keep-alive") throw "invalid HTTP header"
+      if (name == "accept") accept = true
+      if (name == "content-type") contentType = true
+    }
+  }
+  if (!accept) headers.push("Accept: */*")
+  if (hasBody && !contentType) headers.push("Content-Type: application/x-www-form-urlencoded")
+  return { method, secure: target.secure, authority: target.authority, host: target.host, port: target.port,
+    path: target.path, headers, hasBody, body: body + 16, length, token, deadline,
+    connectDeadline: min(deadline, now + 15000) }
+}
+
+function send(client: int, method: int, url: int, body: int, headers: int, seconds: int, token: int, inout result: Buffer): int throws string {
+  const req = try request(method, url, body, headers, seconds, token, false)
+  const status = try transfer(client, req, &result)
+  try checkTime(req.deadline, token)
+  if (status < 100 || status > 599) throw "invalid HTTP status"
+  return status
+}
+
+// std/http expects the three ASCII status digits followed by arbitrary bytes.
+// 000 denotes an input or transport error, never a partial response.
+export function gale_http_send_cancellable(method: int, url: int, body: int, headers: int, seconds: int, token: int): int {
+  return gale_http_send_with(0, method, url, body, headers, seconds, token)
+}
+
+export function gale_http_send_with(client: int, method: int, url: int, body: int, headers: int, seconds: int, token: int): int {
+  let result: Buffer = { data: 0, used: 0, capacity: 0 }
+  const status = catch (send(client, method, url, body, headers, seconds, token, &result)) { error => {
+    const message = cancelled(token) ? "000cancelled" : "000" + error
+    unsafe {
+      if (result.data != 0) gale_free(result.data)
+      return gale_str_new(bytesAddress(message), message.length)
+    }
+  } }
+  unsafe {
+    if (result.data == 0) {
+      const digits = string(status)
+      return gale_str_new(bytesAddress(digits), 3)
+    }
+    storeByte(result.data, 48 + status / 100)
+    storeByte(result.data + 1, 48 + status / 10 % 10)
+    storeByte(result.data + 2, 48 + status % 10)
+    const response = gale_str_new(result.data, result.used + 3)
+    gale_free(result.data)
+    return response
+  }
+}
+
+export function gale_http_client(): int { return newClient() }
+
+export function gale_http_close_client(client: int): int { return closeClient(client) ? 1 : 0 }
+
+// An opaque stream is (rc, drop, busy, exchange). Copies share one cursor,
+// not copies of the socket or connection lease. A second task cannot access
+// the cursor during I/O; cancellation uses its independent atomic token.
+const BUSY = 16
+const PAYLOAD = 24
+const UPLOADING = 1
+const READING = 2
+const COMPLETE = 3
+const ABORTED = 4
+type Exchange = { r: Reader, phase: int }
+
+function settle(inout x: Exchange, complete: bool): void {
+  if (x.r.token == 0) return
+  release(&x.r, complete)
+  unsafe {
+    gale_obj_release(x.r.client)
+    gale_obj_release(x.r.token)
+  }
+  x.r.client = 0
+  x.r.token = 0
+  x.phase = complete ? COMPLETE : ABORTED
+}
+
+function destroyStream(handle: int): void {
+  unsafe {
+    let x = load(pointer<Exchange>(handle + PAYLOAD))
+    settle(&x, false)
+  }
+}
+
+export function gale_http_stream_with(client: int, token: int): int {
+  unsafe {
+    const handle = gale_obj_new(PAYLOAD + sizeOf<Exchange>(), functionAddress(destroyStream))
+    gale_retain(client)
+    gale_retain(token)
+    store(pointer<Exchange>(handle + PAYLOAD), { r: reader(client, token), phase: 0 })
+    return handle
+  }
+}
+
+export function gale_http_stream_new(token: int): int { return gale_http_stream_with(0, token) }
+
+function raw(s: string): int {
+  unsafe { return gale_str_new(bytesAddress(s), s.length) }
+}
+
+function failure(inout x: Exchange, error: string): int {
+  const message = x.r.token != 0 && cancelled(x.r.token) ? "cancelled" : error
+  settle(&x, false)
+  return raw("-" + message)
+}
+
+function start(inout x: Exchange, method: int, url: int, body: int, headers: int, seconds: int, upload: bool): int throws string {
+  const req = try request(method, url, body, headers, seconds, x.r.token, upload)
+  let lines: string[] = []
+  const status = try begin(&x.r, req, upload, true, &lines)
+  x.phase = upload ? UPLOADING : READING
+  return raw(string(status) + lines.join("\n"))
+}
+
+// Called once by std/http before publishing the handle. Only the initial
+// write borrows the caller's strings; subsequent calls take their own bytes.
+export function gale_http_begin(handle: int, method: int, url: int, body: int, headers: int, seconds: int, upload: int): int {
+  unsafe {
+    const p = pointer<Exchange>(handle + PAYLOAD)
+    let x = load(p)
+    const result = catch (start(&x, method, url, body, headers, seconds, upload != 0)) { error => failure(&x, error) }
+    store(p, x)
+    return result
+  }
+}
+
+const WRITE = 1
+const FINISH = 2
+const READ = 3
+const ABORT = 4
+
+// Final responses carry three status digits then LF-separated validated fields.
+// Other operations return '+' followed by a binary span, or an
+// empty success/EOF. '-' always denotes an error, never a partial success.
+function advance(inout x: Exchange, op: int, data: int): int throws string {
+  if (op == ABORT) {
+    settle(&x, false)
+    return raw("")
+  }
+  if (op == READ) {
+    if (x.phase == COMPLETE) return raw("")
+    if (x.phase != READING) throw "HTTP stream not readable"
+    const n = try nextPart(&x.r)
+    if (n == 0) {
+      settle(&x, true)
+      return raw("")
+    }
+    unsafe {
+      // Prefix the span in already-consumed storage (or the spare byte
+      // before the slab). No copy of the unconsumed part is necessary.
+      const p = x.r.data + x.r.start - n - 1
+      storeByte(p, 43)
+      return gale_str_new(p, n + 1)
+    }
+  }
+  if (x.phase != UPLOADING) throw "HTTP upload not writable"
+  if (op == WRITE) {
+    unsafe { try writeChunk(x.r, data + 16, loadInt(data + 8)) }
+    return raw("")
+  }
+  let lines: string[] = []
+  const status = try finishUpload(&x.r, &lines)
+  x.phase = READING
+  return raw(string(status) + lines.join("\n"))
+}
+
+function operate(handle: int, op: int, data: int): int {
+  unsafe {
+    if (atomicCAS(handle + BUSY, 0, 1) != 0) return raw("-HTTP stream busy")
+    const p = pointer<Exchange>(handle + PAYLOAD)
+    let x = load(p)
+    const result = catch (advance(&x, op, data)) { error => failure(&x, error) }
+    store(p, x)
+    atomicStore(handle + BUSY, 0)
+    return result
+  }
+}
+
+export function gale_http_write(handle: int, data: int): int { return operate(handle, WRITE, data) }
+export function gale_http_finish(handle: int): int { return operate(handle, FINISH, 0) }
+export function gale_http_read(handle: int): int { return operate(handle, READ, 0) }
+export function gale_http_abort(handle: int): int { return operate(handle, ABORT, 0) }

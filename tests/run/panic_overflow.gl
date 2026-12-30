@@ -1,0 +1,5 @@
+// panic: integer overflow
+export function main(): void {
+  let x: u8 = 250
+  for (let i = 0; i < 10; i++) x += 1
+}

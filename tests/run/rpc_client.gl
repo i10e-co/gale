@@ -1,0 +1,92 @@
+import { client, call, subscribe } from "std/rpcClient"
+import { Contract, Feed, Route } from "std/rpc"
+import { Codec, Decoded } from "std/codec"
+import { accept, listen, localAddress, read, writeAll, TcpListener, NetError } from "std/net"
+import { Channel, spawn, cancel } from "std/task"
+import { print } from "std/io"
+
+type Item = { n: int }
+
+function decode(text: string): Decoded<Item> {
+  if (text == "{\"n\":2}") return { value: { n: 2 }, error: "" }
+  return { value: null, error: "bad item" }
+}
+
+function exchange(listener: TcpListener, step: int, ack: Channel<int>): bool throws NetError {
+  const socket = try accept(listener, 5000)
+  let request = ""
+  while (!request.endsWith("\r\n\r\n{\"n\":1}")) {
+    const chunk = try read(socket, 2048)
+    if (chunk == null || request.length > 4096) return false
+    request += chunk
+  }
+  assert(request.startsWith("POST /rpc/items.get HTTP/1.1\r\n"))
+  assert(request.includes("\r\nX-Test: client\r\n"))
+  if (step == 3) {
+    assert(request.includes("\r\nLast-Event-ID: first\r\n"))
+    try writeAll(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n: keep-alive\n\nid: sec")
+    assert(ack.receive() == 1)
+    try writeAll(socket, "ond\ndata: {\"n\":2}\n\nid: ignored\ndata: invalid\n\n")
+    return (try read(socket, 1)) == null
+  }
+  if (step == 7) {
+    try writeAll(socket, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n: keep-alive\n\n")
+    return (try read(socket, 1)) == null
+  }
+  let status = "200 OK"
+  let body = "{\"n\":2}"
+  if (step == 1 || step == 2) {
+    status = "409 Conflict"
+    body = "{\"status\":409,\"code\":\"conflict\",\"message\":\"exists\"}"
+  }
+  if (step == 4) body = "id: x\ndata: {\"n\":2}\n"
+  if (step == 5) body = "bad"
+  if (step == 6) body = "id: second\ndata: {\"n\":2}\n\n: keep-alive\n\n"
+  try writeAll(socket, `HTTP/1.1 ${status}\r\nContent-Length: ${body.length}\r\n\r\n${body}`)
+  return true
+}
+
+export function main(): void throws NetError {
+  const codec: Codec<Item> = { encode: item => `{"n":${item.n}}`, decode, schema: "{}" }
+  const route: Route = { name: "items.get", method: "GET", path: "/items", status: 200, description: "", tags: [], mappings: [], errors: [], timeoutMs: 0 }
+  const contract: Contract<Item, Item> = { route, input: codec, output: codec }
+  const listener = try listen("127.0.0.1:0")
+  let c = client("http://" + (try localAddress(listener)) + "/")
+  c.headers = ["X-Test: client"]
+  c.timeoutSeconds = 5
+  const ack = new Channel<int>()
+  spawn(() => {
+    for (let i = 0; i < 8; i++) assert(catch (exchange(listener, i, ack)) { e => false })
+  })
+  const input: Item = { n: 1 }
+  const value = call(c, contract, input).value
+  assert(value != null && value.n == 2)
+  const fault = call(c, contract, input).error
+  assert(fault != null && fault.status == 409 && fault.code == "conflict" && fault.message == "exists")
+  const feed: Feed<Item> = {
+    heartbeat: () => { ack.send(1); return true },
+    send: (id, item) => { assert(id == "second" && item.n == 2); ack.send(2); return false }
+  }
+  const err = subscribe(c, contract, input, "", feed)
+  assert(err != null && err.status == 409 && err.code == "conflict")
+  assert(subscribe(c, contract, input, "first", feed) == null)
+  assert(ack.receive() == 2)
+  const truncated = subscribe(c, contract, input, "", feed)
+  assert(truncated != null && truncated.code == "decode")
+  const bad = call(c, contract, input).error
+  assert(bad != null && bad.code == "decode" && bad.message == "bad item")
+  const all: Feed<Item> = {
+    heartbeat: () => { ack.send(1); return true },
+    send: (id, item) => { assert(id == "second" && item.n == 2); ack.send(2); return true }
+  }
+  assert(subscribe(c, contract, input, "", all) == null)
+  assert(ack.receive() == 2 && ack.receive() == 1)
+  const token = c.token
+  spawn(() => { assert(ack.receive() == 1); cancel(token) })
+  const cancelled = subscribe(c, contract, input, "", all)
+  assert(cancelled != null && cancelled.code == "cancelled")
+  const stopped = call(c, contract, input).error
+  assert(stopped != null && stopped.code == "cancelled")
+  print("ok")
+}
+// out: ok

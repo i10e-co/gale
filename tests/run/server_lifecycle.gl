@@ -1,0 +1,198 @@
+// Fixed concurrency, no per-connection tasks. Also runnable under a low fd limit.
+import { serveWith, serverOptions, response, sse, Request, Response, Sink, ServerOptions } from "std/server"
+import { listen, localAddress, connect, read, readCancellable, accept, finish, writeAll, TcpListener, TcpStream, NetError } from "std/net"
+import { spawn, Channel, CancellationToken, cancellationToken, cancel, isCancelled } from "std/task"
+import { millis, sleepMs } from "std/time"
+
+function start(listener: TcpListener, handler: (Request) => Response, stop: CancellationToken,
+  options: ServerOptions): Channel<bool> {
+  const done = new Channel<bool>()
+  spawn(() => {
+    catch (serveWith(listener, handler, stop, options)) { e => panic(e.message) }
+    done.send(true)
+  })
+  return done
+}
+
+function open(addr: string, path: string, fields: string): TcpStream throws NetError {
+  const client = try connect(addr, 5000)
+  try writeAll(client, `POST /${path} HTTP/1.1\r\nHost: ${addr}\r\n${fields}`)
+  return client
+}
+
+function check(client: TcpStream, status: int, body: string): void throws NetError {
+  let text = ""
+  while (true) {
+    const piece = try read(client, 4096)
+    if (piece == null) break
+    text += piece
+  }
+  assert(text.startsWith(`HTTP/1.1 ${status} `))
+  assert(text.endsWith("\r\n\r\n" + body))
+}
+
+function load(addr: string, rounds: int): void throws NetError {
+  for (let i = 0; i < rounds; i++) {
+    if (i % 8 == 0) {
+      try check(try open(addr, "", "Content-Length: 33\r\n\r\n"), 413, "413\n")
+    } else {
+      const body = `binary\0${i}`
+      const client = try open(addr, "echo", `Content-Length: ${body.length}\r\n\r`)
+      try writeAll(client, "\n" + body)
+      try check(client, 200, body)
+    }
+  }
+}
+
+function invalid(listener: TcpListener, options: ServerOptions): bool throws NetError {
+  const stop = cancellationToken()
+  cancel(stop)
+  try serveWith(listener, req => response(200, "text/plain", ""), stop, options)
+  return false
+}
+
+// The handler is not polling req.disconnected(): its nested operation
+// must see request cancellation independently of the blocked worker.
+function blocked(peer: TcpStream, token: CancellationToken): bool throws NetError {
+  try readCancellable(peer, 1, 10000, token)
+  return false
+}
+
+function propagation(listener: TcpListener, addr: string): void throws NetError {
+  const upstream = try listen("127.0.0.1:0")
+  const conn = try connect(try localAddress(upstream), 5000)
+  const peer = try accept(upstream, 5000)
+  const started = new Channel<bool>()
+  const stopped = new Channel<bool>()
+  let options = serverOptions()
+  options.workers = 1
+  const handler = (req: Request) => {
+    if (req.path == "/events") return sse(sink => {
+      const interrupted = catch (blocked(conn, req.token)) { e => e.message == "cancelled" && !e.timedOut }
+      stopped.send(interrupted && !sink.send("too late"))
+    })
+    started.send(true)
+    const interrupted = catch (blocked(conn, req.token)) { e => e.message == "cancelled" && !e.timedOut }
+    stopped.send(interrupted && req.disconnected())
+    return response(200, "text/plain", "returned")
+  }
+  const stop = cancellationToken()
+  const done = start(listener, handler, stop, options)
+  const one = try open(addr, "wait", "\r\n")
+  assert(started.receive())
+  try finish(one)
+  assert(stopped.receive())
+  try check(one, 200, "returned")
+  assert(!isCancelled(stop))
+  const two = try open(addr, "wait", "\r\n")
+  assert(started.receive())
+  sleepMs(100)
+  const before = millis()
+  cancel(stop)
+  assert(stopped.receive() && done.receive())
+  assert(millis() - before < 2000)
+  assert((try read(two, 1)) == null)
+  options.handlerTimeoutMs = 100
+  const again = cancellationToken()
+  const drained = start(listener, handler, again, options)
+  try check(try open(addr, "wait", "\r\n"), 503, "503\n")
+  assert(started.receive() && stopped.receive())
+  try check(try open(addr, "events", "\r\n"), 200, "")
+  assert(stopped.receive())
+  cancel(again)
+  assert(drained.receive())
+  // Cancelling the read must not shut down or consume from the shared socket.
+  try writeAll(peer, "x")
+  assert((try read(conn, 1)) == "x")
+}
+
+export function main(): void throws NetError {
+  const listener = try listen("127.0.0.1:0")
+  const addr = try localAddress(listener)
+  let options = serverOptions()
+  try propagation(listener, addr)
+  options.handlerTimeoutMs = -1
+  assert(catch (invalid(listener, options)) { e => e.operation == "serve" })
+  options.handlerTimeoutMs = 0
+  options.workers = 129
+  assert(catch (invalid(listener, options)) { e => e.operation == "serve" })
+  options.workers = 2
+  options.bodyLimit = 16777217
+  assert(catch (invalid(listener, options)) { e => e.operation == "serve" })
+  options.bodyLimit = 32
+  options.timeoutMs = 0
+  assert(catch (invalid(listener, options)) { e => e.operation == "serve" })
+  options.timeoutMs = 300
+  const first = cancellationToken()
+  const saved = new Channel<Request>()
+  const sinks = new Channel<Sink>()
+  const drained = start(listener, req => {
+    assert(req.path == "/save")
+    saved.send(req)
+    return sse(sink => { sinks.send(sink) })
+  }, first, options)
+  const expect = try open(addr, "save", "Expect: 100-Continue\r\nContent-Length: 1\r\n\r\n")
+  let interim = ""
+  while (!interim.endsWith("\r\n\r\n")) {
+    const piece = try read(expect, 64)
+    if (piece == null) panic("missing interim response: " + interim)
+    interim += piece
+  }
+  assert(interim == "HTTP/1.1 100 Continue\r\n\r\n")
+  try writeAll(expect, "a")
+  try check(expect, 200, "")
+  assert(saved.receive().body == "a" && !sinks.receive().send("late"))
+  try check(try open(addr, "", "Expect: 100-continue\r\nContent-Length: 33\r\n\r\n"), 413, "413\n")
+  try check(try open(addr, "", "Expect: something\r\n\r\n"), 417, "417\n")
+  try check(try open(addr, "", "Content-Length: 1\r\n\r\n"), 408, "408\n")
+  try check(try open(addr, "", "X: x\r\n".repeat(100) + "\r\n"), 431, "431\n")
+  try check(try open(addr, "save", "\r\n"), 200, "")
+  const old = saved.receive()
+  assert(old.disconnected() && isCancelled(old.token))
+  assert(!sinks.receive().send("late"))
+  cancel(first)
+  assert(drained.receive())
+
+  // Exercise reuse after shutdown. More clients than workers and many more
+  // requests than the descriptor budget, including failures and binary bodies.
+  options.timeoutMs = 10000
+  const stop = cancellationToken()
+  const ready = new Channel<bool>()
+  const failed = new Channel<bool>()
+  const done = start(listener, req => {
+    if (req.path == "/stall") return sse(sink => {
+      const block = "z".repeat(262144)
+      ready.send(true)
+      while (sink.send(block)) {}
+      failed.send(!sink.send("again"))
+    })
+    assert(req.path == "/echo")
+    return response(200, "application/octet-stream", req.body)
+  }, stop, options)
+  const fragmented = try open(addr, "echo", "Transfer-Encoding: chunked\r\n\r\n0")
+  for (const fragment of ["3\r", "\nx", "\0y\r", "\n1", "\r\nz\r\n0\r", "\n\r", "\n"]) {
+    sleepMs(10)
+    try writeAll(fragmented, fragment)
+  }
+  try check(fragmented, 200, "x\0yz")
+  const clients = new Channel<bool>()
+  for (let i = 0; i < 8; i++) spawn(() => {
+    catch (load(addr, 128)) { e => panic(e.message) }
+    clients.send(true)
+  })
+  for (let i = 0; i < 8; i++) assert(clients.receive())
+
+  // Neither a non-reading SSE consumer nor an incomplete upload should
+  // force shutdown to wait out the full 10-second socket timeout.
+  const slow = try open(addr, "echo", "Transfer-Encoding: chunked\r\n\r\n2\r\nx")
+  const stalled = try open(addr, "stall", "\r\n")
+  assert(ready.receive())
+  sleepMs(100)
+  const before = millis()
+  cancel(stop)
+  assert(failed.receive())
+  assert(done.receive())
+  assert(millis() - before < 3000)
+  assert((try read(stalled, 1)) == "H")
+  assert((try read(slow, 1)) == null)
+}

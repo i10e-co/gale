@@ -1,0 +1,470 @@
+// Foreground POSIX runner for std/command. The argv, entry and token pointers
+// are borrowed across the ABI; the returned Str is newly allocated.
+import {
+  address, addressOf, atomicLoad, atomicStore, bytesAddress,
+  functionAddress, invoke, load, loadByte, loadInt, pointer, staticWord, storeByte, storeInt
+} from "std/memory"
+
+extern "C" {
+  function gale_alloc(n: int): int
+  function gale_free(p: int): void
+  function gale_str_new(bytes: int, len: int): int
+  function gale_cancel_requested(token: int): int
+  function gale_foreground_trylock(): bool
+  function gale_foreground_unlock(): void
+  function gale_errno(): int
+  function gale_darwin(): bool
+
+  function clock_gettime(id: i32, time: int): i32
+  function dlsym(handle: int, name: int): int
+  function memset(dst: int, value: i32, n: int): int
+  function memcpy(dst: int, src: int, n: int): int
+  function memchr(src: int, value: i32, n: int): int
+  function memcmp(a: int, b: int, n: int): i32
+  function strlen(text: int): int
+  function strerror(error: i32): int
+  function sigaction(sig: i32, action: int, saved: int): i32
+  function sigemptyset(mask: int): i32
+  function raise(sig: i32): i32
+  function pipe(pair: int): i32
+  // The variadic integer goes in the third argument register on Linux,
+  // but in the first stack slot (after x0..x7) on Darwin arm64.
+  function fcntl(fd: i32, op: i32, reg: int, x3: int, x4: int, x5: int, x6: int, x7: int, stack: int): i32
+  function open(name: int, flags: i32): i32
+  function close(fd: i32): i32
+  function dup2(fd: i32, target: i32): i32
+  function read(fd: i32, buf: int, n: int): int
+  function write(fd: i32, buf: int, n: int): int
+  function poll(fds: int, count: int, delay: i32): i32
+  function fork(): i32
+  function gale_fork_lock(): void
+  function gale_fork_unlock(): void
+  function setsid(): i32
+  function execve(path: int, argv: int, envp: int): i32
+  function _exit(status: i32): never
+  function waitid(kind: i32, pid: i32, info: int, options: i32): i32
+  function waitpid(pid: i32, status: int, options: i32): i32
+  function kill(pid: i32, sig: i32): i32
+}
+
+const HALF = 15000
+const CAPACITY = 2 * HALF
+const LIMIT = 64 * 1024 * 1024
+const CHUNK = 8192
+const SIGINFO_SIZE = 128
+const EINTR = 4
+const ECHILD = 10
+const SIGINT = 2
+const EXITED = 69 // E
+const TIMEOUT = 84 // T
+const INTERRUPTED = 73 // I
+const FAILED = 70 // F
+
+type Capture = { data: int, total: int, callback: int, context: int }
+type OutputChunk = extern "C" { context: int, data: int, length: int }
+// message is either zero or a NUL-terminated static error message.
+type Outcome = { tag: int, code: int, message: int }
+type Pipe = { reader: i32, writer: i32 }
+type PollFd = extern "C" { fd: i32, events: i16, revents: i16 }
+type Timespec = extern "C" { sec: int, nsec: int }
+
+// Use CLOCK_MONOTONIC directly so a clock failure in the monitor takes the
+// same kill-and-reap path as a timeout, rather than losing the deadline.
+function millis(darwin: bool): int {
+  unsafe {
+    let t: Timespec = { sec: 0, nsec: 0 }
+    if (clock_gettime(darwin ? 6 : 1, address(addressOf(&t))) != 0) return -1
+    return t.sec * 1000 + t.nsec / 1000000
+  }
+}
+
+function failure(message: int): Outcome {
+  return { tag: FAILED, code: 125, message }
+}
+
+// Keep the prefix unchanged; only the second half wraps.
+function capture(inout out: Capture, src: int, n: int): bool {
+  unsafe {
+    if (out.callback != 0) {
+      let chunk: OutputChunk = { context: out.context, data: src, length: n }
+      invoke(out.callback, address(addressOf(&chunk)))
+    }
+    if (out.total + n > LIMIT) return false
+    let used = 0
+    while (used < n) {
+      const pos = out.total < HALF ? out.total : HALF + out.total % HALF
+      const size = n - used < CAPACITY - pos ? n - used : CAPACITY - pos
+      memcpy(out.data + pos, src + used, size)
+      out.total += size
+      used += size
+    }
+  }
+  return true
+}
+
+// Write the header backwards: tag, three status digits, omitted byte count,
+// LF. Only the tag distinguishes a timeout or interrupt from a normal exit.
+function encode(out: Capture, result: Outcome): int {
+  unsafe {
+    const kept = out.total < CAPACITY ? out.total : CAPACITY
+    const omitted = out.total - kept
+    const size = result.message == 0 ? kept : strlen(result.message)
+    const buf = gale_alloc(16 + size)
+    const payload = buf + 16
+    let p = payload - 1
+    storeByte(p, 10)
+    let left = omitted
+    while (true) {
+      p--
+      storeByte(p, 48 + left % 10)
+      left = left / 10
+      if (left == 0) break
+    }
+    storeByte(p - 4, result.tag)
+    storeByte(p - 3, 48 + result.code / 100)
+    storeByte(p - 2, 48 + result.code / 10 % 10)
+    storeByte(p - 1, 48 + result.code % 10)
+    if (result.message != 0) {
+      memcpy(payload, result.message, size)
+    } else if (omitted == 0) {
+      memcpy(payload, out.data, kept)
+    } else {
+      const wrap = omitted % HALF
+      memcpy(payload, out.data, HALF)
+      memcpy(payload + HALF, out.data + HALF + wrap, HALF - wrap)
+      memcpy(payload + CAPACITY - wrap, out.data + HALF, wrap)
+    }
+    const raw = gale_str_new(p - 4, payload - p + 4 + size)
+    gale_free(buf)
+    return raw
+  }
+}
+
+function signalWord(): int {
+  unsafe { return staticWord() }
+}
+
+// The signal number is a C int in the low bits of the argument register.
+// No allocation, locking or runtime calls in the signal handler.
+function interrupt(sig: int): void {
+  unsafe { atomicStore(signalWord(), sig & 255) }
+}
+
+function cancelled(token: int): bool {
+  unsafe { return token != 0 && gale_cancel_requested(token) != 0 }
+}
+
+// Snapshot the byte-valued environment before fork. Only a nonempty KEY
+// followed by '=' can replace an entry. Never use setenv on the parent.
+function environment(entry: int, darwin: bool): int {
+  unsafe {
+    if (entry == 0) return 0
+    const src = entry + 16
+    const len = loadInt(entry + 8)
+    let key = 0
+    if (len != 0) {
+      if (len < 0 || memchr(src, 0, len) != 0) return 0
+      const equal = memchr(src, 61, len)
+      if (equal == 0 || equal == src) return 0
+      key = equal - src
+    }
+    // environ is a data symbol (char **), not a callable C function.
+    const symbol = dlsym(darwin ? -2 : 0, bytesAddress("environ"))
+    if (symbol == 0) return 0
+    const env = loadInt(symbol)
+    let count = 0
+    while (env != 0 && loadInt(env + 8 * count) != 0) count++
+    const copy = gale_alloc(8 * (count + 2))
+    let next = copy
+    for (let i = 0; i < count; i++) {
+      const item = loadInt(env + 8 * i)
+      const n = strlen(item)
+      if (memchr(item, 61, n) == 0) continue
+      if (key > 0 && n > key && memcmp(src, item, key + 1) == 0) continue
+      storeInt(next, memcpy(gale_alloc(n + 1), item, n + 1))
+      next += 8
+    }
+    if (key != 0) {
+      storeInt(next, memcpy(gale_alloc(len + 1), src, len + 1))
+      next += 8
+    }
+    storeInt(next, 0)
+    return copy
+  }
+}
+
+function setFlag(fd: i32, op: i32, value: int): bool {
+  unsafe { return fcntl(fd, op, value, 0, 0, 0, 0, 0, value) >= 0 }
+}
+
+// Only async-signal-safe operations in the fork child. In particular, execve
+// does not search PATH or retry ENOEXEC through a shell. The report pipe is
+// close-on-exec, distinguishing an errno from a program that exits with 127.
+function child(argv: int, envp: int, output: Pipe, launch: Pipe): never {
+  unsafe {
+    close(output.reader)
+    close(launch.reader)
+    const input = open(bytesAddress("/dev/null"), 0) // O_RDONLY, no mode argument
+    if (input >= 0 && setsid() >= 0 && dup2(input, 0) >= 0 &&
+        dup2(output.writer, 1) >= 0 && dup2(output.writer, 2) >= 0) {
+      if (input > 2) close(input)
+      close(output.writer)
+      execve(loadInt(argv), argv, envp)
+    }
+    let error = i32(gale_errno() & 0x7fffffff)
+    const p = address(addressOf(&error))
+    while (write(launch.writer, p, 4) < 0 && gale_errno() == EINTR) {}
+    _exit(127)
+  }
+}
+
+// Observe the leader without reaping it: WNOWAIT keeps the PID reserved
+// until after the kill of the entire process group. Return -errno on error.
+function observe(pid: i32, info: int, darwin: bool): int {
+  unsafe {
+    memset(info, 0, SIGINFO_SIZE)
+    // P_PID, WEXITED | WNOHANG | WNOWAIT. si_pid follows three ints on
+    // Darwin and is the first field of an aligned union on 64-bit Linux.
+    const flags: i32 = darwin ? 0x25 : 0x01000005
+    if (waitid(1, pid, info, flags) < 0) return -gale_errno()
+    const childPid = load(pointer<i32>(info + (darwin ? 12 : 16)))
+    return childPid == pid ? 1 : 0
+  }
+}
+
+function finish(pid: i32, launch: i32, stop: Outcome): Outcome {
+  unsafe {
+    let status: i32 = 0
+    const p = address(addressOf(&status))
+    let waited = waitpid(pid, p, 0)
+    while (waited < 0 && gale_errno() == EINTR) waited = waitpid(pid, p, 0)
+    if (stop.tag != 0) return stop
+    if (waited != pid) return failure(bytesAddress("command status unavailable"))
+    let error: i32 = 0
+    const report = address(addressOf(&error))
+    while (true) {
+      const n = read(launch, report, 4)
+      if (n == 0) break
+      if (n == 4) return failure(strerror(error))
+      if (n < 0 && gale_errno() == EINTR) continue
+      return failure(bytesAddress("cannot read launch status"))
+    }
+    const sig = int(status) & 127
+    const code = sig == 0 ? (int(status) & 0xff00) / 256 : (sig == 127 ? 125 : 128 + sig)
+    return { tag: EXITED, code, message: 0 }
+  }
+}
+
+function monitor(pid: i32, output: i32, launch: i32, deadline: int, token: int, darwin: bool, inout out: Capture): Outcome {
+  unsafe {
+    const buf = out.data + CAPACITY
+    const info = buf + CHUNK
+    let reader: PollFd = { fd: output, events: 1, revents: 0 } // POLLIN
+    const pollfd = address(addressOf(&reader))
+    let exited = false
+    let stop: Outcome = { tag: 0, code: 0, message: 0 }
+    while (true) {
+      const sig = atomicLoad(signalWord())
+      if (sig == SIGINT || (sig == 0 && cancelled(token))) {
+        stop = { tag: INTERRUPTED, code: 130, message: 0 }
+        break
+      }
+      if (sig != 0) {
+        stop = { tag: FAILED, code: 128 + sig, message: bytesAddress("\n[interrupted]") }
+        break
+      }
+      const now = millis(darwin)
+      if (now < 0) {
+        stop = failure(bytesAddress("\n[clock failed]"))
+        break
+      }
+      if (now >= deadline) {
+        stop = { tag: TIMEOUT, code: 124, message: 0 }
+        break
+      }
+      if (!exited) {
+        const state = observe(pid, info, darwin)
+        if (state == -EINTR) continue
+        if (state == -ECHILD) {
+          // An external reaper may have released this PID. Never signal it.
+          close(output)
+          return failure(bytesAddress("\n[command status unavailable]"))
+        }
+        if (state < 0) {
+          stop = failure(bytesAddress("\n[command wait failed]"))
+          break
+        }
+        if (state == 1) {
+          exited = true
+          kill(-pid, 9)
+        }
+      }
+      // Drain only already available output after the leader exits. EOF
+      // before exit disables this pollfd but must not disable the deadline.
+      if (exited && reader.fd < 0) break
+      const delay = exited ? 0 : (deadline - now < 25 ? deadline - now : 25)
+      const ready = poll(pollfd, 1, i32(delay))
+      if (ready < 0) {
+        if (gale_errno() == EINTR) continue
+        stop = failure(bytesAddress("\n[command poll failed]"))
+        break
+      }
+      if (ready == 0) {
+        if (exited) break
+        continue
+      }
+      const n = read(output, buf, CHUNK)
+      if (n == 0) {
+        reader.fd = -1
+      } else if (n < 0) {
+        const error = gale_errno()
+        if (error == EINTR || error == (darwin ? 35 : 11)) continue // EAGAIN
+        stop = failure(bytesAddress("\n[command read failed]"))
+        break
+      } else if (!capture(&out, buf, n)) {
+        stop = failure(bytesAddress("\n[output limit exceeded]"))
+        break
+      }
+    }
+    if (!exited) {
+      // A timeout or interrupt can precede the very first waitid. Check
+      // ownership before signaling, even on that path.
+      let state = observe(pid, info, darwin)
+      while (state == -EINTR) state = observe(pid, info, darwin)
+      if (state == -ECHILD) {
+        close(output)
+        return stop
+      }
+      kill(-pid, 9)
+      kill(pid, 9) // Also cover cancellation before setsid.
+    }
+    close(output)
+    return finish(pid, launch, stop)
+  }
+}
+
+function start(argv: int, seconds: int, envp: int, token: int, darwin: bool, inout out: Capture): Outcome {
+  unsafe {
+    const now = millis(darwin)
+    if (now < 0) return failure(bytesAddress("[cannot start command]"))
+    const max = 0x7fffffffffffffff
+    const deadline = seconds <= 0 ? now : (seconds > (max - now) / 1000 ? max : now + seconds * 1000)
+    let output: Pipe = { reader: -1, writer: -1 }
+    let launch: Pipe = { reader: -1, writer: -1 }
+    if (pipe(address(addressOf(&output))) != 0) return failure(bytesAddress("[cannot start command]"))
+    // F_SETFL/O_NONBLOCK; never accidentally overwrite a pipe with dup2.
+    const nonblock = darwin ? 4 : 2048
+    if (output.reader <= 2 || output.writer <= 2 || !setFlag(output.reader, 4, nonblock)) {
+      close(output.reader)
+      close(output.writer)
+      return failure(bytesAddress("[cannot configure command pipe]"))
+    }
+    // F_SETFD/FD_CLOEXEC. After waitpid an empty report pipe must be at EOF.
+    if (pipe(address(addressOf(&launch))) != 0 || !setFlag(launch.writer, 2, 1) ||
+        !setFlag(launch.reader, 4, nonblock)) {
+      close(output.reader)
+      close(output.writer)
+      if (launch.reader >= 0) close(launch.reader)
+      if (launch.writer >= 0) close(launch.writer)
+      return failure(bytesAddress("cannot create launch pipe"))
+    }
+    gale_fork_lock()
+    const pid = fork()
+    if (pid == 0) child(argv, envp, output, launch)
+    gale_fork_unlock()
+    close(launch.writer)
+    close(output.writer)
+    if (pid < 0) {
+      close(output.reader)
+      close(launch.reader)
+      return failure(bytesAddress("[cannot fork command]"))
+    }
+    const result = monitor(pid, output.reader, launch.reader, deadline, token, darwin, &out)
+    close(launch.reader)
+    return result
+  }
+}
+
+function run(args: int, seconds: int, entry: int, token: int, inout out: Capture): Outcome {
+  unsafe {
+    // Arr has six words before its elements. Str has two words before its
+    // bytes, which are already terminated by a NUL outside the logical length.
+    const count = args == 0 ? 0 : loadInt(args + 8)
+    const first = count <= 0 ? 0 : loadInt(args + 48)
+    if (first == 0 || loadInt(first + 8) <= 0 || loadByte(first + 16) != 47) {
+      return failure(bytesAddress("expected an absolute executable path"))
+    }
+    const argv = gale_alloc(8 * (count + 1))
+    for (let i = 0; i < count; i++) {
+      const arg = loadInt(args + 48 + 8 * i)
+      if (arg == 0 || loadInt(arg + 8) < 0 || memchr(arg + 16, 0, loadInt(arg + 8)) != 0) {
+        gale_free(argv)
+        return failure(bytesAddress("NUL in process argument"))
+      }
+      storeInt(argv + 8 * i, arg + 16)
+    }
+    storeInt(argv + 8 * count, 0)
+    const darwin = gale_darwin()
+    const envp = environment(entry, darwin)
+    if (envp == 0) {
+      gale_free(argv)
+      return failure(bytesAddress("[invalid command or environment]"))
+    }
+    const result = start(argv, seconds, envp, token, darwin, &out)
+    for (let p = envp; loadInt(p) != 0; p += 8) gale_free(loadInt(p))
+    gale_free(envp)
+    gale_free(argv)
+    return result
+  }
+}
+
+function signalNumber(i: int): i32 {
+  // SIGINT, SIGHUP, SIGTERM, SIGQUIT
+  return i == 0 ? 2 : (i == 1 ? 1 : (i == 2 ? 15 : 3))
+}
+
+export function gale_command_run_cancellable(args: int, seconds: int, entry: int, token: int): int {
+  return gale_command_run_streaming(args, seconds, entry, token, 0, 0)
+}
+
+export function gale_command_run_streaming(args: int, seconds: int, entry: int, token: int, callback: int, context: int): int {
+  unsafe {
+    if (cancelled(token)) return gale_str_new(bytesAddress("I1300\n"), 6)
+    // Reject a concurrent command rather than queueing it. Share the process-
+    // wide signal lock with the terminal for the entire install/restore span.
+    if (!gale_foreground_trylock()) {
+      const error = bytesAddress("F1250\nforeground operation already in progress")
+      return gale_str_new(error, strlen(error))
+    }
+    // Both ABIs put the handler first and the mask at offset 8. Allocate
+    // for Linux LP64's larger sigaction (Darwin uses just 16 bytes).
+    const stride = 152
+    const actions = gale_alloc(5 * stride)
+    memset(actions, 0, 5 * stride)
+    storeInt(actions, functionAddress(interrupt))
+    sigemptyset(actions + 8)
+    atomicStore(signalWord(), 0)
+    let installed = 0
+    while (installed < 4) {
+      if (sigaction(signalNumber(installed), actions, actions + (installed + 1) * stride) != 0) break
+      installed++
+    }
+    let out: Capture = { data: gale_alloc(CAPACITY + CHUNK + SIGINFO_SIZE), total: 0, callback, context }
+    let result = failure(bytesAddress("[cannot start command]"))
+    if (installed == 4) {
+      if (cancelled(token)) result = { tag: INTERRUPTED, code: 130, message: 0 }
+      else result = run(args, seconds, entry, token, &out)
+    }
+    const raw = encode(out, result)
+    gale_free(out.data)
+    for (let i = 0; i < installed; i++) sigaction(signalNumber(i), actions + (i + 1) * stride, 0)
+    gale_free(actions)
+    // Only propagate termination after killing the group and reaping the
+    // leader. Also account for a late interrupt while encoding the result.
+    const sig = atomicLoad(signalWord())
+    if (sig == SIGINT) storeByte(raw + 16, INTERRUPTED)
+    else if (sig != 0) raise(i32(sig))
+    gale_foreground_unlock()
+    return raw
+  }
+}

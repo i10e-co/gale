@@ -1,0 +1,7 @@
+// error: `match` does not cover every case. Missing: { kind: "square" }
+type Shape = { kind: "circle", r: float } | { kind: "square", side: float }
+function area(s: Shape): float {
+  return match (s) {
+    { kind: "circle", r } => r * r,
+  }
+}

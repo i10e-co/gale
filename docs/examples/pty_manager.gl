@@ -1,0 +1,67 @@
+// One long-lived owner. No HTTP request owns the child or the reader.
+import { Pty, PtyError, spawnPty, ptyOptions } from "std/pty"
+import { Mutex, Channel, spawn, cancellationToken, CancellationToken, cancel, isCancelled, sleep } from "std/task"
+
+type Session = {
+  child: Pty, tail: Mutex<string>, input: Channel<string>, ack: Channel<bool>, ended: Channel<bool>
+}
+function pump(s: Session): void throws PtyError {
+  while (true) {
+    const bytes = try s.child.read(4096)
+    if (bytes == null) return
+    s.tail.lock((inout text) => {
+      text += bytes
+      if (text.length > 32768) text = text.slice(text.length - 32768, text.length)
+    })
+  }
+}
+function manager(): Session throws PtyError {
+  const child = try spawnPty(ptyOptions("/bin/sh", ["-c", "stty -echo; printf READY; exec cat"]))
+  const s: Session = {
+    child, tail: new Mutex(""), input: new Channel<string>(), ack: new Channel<bool>(), ended: new Channel<bool>()
+  }
+  spawn(() => {
+    catch (pump(s)) { e => { if (e.kind != "closed") panic(e.message) } }
+    s.ended.send(true)
+  })
+  spawn(() => {
+    while (true) {
+      const text = s.input.receive()
+      if (text == "") break
+      catch (child.writeAllCancellable(text, 2000, cancellationToken())) { e => panic(e.message) }
+      s.ack.send(true)
+    }
+    s.ended.send(true)
+  })
+  return s
+}
+// One producer, one bounded message outstanding. Empty string means stop.
+function send(s: Session, text: string): void {
+  assert(text.length > 0 && text.length <= 4096)
+  s.input.send(text)
+  assert(s.ack.receive())
+}
+function attach(s: Session, until: string, request: CancellationToken): bool {
+  for (let i = 0; i < 500; i++) {
+    if (isCancelled(request)) return false
+    const snapshot = s.tail.lock((inout text) => text)
+    if (snapshot.includes(until)) return true
+    sleep(10)
+  }
+  return false
+}
+export function main(): void throws PtyError {
+  const s = try manager()
+  const first = cancellationToken()
+  assert(attach(s, "READY", first))
+  send(s, "one\r")
+  assert(attach(s, "one", first))
+  cancel(first)
+  assert(!attach(s, "two", first))
+  send(s, "two\r")
+  assert(attach(s, "one\r\ntwo", cancellationToken()))
+  s.input.send("")
+  s.child.close()
+  assert(s.ended.receive() && s.ended.receive())
+  assert((try s.child.wait()).signal != null)
+}

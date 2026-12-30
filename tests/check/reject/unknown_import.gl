@@ -1,0 +1,2 @@
+// error: "std/io" has no export named `printf`
+import { printf } from "std/io"

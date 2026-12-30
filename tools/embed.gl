@@ -1,0 +1,12 @@
+import { args, exit } from "std/process"
+import { eprint } from "std/io"
+import { embed } from "./glc/src/embed"
+
+export function main(): void {
+  catch (embed(args())) {
+    error => {
+      eprint("embed: " + error)
+      exit(1)
+    }
+  }
+}

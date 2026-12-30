@@ -1,0 +1,36 @@
+name: Linux LLVM
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install LLVM 23 and system link dependencies
+        run: |
+          set -euo pipefail
+          # Scope the additional apt source and signing key to this job.
+          repo=$(mktemp -d)
+          trap 'rm -rf -- "$repo"' EXIT
+          chmod 755 "$repo"
+          cp -R /etc/apt/sources.list.d "$repo/sources"
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$repo/llvm.asc"
+          fingerprint=$(gpg --show-keys --with-colons "$repo/llvm.asc" | awk -F: '$1 == "fpr" { print $10; exit }')
+          test "$fingerprint" = 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
+          echo "deb [signed-by=$repo/llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" > "$repo/sources/llvm-23.list"
+          sudo apt-get -o "Dir::Etc::sourceparts=$repo/sources" update
+          sudo apt-get -o "Dir::Etc::sourceparts=$repo/sources" install -y --no-install-recommends llvm-23-dev build-essential libssl-dev openssl python3
+      - name: Bootstrap and test without the Rust runtime
+        run: bash tests/linux-llvm.sh

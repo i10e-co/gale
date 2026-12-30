@@ -1,0 +1,96 @@
+import { Document, quote } from "std/json"
+import { Source } from "./documents"
+
+// Query spans are [start, end) in bytes, not LSP line/character pairs.
+function span(doc: Source, item: Document, key: string): string {
+  const start = parseInt(item.raw(key + "/0")) ?? 0
+  const end = parseInt(item.raw(key + "/1")) ?? 0
+  return `{"end":${doc.position(end)},"start":${doc.position(start)}}`
+}
+
+function markdown(text: string): string {
+  return `{"kind":"markdown","value":${quote(text)}}`
+}
+
+export function diagnostics(doc: Source, errors: Document): string {
+  let out = "["
+  for (const entry of errors.members) {
+    const item = entry.value
+    let message = item.string("/message") ?? ""
+    const help = item.string("/help")
+    if (help != null) message += "\nhelp: " + help
+    const range = span(doc, item, "/span")
+    const diagnostic = `{"message":${quote(message)},"range":${range},"severity":1,"source":"gale"}`
+    if (out.length > 1) out += ","
+    out += diagnostic
+  }
+  return out + "]"
+}
+
+// CompletionItemKind and SymbolKind have different numeric assignments.
+function completionKind(kind: string): int {
+  return match (kind) {
+    "Method" => 2, "Function" => 3, "Field" => 5, "Variable" => 6,
+    "Interface" => 8, "Module" => 9, "Keyword" => 14, "Constant" => 21,
+    "Type" => 22, _ => 1,
+  }
+}
+
+function symbolKind(kind: string): int {
+  return match (kind) {
+    "Extern" => 3, "Method" => 6, "Field" => 8, "Interface" => 11,
+    "Function" => 12, "Constant" => 14, "Impl" => 19, "Type" => 23,
+    _ => 1,
+  }
+}
+
+export function completions(items: Document): string {
+  let out = "["
+  for (const entry of items.members) {
+    const item = entry.value
+    const kind = completionKind(item.string("/kind") ?? "")
+    const detail = item.string("/detail")
+    const doc = item.string("/doc")
+    if (out.length > 1) out += ","
+    out += "{"
+    if (detail != null) out += `"detail":${quote(detail)},`
+    if (doc != null) out += `"documentation":${markdown(doc)},`
+    const fields = `"kind":${kind},"label":${item.raw("/label")}}`
+    out += fields
+  }
+  return out + "]"
+}
+
+export function hover(doc: Source, item: Document): string {
+  const detail = item.string("/detail")
+  if (detail == null) return "null"
+  let value = "```gale\n" + detail + "\n```"
+  const comment = item.string("/doc")
+  if (comment != null) value += "\n\n" + comment
+  return `{"contents":${markdown(value)},"range":${span(doc, item, "/span")}}`
+}
+
+export function definition(doc: Source, item: Document): string {
+  if (item.get("/0") == null) return "null"
+  return `{"range":${span(doc, item, "")},"uri":${quote(doc.uri)}}`
+}
+
+export function symbols(doc: Source, items: Document): string {
+  let out = "["
+  for (const entry of items.members) {
+    const item = entry.value
+    const kind = symbolKind(item.string("/kind") ?? "")
+    const detail = item.string("/detail")
+    const children = item.get("/children")
+    const nested = children == null ? "[]" : symbols(doc, children)
+    const range = span(doc, item, "/span")
+    const selection = span(doc, item, "/name_span")
+    if (out.length > 1) out += ","
+    const start = `{"children":${nested},`
+    out += start
+    if (detail != null) out += `"detail":${quote(detail)},`
+    const rest = `"kind":${kind},"name":${item.raw("/name")},"range":${range},"selectionRange":${selection}}`
+    out += rest
+  }
+  return out + "]"
+}

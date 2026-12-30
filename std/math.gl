@@ -1,0 +1,23 @@
+// Math functions for `float`.
+
+export const PI = 3.141592653589793
+export const E = 2.718281828459045
+
+export extern "intrinsic" {
+  // Unsigned word operations for hashes and binary formats. Ordinary `*`
+  // remains checked; wrappingMul64 deliberately discards the high 64 bits.
+  function wrappingMul64(a: u64, b: u64): u64
+  function xor64(a: u64, b: u64): u64
+  function sqrt(x: float): float
+  function sin(x: float): float
+  function cos(x: float): float
+  function tan(x: float): float
+  function atan2(y: float, x: float): float
+  function exp(x: float): float
+  function log(x: float): float
+  function pow(x: float, y: float): float
+  function floor(x: float): float
+  function ceil(x: float): float
+  function round(x: float): float
+  function abs(x: float): float
+}

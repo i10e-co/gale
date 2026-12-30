@@ -1,0 +1,18 @@
+id = "gale"
+name = "Gale"
+version = "0.1.0"
+schema_version = 1
+authors = ["Gale contributors"]
+description = "Gale language support: syntax highlighting, outline, and the gale-lsp language server."
+repository = "https://github.com/i10e-co/gale"
+
+# Zed loads a grammar only from a git commit. `./setup.sh` copies
+# editors/tree-sitter into a local git repository and writes its
+# location and commit here.
+[grammars.gale]
+repository = "file:///run-setup-first/zed-grammar"
+rev = "e38880421d176dc296aafab16f5fe627c8f6f41b"
+
+[language_servers.gale-lsp]
+name = "Gale"
+languages = ["Gale"]

@@ -1,0 +1,58 @@
+import { address, addressOf, load, store, pointer, offset, loadInt, storeInt, loadByte, storeByte, bytesAddress } from "std/memory"
+
+type Label = { value: string, flags: int }
+
+function read<T>(addr: int, unused: T): T {
+  unsafe { return load(pointer<T>(addr)) }
+}
+
+function change(inout word: int): void {
+  unsafe {
+    const p = address(addressOf(&word))
+    for (let i = 0; i < 5; i++) {
+      const before = word
+      storeInt(p, before + 10)
+      assert(word == before + 10)
+    }
+    word = 99
+    assert(loadInt(p) == 99)
+  }
+}
+
+export function main(): void {
+  let word = 10
+  change(&word)
+  assert(word == 99)
+  let values = [5, 8, 13]
+  const original = values
+  unsafe {
+    const p = addressOf(&values[1])
+    store(p, 100)
+    assert(values[1] == 100 && original[1] == 8)
+    const prev: *int = pointer(address(p) - 8)
+    assert(load(prev) == 5 && load(offset(p, -1)) == 5)
+    values[1] = 101
+    assert(load(p) == 101)
+    storeByte(address(p), -1)
+    assert(loadByte(address(p)) == 255 && values[1] == 255)
+    const s = "ab".repeat(3)
+    const data = bytesAddress(s)
+    assert(data == address(s.ptr()))
+    assert(loadByte(data) == 97 && loadByte(data + 5) == 98)
+    let text = s + "!"
+    const copy = load(addressOf(&text))
+    text = "changed"
+    assert(copy == "ababab!")
+    // Store into a slot whose old string is immortal. Both copies of the
+    // new dynamic string must survive a change to the source or destination.
+    let dst: Label = { value: "", flags: 0 }
+    let src: Label = { value: s + "?", flags: 18 }
+    const label = addressOf(&dst)
+    store(label, src)
+    src.value = "changed"
+    assert(dst.value == "ababab?")
+    const kept = read(address(label), src)
+    dst.value = "changed too"
+    assert(kept.value == "ababab?" && kept.flags == 18)
+  }
+}

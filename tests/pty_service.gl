@@ -1,0 +1,50 @@
+// Run by tests/pty.py both as a standalone service and through glc dev.
+import { spawnPty, ptyOptions, Pty, PtyError } from "std/pty"
+import { listen, localAddress, NetError } from "std/net"
+import { serveUntil } from "std/server"
+import { typed, route, procedure, router, bearer, dispatch, ok } from "std/rpc"
+import { cancellationToken, cancel, spawn, Channel } from "std/task"
+import { print, readLine } from "std/io"
+
+function revision(): string { return "original" }
+
+function drain(p: Pty, finished: Channel<string>): void throws PtyError {
+  let text = ""
+  while (true) {
+    const bytes = try p.readCancellable(1024, 30000, cancellationToken())
+    if (bytes == null) break
+    text += bytes
+  }
+  finished.send(text)
+}
+
+export function main(): void throws NetError | PtyError {
+  const listener = try listen("127.0.0.1:0")
+  const quit = cancellationToken()
+  const finished = new Channel<string>()
+  const done = new Channel<bool>()
+  const p = try spawnPty(ptyOptions("/bin/sh", ["-c", "stty -echo; printf R; read line; printf '%s:%s' $$ \"$line\""]))
+  assert((try p.read(1)) == "R")
+  spawn(() => { catch (drain(p, finished)) { e => panic(e.message) } })
+  const api = bearer(router([
+    procedure(typed<int, string>(route("probe")), (ctx, cols) => {
+      catch (p.resize(cols, 37)) { e => panic(e.message) }
+      const size = catch (p.size()) { e => panic(e.message) }
+      return ok(`${revision()}:${p.pid()}:${size.cols}`)
+    })
+  ]), "demo", "test")
+  spawn(() => {
+    catch (serveUntil(listener, req => dispatch(api, req), quit)) { e => panic(e.message) }
+    done.send(true)
+  })
+  print(`ready:{${try localAddress(listener)}}:${p.pid()}`)
+  // A separate input channel (here, stdin) is not an RPC-owned resource.
+  readLine()
+  try p.writeAll("done\r")
+  assert(finished.receive() == `${p.pid()}:done`)
+  assert((try p.wait()).code == 0)
+  p.close()
+  cancel(quit)
+  assert(done.receive())
+  print("clean")
+}

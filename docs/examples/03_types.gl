@@ -1,0 +1,26 @@
+import { print } from "std/io"
+import { sqrt } from "std/math"
+
+// Data: a struct with a fixed memory layout. No classes, no inheritance.
+type Point = {
+  x: float
+  y: float
+}
+
+// Behavior: methods live in an impl block.
+impl Point {
+  function length(self): float {
+    return sqrt(self.x * self.x + self.y * self.y)
+  }
+
+  function scale(inout self, k: float): void {
+    self.x *= k
+    self.y *= k
+  }
+}
+
+export function main(): void {
+  let p: Point = { x: 3, y: 4 }
+  p.scale(2)
+  print(p.length()) // 10
+}

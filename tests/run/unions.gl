@@ -1,0 +1,93 @@
+import { print } from "std/io"
+
+type Shape =
+  | { kind: "circle", r: float }
+  | { kind: "rect", w: float, h: float }
+  | { kind: "dot" }
+
+function area(s: Shape): float {
+  return match (s) {
+    { kind: "circle", r } => 3 * r * r,
+    { kind: "rect", w, h } => w * h,
+    { kind: "dot" } => 0,
+  }
+}
+
+type Color = "red" | "green" | "blue"
+
+function hex(c: Color): string {
+  return match (c) {
+    "red" => "#f00",
+    "green" => "#0f0",
+    "blue" => "#00f",
+  }
+}
+
+function classify(n: int): string {
+  return match (n) {
+    0 => "zero",
+    1 => "one",
+    _ => "many",
+  }
+}
+
+type User = { name: string, email: string | null }
+
+function domain(u: User): string {
+  const e = u.email
+  if (e == null) return "none"
+  const at = e.indexOf("@")
+  return e.slice(at + 1, e.length)
+}
+
+function describe(v: int | string | null): string {
+  return match (v) {
+    null => "nothing",
+    n as int => `number ${n}`,
+    s as string => `text ${s}`,
+  }
+}
+
+export function main(): void {
+  const shapes: Shape[] = [{ kind: "circle", r: 1 }, { kind: "rect", w: 2, h: 3 }, { kind: "dot" }]
+  for (const s of shapes) print(area(s))
+  print(shapes[1])
+  const c: Color = "green"
+  print(hex(c))
+  print(c)
+  print(c == "green")
+  print([classify(0), classify(1), classify(7)])
+  const a: User = { name: "a", email: "a@example.com" }
+  const b: User = { name: "b", email: null }
+  print(domain(a))
+  print(domain(b))
+  print(a.email?.length ?? 0)
+  print(b.email?.length ?? 0)
+  print(describe(4))
+  print(describe("x"))
+  print(describe(null))
+  let maybe: int | null = null
+  print(maybe)
+  maybe = 5
+  if (maybe != null && maybe > 3) print("big")
+  const flag = true
+  print(match (flag) { true => "yes", false => "no" })
+}
+// out: 3
+// out: 6
+// out: 0
+// out: { h: 3, kind: "rect", w: 2 }
+// out: #0f0
+// out: green
+// out: true
+// out: ["zero", "one", "many"]
+// out: example.com
+// out: none
+// out: 13
+// out: 0
+// out: number 4
+// out: text x
+// out: nothing
+// out: null
+// out: big
+// out: yes

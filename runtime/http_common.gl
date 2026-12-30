@@ -1,0 +1,83 @@
+// Shared by the buffered and streaming HTTP/1.1 entry points. Request body
+// bytes are only borrowed while writing the initial request.
+export type Request = {
+  method: string, secure: bool, authority: string, host: string, port: string, path: string,
+  headers: string[], hasBody: bool, body: int, length: int, token: int, deadline: int, connectDeadline: int
+}
+
+extern "C" {
+  function gale_str_new(bytes: int, len: int): string
+  function gale_cancel_requested(token: int): int
+  function gale_clock(): int
+  function gale_alloc(n: int): int
+  function gale_free(p: int): void
+  function memcpy(dst: int, src: int, n: int): int
+}
+
+function digit(c: int): bool { return c >= 48 && c <= 57 }
+
+// RFC 9110 token, shared by header names and chunk extensions.
+export function tokenEnd(line: string, start: int): int {
+  let i = start
+  while (i < line.length) {
+    const c = int(line.byteAt(i))
+    if (!digit(c) && !(c >= 65 && c <= 90) && !(c >= 97 && c <= 122) &&
+        c != 33 && !(c >= 35 && c <= 39) && c != 42 && c != 43 && c != 45 && c != 46 &&
+        c != 94 && c != 95 && c != 96 && c != 124 && c != 126) break
+    i++
+  }
+  return i
+}
+
+// Don't trim illegal whitespace in names or accept controls (including
+// DEL, NUL, CR and LF) in field values.
+export function fieldName(line: string): string {
+  const sep = tokenEnd(line, 0)
+  if (sep == 0 || sep == line.length || line.byteAt(sep) != 58) return ""
+  for (let i = sep + 1; i < line.length; i++) {
+    const c = int(line.byteAt(i))
+    if ((c < 32 && c != 9) || c == 127) return ""
+  }
+  return line.slice(0, sep).toLowerCase()
+}
+
+export function text(p: int, n: int): string {
+  unsafe { return gale_str_new(p, n) }
+}
+
+export function cancelled(token: int): bool {
+  unsafe { return gale_cancel_requested(token) != 0 }
+}
+
+export function checkTime(deadline: int, token: int): int throws string {
+  if (cancelled(token)) throw "cancelled"
+  unsafe {
+    const left = deadline - gale_clock()
+    if (left <= 0) throw "HTTP request timed out"
+    return left
+  }
+}
+
+// Capacity and used count body bytes. Reserve the status prefix from the
+// beginning, and grow geometrically even for one-byte chunks.
+export const MAX_BODY = 16777216
+export type Buffer = { data: int, used: int, capacity: int }
+
+export function append(inout out: Buffer, src: int, n: int): bool {
+  if (n < 0 || n > MAX_BODY - out.used) return false
+  if (n == 0) return true
+  unsafe {
+    if (out.used + n > out.capacity) {
+      out.capacity = max(out.used + n, min(MAX_BODY, max(4096, out.capacity * 2)))
+      const data = gale_alloc(out.capacity + 3)
+      if (out.data != 0) {
+        memcpy(data + 3, out.data + 3, out.used)
+        gale_free(out.data)
+      }
+      out.data = data
+    }
+    memcpy(out.data + 3 + out.used, src, n)
+    out.used += n
+    return true
+  }
+}

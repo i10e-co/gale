@@ -1,0 +1,89 @@
+import { print } from "std/io"
+import { sqrt } from "std/math"
+
+type Vec = { x: float, y: float }
+
+impl Vec {
+  function constructor(x: float, y: float): Vec {
+    return { x, y }
+  }
+
+  function zero(): Vec {
+    return { x: 0, y: 0 }
+  }
+
+  function length(self): float {
+    return sqrt(self.x * self.x + self.y * self.y)
+  }
+
+  function add(self, other: Vec): Vec {
+    return { x: self.x + other.x, y: self.y + other.y }
+  }
+
+  function scale(inout self, k: float): void {
+    self.x *= k
+    self.y *= k
+  }
+}
+
+type Pair<A, B> = { first: A, second: B }
+
+impl<A, B> Pair<A, B> {
+  function swap(self): Pair<B, A> {
+    return { first: self.second, second: self.first }
+  }
+}
+
+interface Named {
+  name(self): string
+}
+
+type Dog = { breed: string }
+type Cat = { lives: int }
+
+impl Dog {
+  function name(self): string { return `dog (${self.breed})` }
+}
+
+impl Cat {
+  function name(self): string { return `cat with ${self.lives} lives` }
+}
+
+function describe<T: Named>(items: T[]): string[] {
+  return items.map((i) => i.name())
+}
+
+function largest<T: Ord>(items: T[]): T | null {
+  let best: T | null = null
+  for (const x of items) {
+    if (best == null || x > best) best = x
+  }
+  return best
+}
+
+export function main(): void {
+  let v = new Vec(3, 4)
+  print(v.length())
+  v.scale(2)
+  print(v)
+  print(Vec.zero().add(v))
+  const p: Pair<int, string> = { first: 1, second: "one" }
+  print(p.swap())
+  const dogs: Dog[] = [{ breed: "corgi" }]
+  print(describe(dogs))
+  const cats: Cat[] = [{ lives: 9 }]
+  print(describe(cats))
+  print(largest([3, 9, 2]))
+  print(largest(["b", "a"]))
+  const none: float[] = []
+  print(largest(none))
+}
+// out: 5
+// out: { x: 6, y: 8 }
+// out: { x: 6, y: 8 }
+// out: { first: "one", second: 1 }
+// out: ["dog (corgi)"]
+// out: ["cat with 9 lives"]
+// out: 9
+// out: b
+// out: null

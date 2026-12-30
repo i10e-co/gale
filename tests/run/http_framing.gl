@@ -1,0 +1,65 @@
+import { send, postTimeout, HttpError } from "std/http"
+import { listen, localAddress, accept, read, writeAll, NetError, TcpListener } from "std/net"
+import { spawn } from "std/task"
+import { print } from "std/io"
+
+function reply(listener: TcpListener, method: string, payload: string, parts: string[]): bool throws NetError {
+  const client = try accept(listener, 5000)
+  let request = ""
+  while (request.indexOf("\r\n\r\n") < 0 || request.length < request.indexOf("\r\n\r\n") + 4 + payload.length) {
+    const more = try read(client, 1024)
+    if (more == null || request.length > 8192) return false
+    request += more
+  }
+  assert(request.startsWith(`${method} /?a=1 HTTP/1.1\r\n`))
+  assert(request.includes("\r\nHost: " + (try localAddress(listener)) + "\r\n"))
+  if (method == "POST") assert(request.includes(`\r\nContent-Length: ${payload.length}\r\n`))
+  assert(request.endsWith("\r\n\r\n" + payload))
+  for (const part of parts) try writeAll(client, part)
+  return true
+}
+
+function serve(listener: TcpListener, method: string, payload: string, parts: string[]): void {
+  spawn(() => { assert(catch (reply(listener, method, payload, parts)) { e => false }) })
+}
+
+export function main(): void throws NetError | HttpError {
+  const listener = try listen("127.0.0.1:0")
+  const url = "http://" + (try localAddress(listener)) + "?a=1#never-sent"
+  serve(listener, "POST", "a\0b", ["HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 201 Created\r",
+    "\ntRaNsFeR-EnCoDiNg: chunked\r\n\r\n3;example=yes\r\na\0", "b\r\nA\r\n0123456789\r\n0\r\nX-End: yes\r\n\r\n"])
+  const created = postTimeout(url, "a\0b", [], 5)
+  assert(created.status == 201 && created.body == "a\0b0123456789")
+  serve(listener, "HEAD", "", ["HTTP/1.1 200 OK\r\nContent-Length: 123\r\n\r\n"])
+  const head = try send({ method: "HEAD", url, body: "", headers: [], timeoutSeconds: 5 })
+  assert(head.status == 200 && head.body == "")
+  serve(listener, "POST", "", ["HTTP/1.1 302 Found\r\nLocation: /other\r\nContent-Length: 1\r\n\r\nx"])
+  const redirect = postTimeout(url, "", [], 5)
+  assert(redirect.status == 302 && redirect.body == "x")
+  serve(listener, "POST", "", ["HTTP/1.0 503 Busy\r\n\r\nclose-delimited"])
+  const busy = postTimeout(url, "", [], 5)
+  assert(busy.status == 503 && busy.body == "close-delimited")
+  for (const broken of ["Content-Length: 7\r\n\r\nshort", "Transfer-Encoding: chunked\r\n\r\n2\r\nab\r\n",
+    "Content-Length: 1\r\nContent-Length: 1\r\n\r\nx",
+    "Content-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+    "Transfer-Encoding: chunked\r\n\r\n1\r\nx\r\n0\r\nContent-Length: 1\r\n\r\n",
+    "Transfer-Encoding: chunked\r\n\r\nzz\r\n", "Content-Length: 16777217\r\n\r\nx"]) {
+    serve(listener, "POST", "", ["HTTP/1.1 200 OK\r\n" + broken])
+    const failure = postTimeout(url, "", [], 5)
+    assert(failure.status == 0 && failure.body != "")
+  }
+  // A declared length is not enough: enforce the limit on decoded bytes
+  // across arbitrary writes. Reuse the same 256 KiB chunk on the server.
+  const chunk = "40000\r\n" + "ab".repeat(131072) + "\r\n"
+  let parts = ["HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"]
+  for (let i = 0; i < 64; i++) parts.push(chunk)
+  parts.push("0\r\n\r\n")
+  serve(listener, "POST", "", parts)
+  const full = postTimeout(url, "", [], 10)
+  assert(full.status == 200 && full.body.length == 16777216 && full.body.endsWith("ab"))
+  parts[parts.length - 1] = "1\r\nx\r\n0\r\n\r\n"
+  serve(listener, "POST", "", parts)
+  assert(postTimeout(url, "", [], 10).status == 0)
+  print("ok")
+}
+// out: ok

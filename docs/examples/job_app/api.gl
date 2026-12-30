@@ -1,0 +1,100 @@
+import { Mutex, sleep } from "std/task"
+import {
+  Fault, Context, Feed, Result, Route, Router, route, typed, procedure, subscription,
+  router, use, credential, reject, ok, fail, cancelled
+} from "std/rpc"
+import { Board, Job, Session, Open, Run, Close, Start, Decision, Stop, Watch } from "./models"
+import { store, snapshot, create, openSession, runReport, closeSession, decide, stop, launch } from "./jobs"
+
+type Stores = { alice: Mutex<Board>, bob: Mutex<Board> }
+
+function owned(stores: Stores, ctx: Context): Mutex<Board> {
+  if (ctx.principal == "alice") return stores.alice
+  if (ctx.principal == "bob") return stores.bob
+  panic("missing authentication middleware")
+}
+
+function command(name: string, error: Fault): Route {
+  let r = route(name)
+  r.errors = [error]
+  return r
+}
+
+function resume(db: Mutex<Board>, job: Job | null, error: Fault): Result<Job> {
+  if (job == null) return fail<Job>(error)
+  if (job.phase != "denied") launch(db, job)
+  return ok(job)
+}
+
+// Coalesce changes into full owner snapshots. No locks held during writes.
+function watch(db: Mutex<Board>, ctx: Context, feed: Feed<Board>): void {
+  let last = ctx.lastEventId
+  let idle = 0
+  while (!cancelled(ctx)) {
+    const board = snapshot(db)
+    const id = `${board.revision}`
+    if (id != last) {
+      if (!feed.send(id, board)) return
+      last = id
+      idle = 0
+    } else if (idle >= 25) {
+      if (!feed.heartbeat()) return
+      idle = 0
+    }
+    sleep(200)
+    idle++
+  }
+}
+
+export function api(aliceToken: string, bobToken: string): Router {
+  const stores: Stores = { alice: store(), bob: store() }
+  const invalid: Fault = { status: 400, code: "INVALID_START", message: "Use a nonblank title up to 80 bytes; limit 32 jobs per user" }
+  const conflict: Fault = { status: 409, code: "CONFLICT", message: "Job unavailable or decision stale" }
+  const invalidSession: Fault = { status: 400, code: "INVALID_SESSION", message: "Use a nonblank name up to 80 bytes; limit 32 sessions per user" }
+  const unavailable: Fault = { status: 409, code: "UNAVAILABLE", message: "Session unavailable or report cannot be started" }
+  const openSpec = typed<Open, Session>(command("jobs.open", invalidSession))
+  const runSpec = typed<Run, Job>(command("jobs.run", unavailable))
+  const closeSpec = typed<Close, Session>(command("jobs.close", unavailable))
+  const startSpec = typed<Start, Job>(command("jobs.start", invalid))
+  const decideSpec = typed<Decision, Job>(command("jobs.decide", conflict))
+  const stopSpec = typed<Stop, Job>(command("jobs.stop", conflict))
+  const watchSpec = typed<Watch, Board>(route("jobs.watch"))
+  const handlers = router([
+    procedure(openSpec, (ctx, input) => {
+      const session = openSession(owned(stores, ctx), input.name)
+      if (session == null) return fail<Session>(invalidSession)
+      return ok(session)
+    }),
+    procedure(runSpec, (ctx, input) => {
+      const db = owned(stores, ctx)
+      return resume(db, runReport(db, input.sessionId, input.title), unavailable)
+    }),
+    procedure(closeSpec, (ctx, input) => {
+      const session = closeSession(owned(stores, ctx), input.sessionId)
+      if (session == null) return fail<Session>(unavailable)
+      return ok(session)
+    }),
+    procedure(startSpec, (ctx, input) => {
+      const db = owned(stores, ctx)
+      return resume(db, create(db, input.title), invalid)
+    }),
+    procedure(decideSpec, (ctx, input) => {
+      const db = owned(stores, ctx)
+      return resume(db, decide(db, input), conflict)
+    }),
+    procedure(stopSpec, (ctx, input) => {
+      const job = stop(owned(stores, ctx), input.id)
+      if (job == null) return fail<Job>(conflict)
+      return ok(job)
+    }),
+    subscription(watchSpec, (ctx, input, feed) => watch(owned(stores, ctx), ctx, feed))
+  ])
+  return use(handlers, (ctx, r, next) => {
+    const token = credential(ctx)
+    let auth = ctx
+    if (token != "" && token == aliceToken) auth.principal = "alice"
+    else if (token != "" && token == bobToken) auth.principal = "bob"
+    else return reject({ status: 401, code: "UNAUTHORIZED", message: "Authentication required" })
+    return next(auth)
+  })
+}

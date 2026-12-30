@@ -1,0 +1,2 @@
+// error: type `Node` contains itself, so its size has no limit
+type Node = { value: int, next: Node | null }

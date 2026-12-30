@@ -1,0 +1,76 @@
+import { print } from "std/io"
+import { floor, pow, PI } from "std/math"
+
+function checkDivision(x: int, divisor: int, q: int, r: int): void {
+  const remainder = x % divisor
+  const quotient = x / divisor
+  assert(quotient == q && remainder == r)
+}
+
+// Exercise parity on a loop backedge: both the counter and the value
+// must reach the next arm, including after two consecutive even steps.
+function checkParity(): void {
+  let total = 0
+  for (let start = 1; start <= 10; start++) {
+    let n = start
+    let steps = 0
+    while (n != 1) {
+      if (n % 2 != 0) n = 3 * n + 1
+      else n /= 2
+      steps++
+    }
+    total += steps
+  }
+  assert(total == 67)
+}
+
+export function main(): void {
+  checkParity()
+  checkDivision(-29, 6, -4, -5)
+  checkDivision(29, -6, -4, 5)
+  checkDivision(-29, -6, 4, -5)
+  checkDivision(-9223372036854775807 - 1, 3, -3074457345618258602, -2)
+  print(7 / 2)
+  print(-7 / 2)
+  print(7 % 3)
+  print(7.0 / 2)
+  print(0.1 + 0.2)
+  print(1e21)
+  print(1000000.0)
+  print(0.000001)
+  print(1.5e-7)
+  print(int(3.99))
+  print(float(3) / 2)
+  const small: u8 = 200
+  print(int(small) + 100)
+  const big: i64 = 9007199254740993
+  print(big)
+  print(u8(255))
+  print(floor(PI * 100) / 100)
+  print(pow(2, 10))
+  const x: f32 = 1.5
+  print(x * 2)
+  print(-0.0 == 0.0)
+  print(12 & 10)
+  print(12 | 3)
+}
+// out: 3
+// out: -3
+// out: 1
+// out: 3.5
+// out: 0.30000000000000004
+// out: 1e+21
+// out: 1000000
+// out: 0.000001
+// out: 1.5e-7
+// out: 3
+// out: 1.5
+// out: 300
+// out: 9007199254740993
+// out: 255
+// out: 3.14
+// out: 1024
+// out: 3
+// out: true
+// out: 8
+// out: 15

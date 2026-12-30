@@ -1,0 +1,23 @@
+import { print } from "std/io"
+import { address } from "std/memory"
+
+extern "C" {
+  function memchr(data: *u8, value: i32, count: usize): *u8
+}
+
+// In ordinary Gale code, prefer `data.includes(0)`.
+function hasZero(data: u8[]): bool {
+  if (data.length == 0) return false
+  unsafe {
+    // C may read at most `data.length` bytes. The buffer stays alive
+    // throughout the call, and no pointer leaves this block.
+    const hit = memchr(data.ptr(), 0, usize(data.length))
+    return address(hit) != 0
+  }
+}
+
+export function main(): void {
+  print(hasZero([65, 0, 66])) // true
+  print(hasZero([65, 66])) // false
+  print(hasZero([])) // false
+}

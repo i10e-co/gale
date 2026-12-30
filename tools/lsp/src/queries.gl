@@ -1,0 +1,84 @@
+import { run, CommandError, CommandResult } from "std/command"
+import { modified, randomUUID, readOptional, removeFile, writeAtomic } from "std/fs"
+import { Document, parse, quote } from "std/json"
+import { env, executablePath } from "std/process"
+import { join, parent } from "std/path"
+import { Source } from "./documents"
+
+// Resolve symlinks before looking for the matching compiler query service.
+function sibling(): string {
+  const path = executablePath()
+  return path.startsWith("/") ? join(parent(path), "gale-query") : ""
+}
+
+export function compilerPath(): string {
+  const configured = env("GALE_QUERY")
+  if (configured != null) return configured
+  const bundled = sibling()
+  if (bundled != "" && modified(bundled) != "") return bundled
+  for (const dir of (env("PATH") ?? "").split(":")) {
+    // Never infer a helper from the workspace or the editor's current path.
+    if (!dir.startsWith("/")) continue
+    const path = dir + "/gale-query"
+    if (modified(path) != "") return path
+  }
+  return ""
+}
+
+// std/command has no stdin and limits output capture. Pass large sources and
+// results through private files, never argv or a shell. Each invocation is a
+// single compiler query, not a long-lived child with a second document store.
+function query(compiler: string, op: string, input: string): Document throws string {
+  if (!compiler.startsWith("/")) throw "install gale-query on PATH or set GALE_QUERY to its absolute path"
+  const id = randomUUID()
+  if (id == "") throw "cannot allocate query file name"
+  const tmp = env("TMPDIR") ?? "/tmp"
+  if (!tmp.startsWith("/")) throw "TMPDIR must be absolute"
+  const path = tmp + "/gale-query-" + id
+  const output = path + ".result"
+  const error = writeAtomic(path, input)
+  if (error != "") {
+    removeFile(path)
+    throw error
+  }
+  let failure = ""
+  const result: CommandResult | null = catch (run([compiler, op, path, output], 30, "")) {
+    e as CommandError => {
+      failure = e.message
+      null
+    }
+  }
+  const cleanup = removeFile(path)
+  const reply = readOptional(output)
+  const removed = removeFile(output)
+  if (cleanup != "" || removed != "") throw "could not remove compiler query files"
+  if (result == null) throw "cannot run gale-query: " + failure
+  if (result.code != 0) throw "gale-query failed: " + result.output.trim()
+  if (reply.missing || reply.error != "") throw "cannot read compiler result"
+  const data: Document | null = catch (parse(reply.data)) { e => null }
+  if (data == null) throw "invalid compiler result"
+  return data
+}
+
+export function check(compiler: string, doc: Source, open: Map<string, Source>): Document throws string {
+  const path = doc.path
+  let input = `{"text":${quote(doc.text)}`
+  if (path != null) {
+    input += `,"path":${quote(path)},"files":{`
+    let first = true
+    for (const other of open.values()) {
+      const file = other.path
+      if (file == null || other.uri == doc.uri) continue
+      if (!first) input += ","
+      first = false
+      const overlay = `${quote(file)}:${quote(other.text)}`
+      input += overlay
+    }
+    input += "}"
+  }
+  return try query(compiler, "diagnostics", input + "}")
+}
+
+export function analyze(compiler: string, op: string, doc: Source, offset: int): Document throws string {
+  return try query(compiler, op, `{"text":${quote(doc.text)},"offset":${offset}}`)
+}

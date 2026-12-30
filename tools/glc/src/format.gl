@@ -1,0 +1,139 @@
+import { print } from "std/io"
+import { projectFiles, readSource, save, sourcePath } from "./files"
+import { join } from "std/path"
+import { discover } from "./project"
+import { scan, Token } from "./source"
+
+// A value can be followed directly by a call or subscript. In other
+// positions '-' and '&' are prefixes rather than binary operators.
+function value(text: string): bool {
+  if (text == "" || ["return", "throw", "try", "await", "if", "while", "for", "match", "catch", "throws", "else"].includes(text)) return false
+  const c = text.byteAt(0)
+  return c == 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
+    c == 34 || c == 39 || c == 96 || [")", "]", "}", "++", "--"].includes(text)
+}
+
+// Distinguish the common Name<A, B> and comparison cases without parsing
+// types. An ambiguous choice can only affect the spaces around '<' and '>'.
+function generic(tokens: Token[], index: int): bool {
+  const depth = tokens[index].depth
+  for (let i = index + 1; i < tokens.length; i++) {
+    const token = tokens[i]
+    if (token.depth < depth) break
+    if (token.depth > depth || token.comment) continue
+    if (token.text == ">") return true
+    if (["=", ";", "&&", "||", "==", "!=", "?", "??", "return", "let", "const", "function", "export"].includes(token.text)) break
+  }
+  return false
+}
+
+function space(left: string, right: string, tight: bool, angle: bool, afterAngle: bool, ternary: bool): bool {
+  if (left == "{" && right == "}") return false
+  if (right == ":") return ternary
+  if (left == "(" || left == "[" || left == "." || left == "?.") return false
+  if ([")", "]", ",", ";", ".", "?.", "++", "--"].includes(right) || angle) return false
+  if (tight) return left == "-" && right == "-"
+  if (right == "(" || right == "[") return !value(left) && !afterAngle
+  return true
+}
+
+// Read line endings only from the gap, never from a multi-line literal.
+function ending(source: string, token: Token, end: int, fallback: string): string {
+  const gap = source.slice(token.start + token.text.length, end)
+  if (!gap.includes("\n")) return fallback
+  return token.text.endsWith("\r") || gap.includes("\r\n") ? "\r\n" : "\n"
+}
+
+export function formatSource(source: string): string throws string {
+  const tokens = try scan(source)
+  let out = ""
+  let previous = ""
+  let code = ""
+  let tight = false
+  let angles = 0
+  let afterAngle = false
+  let questions: int[] = []
+  let indents: int[] = []
+  let level = 0
+  let newline = "\n"
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]
+    const text = token.text
+    const open = text == "<" && (angles > 0 || (value(code) && generic(tokens, i)))
+    const close = text == ">" && angles > 0
+    if (open) angles++
+    if (close) angles--
+    if (text == "?") questions.push(token.depth)
+    const ternary = text == ":" && questions.last() == token.depth
+    if (ternary) questions.pop()
+    // Indent once for a line of openers, e.g. spawn(() => { ... }).
+    const closing = text == ")" || text == "]" || text == "}"
+    if (closing) level = indents.pop() ?? 0
+    if (i > 0 && token.breaks > 0) {
+      newline = ending(source, tokens[i - 1], token.start, newline)
+      // A line comment already contains the CR of its original CRLF.
+      out += previous.startsWith("//") ? "\n" : newline
+      if (token.breaks > 1) out += newline
+      if (!closing) level = (indents.last() ?? -1) + 1
+      const continued = ["=", "=>", "&&", "||", "??", "+", "?", ":", "|"].includes(previous) || [".", "?.", "|"].includes(text)
+      const indent = "  ".repeat(level + (continued ? 1 : 0))
+      out += indent
+    } else if (i > 0) {
+      const forOf = previous == "of" && i >= 3 && (tokens[i - 3].text == "const" || tokens[i - 3].text == "let")
+      if (forOf || space(previous, text, tight, open || close, afterAngle, ternary)) out += " "
+    }
+    if (text == "(" || text == "[" || text == "{") indents.push(level)
+    out += text
+    tight = open || text == "!" || ((text == "-" || text == "&" || text == "*") && !value(code))
+    afterAngle = close
+    previous = text
+    if (!token.comment) code = text
+  }
+  if (tokens.length > 0) {
+    newline = ending(source, tokens[tokens.length - 1], source.length, newline)
+    out += previous.startsWith("//") ? "\n" : newline
+  }
+
+  // A bad spacing rule must never turn two tokens into one (e.g. '-' '-'
+  // into '--'), drop a comment, or change a newline-sensitive statement.
+  const check = try scan(out)
+  if (check.length != tokens.length) throw "refusing to change source tokens"
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i].text != check[i].text || (i > 0 && (tokens[i].breaks == 0) != (check[i].breaks == 0))) {
+      throw "refusing to change tokens on line " + string(tokens[i].line)
+    }
+  }
+  return out
+}
+
+type Edit = { path: string, original: string, formatted: string }
+
+export function format(manifest: string | null, paths: string[], check: bool): void throws string {
+  let files: string[] = []
+  if (paths.length == 0) files = try projectFiles(try discover(manifest), true)
+  else {
+    let root = ""
+    if (manifest != null) root = join((try discover(manifest)).root, "")
+    for (const name of paths) {
+      const file = try sourcePath(name.startsWith("/") ? name : root + name)
+      if (!file.startsWith(root)) throw file + ": outside the selected package"
+      if (!files.includes(file)) files.push(file)
+    }
+    files.sort()
+  }
+
+  // Plan all edits first: a bad path or malformed literal in the last file
+  // must not leave an earlier file half-way through a formatting run.
+  let edits: Edit[] = []
+  for (const path of files) {
+    const original = try readSource(path)
+    const formatted = catch (formatSource(original)) { e => { throw path + ": " + e } }
+    if (original != formatted) edits.push({ path, original, formatted })
+  }
+  for (const edit of edits) {
+    if (!check) try save(edit.path, edit.original, edit.formatted)
+    print((check ? "Would format " : "Formatted ") + edit.path)
+  }
+  if (check && edits.length != 0) throw `${edits.length} file(s) need formatting; run glc fmt`
+  print(`Checked ${files.length} file(s), ${edits.length} changed`)
+}

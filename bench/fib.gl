@@ -1,0 +1,11 @@
+// Recursion and integer arithmetic.
+import { print } from "std/io"
+
+function fib(n: int): int {
+  if (n < 2) return n
+  return fib(n - 1) + fib(n - 2)
+}
+
+export function main(): void {
+  print(fib(38))
+}

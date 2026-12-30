@@ -1,0 +1,66 @@
+// A real native HTTP client and server, two live streams, independent RPC and graceful drain.
+import { listen, localAddress, NetError } from "std/net"
+import { serveUntil } from "std/server"
+import { Channel, spawn, cancellationToken, cancel, sleep } from "std/task"
+import { contract, route, procedure, subscription, router, dispatch, bearer, cancelled, ok, Feed } from "std/rpc"
+import { client, call, subscribe } from "std/rpcClient"
+import { Codec, Decoded } from "std/codec"
+
+function decode(text: string): Decoded<int> {
+  const value = parseInt(text)
+  return { value, error: value == null ? "expected integer" : "" }
+}
+
+export function main(): void throws NetError {
+  const listener = try listen("127.0.0.1:0")
+  const url = "http://" + (try localAddress(listener))
+  const codec: Codec<int> = { encode: n => `${n}`, decode, schema: `{"type":"integer"}` }
+  const inc = contract(route("inc"), codec, codec)
+  const watch = contract(route("watch"), codec, codec)
+  const stop = cancellationToken()
+  const done = new Channel<bool>()
+  const received = new Channel<int>()
+  const release = new Channel<bool>()
+  const closed = new Channel<bool>()
+  const api = bearer(router([
+    procedure(inc, (ctx, n) => ok(n + 1)),
+    subscription(watch, (ctx, n, feed) => {
+      assert(ctx.lastEventId == "first")
+      assert(feed.send("next", n))
+      while (!cancelled(ctx)) sleep(10)
+      closed.send(true)
+    })
+  ]), "secret", "tester")
+  spawn(() => {
+    catch (serveUntil(listener, req => dispatch(api, req), stop)) { e => panic(e.message) }
+    done.send(true)
+  })
+  let c = client(url)
+  c.headers = ["Authorization: Bearer secret"]
+  c.timeoutSeconds = 5
+  const feed: Feed<int> = {
+    send: (id, n) => {
+      assert(id == "next")
+      received.send(n)
+      release.receive()
+      return false
+    },
+    heartbeat: () => true
+  }
+  for (let i = 1; i <= 2; i++) {
+    spawn(() => {
+      const fault = subscribe(c, watch, i, "first", feed)
+      if (fault != null) panic(fault.message)
+    })
+  }
+  assert(received.receive() + received.receive() == 3)
+  assert(call(c, inc, 41).value == 42)
+  release.send(true)
+  // Disconnect of one reader must not close its sibling, nor the listener.
+  assert(closed.receive())
+  assert(call(c, inc, 42).value == 43)
+  cancel(stop)
+  assert(closed.receive())
+  release.send(true)
+  assert(done.receive())
+}

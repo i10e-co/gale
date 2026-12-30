@@ -1,0 +1,232 @@
+// Read just the TOML value types in the gale.toml schema: strings, string
+// arrays and tables. All legal field names are single ASCII key segments.
+// Reject other values rather than guessing what an invalid task might mean.
+import { decodeAt, encode } from "std/utf8"
+
+export type Fields = {
+  text: Map<string, string>
+  arrays: Map<string, string[]>
+  tables: Map<string, string>
+}
+
+type Reader = { source: string, pos: int }
+
+export function keyByte(c: int): bool {
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 95
+}
+
+impl Reader {
+  function peek(self): int {
+    return self.pos < self.source.length ? int(self.source.byteAt(self.pos)) : -1
+  }
+
+  function eat(inout self, c: int): bool {
+    if (self.peek() != c) return false
+    self.pos++
+    return true
+  }
+
+  function expect(inout self, token: string): void throws string {
+    if (!self.eat(int(token.byteAt(0)))) throw "expected `" + token + "` at byte " + string(self.pos)
+  }
+
+  function space(inout self, lines: bool): void {
+    const source = self.source
+    let pos = self.pos
+    while (pos < source.length) {
+      const c = source.byteAt(pos)
+      if (c == 32 || c == 9 || (lines && c == 10)) pos++
+      else if (lines && c == 35) {
+        while (pos < source.length && source.byteAt(pos) != 10) pos++
+      } else break
+    }
+    self.pos = pos
+  }
+
+  function escape(inout self, multiline: bool): string throws string {
+    if (multiline && (self.peek() == 32 || self.peek() == 9 || self.peek() == 10)) {
+      self.space(false)
+      try self.expect("\n")
+      let pos = self.pos
+      while (pos < self.source.length) {
+        const c = self.source.byteAt(pos)
+        if (c != 10 && c != 9 && c != 32) break
+        pos++
+      }
+      self.pos = pos
+      return ""
+    }
+    const c = self.peek()
+    self.pos++
+    if (c == 34) return "\""
+    if (c == 92) return "\\"
+    if (c == 110) return "\n"
+    if (c == 114) return "\r"
+    if (c == 116) return "\t"
+    if (c == 98) return "\u{8}"
+    if (c == 102) return "\u{c}"
+    if (c == 101) return "\u{1b}"
+    if (c != 120 && c != 117 && c != 85) throw "invalid escape at byte " + string(self.pos - 1)
+    const digits = c == 120 ? 2 : c == 117 ? 4 : 8
+    if (self.pos + digits > self.source.length) throw "incomplete hex escape"
+    let value = 0
+    for (let i = 0; i < digits; i++) {
+      const h = int(self.source.byteAt(self.pos + i))
+      if (h >= 48 && h <= 57) value = value * 16 + h - 48
+      else if (h >= 65 && h <= 70) value = value * 16 + h - 55
+      else if (h >= 97 && h <= 102) value = value * 16 + h - 87
+      else throw "invalid hex digit at byte " + string(self.pos + i)
+    }
+    self.pos += digits
+    const scalar = encode(value)
+    if (scalar == null) throw "invalid Unicode escape"
+    return scalar
+  }
+
+  function quoted(inout self, key: bool): string throws string {
+    const quote = self.peek()
+    if (quote != 34 && quote != 39) throw "expected a quoted string at byte " + string(self.pos)
+    self.pos++
+    const multiline = !key && self.peek() == quote && self.pos + 1 < self.source.length && int(self.source.byteAt(self.pos + 1)) == quote
+    if (multiline) {
+      self.pos += 2
+      self.eat(10)
+    }
+    const source = self.source
+    let value = ""
+    let pos = self.pos
+    let start = pos
+    while (pos < source.length) {
+      const c = int(source.byteAt(pos))
+      if (!multiline && c == 10) break
+      if (c == quote) {
+        const first = pos
+        pos++
+        while (multiline && pos < source.length && pos - first < 5 && int(source.byteAt(pos)) == quote) pos++
+        const width = multiline ? 3 : 1
+        if (pos - first >= width) {
+          self.pos = pos
+          return value + source.slice(start, pos - width)
+        }
+      } else if (quote == 34 && c == 92) {
+        const part = source.slice(start, pos)
+        value += part
+        self.pos = pos + 1
+        const escaped = try self.escape(multiline)
+        value += escaped
+        pos = self.pos
+        start = pos
+      } else pos++
+    }
+    throw "unterminated string at byte " + string(pos)
+  }
+
+  function key(inout self): string throws string {
+    self.space(false)
+    const start = self.pos
+    let name = ""
+    if (self.peek() == 34 || self.peek() == 39) {
+      name = try self.quoted(true)
+      for (let i = 0; i < name.length; i++) {
+        if (!keyByte(int(name.byteAt(i)))) throw "invalid field name `" + name + "`"
+      }
+    } else {
+      let end = start
+      while (end < self.source.length && keyByte(int(self.source.byteAt(end)))) end++
+      name = self.source.slice(start, end)
+      self.pos = end
+    }
+    if (name == "") throw "expected a key at byte " + string(start)
+    self.space(false)
+    return name
+  }
+
+  function array(inout self): string[] throws string {
+    let words: string[] = []
+    self.space(true)
+    while (!self.eat(93)) {
+      const word = try self.quoted(false)
+      words.push(word)
+      self.space(true)
+      if (self.eat(93)) break
+      try self.expect(",")
+      self.space(true)
+    }
+    return words
+  }
+}
+
+// Distinguish implicit header parents ([dependencies.words]) from explicitly
+// opened tables and dotted assignments. Inline tables cannot be reopened.
+function register(inout fields: Fields, name: string, header: bool, more: bool): void throws string {
+  if (fields.arrays.has(name) || fields.text.has(name)) throw "duplicate key `" + name + "`"
+  const mode = fields.tables.get(name) ?? ""
+  if (!more) {
+    if (mode != "" && !(header && mode == "implicit")) throw "duplicate key `" + name + "`"
+  } else {
+    if (mode == "inline" || (!header && mode == "header")) throw "duplicate key `" + name + "`"
+    if (mode == "" || !header) fields.tables.set(name, header ? "implicit" : "dotted")
+  }
+}
+
+function field(inout r: Reader, inout fields: Fields, table: string, header: bool): string throws string {
+  let name = table
+  while (true) {
+    const segment = try r.key()
+    name = name == "" ? segment : name + "." + segment
+    if (name.split(".").length > 3) throw "unknown field `" + name + "`"
+    const more = r.eat(46)
+    try register(&fields, name, header, more)
+    if (!more) break
+  }
+  if (header) {
+    try r.expect("]")
+    fields.tables.set(name, "header")
+    return name
+  }
+  try r.expect("=")
+  r.space(false)
+  if (r.eat(123)) {
+    fields.tables.set(name, "inline")
+    r.space(true)
+    while (!r.eat(125)) {
+      try field(&r, &fields, name, false)
+      r.space(true)
+      if (r.eat(125)) break
+      try r.expect(",")
+      r.space(true)
+    }
+  } else if (r.eat(91)) {
+    const words = try r.array()
+    fields.arrays.set(name, words)
+  } else {
+    const value = try r.quoted(false)
+    fields.text.set(name, value)
+  }
+  return table
+}
+
+export function readToml(text: string): Fields throws string {
+  const source = text.replaceAll("\r\n", "\n")
+  for (let i = 0; i < source.length; i++) {
+    const c = source.byteAt(i)
+    if ((c < 32 && c != 10 && c != 9) || c == 127) throw "invalid character at byte " + string(i)
+    if (c >= 128) {
+      const scalar = decodeAt(source, i)
+      if (scalar == null) throw "invalid UTF-8 at byte " + string(i)
+      i += scalar.size - 1
+    }
+  }
+  let r: Reader = { source, pos: source.startsWith("\u{feff}") ? 3 : 0 }
+  let fields: Fields = { text: new Map<string, string>(), arrays: new Map<string, string[]>(), tables: new Map<string, string>() }
+  let table = ""
+  r.space(true)
+  while (r.peek() >= 0) {
+    const header = r.eat(91)
+    table = try field(&r, &fields, header ? "" : table, header)
+    r.space(false)
+    if (r.peek() >= 0 && r.peek() != 10 && r.peek() != 35) throw "expected end of line at byte " + string(r.pos)
+    r.space(true)
+  }
+  return fields
+}

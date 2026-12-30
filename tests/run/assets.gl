@@ -1,0 +1,35 @@
+import { Asset, asset, addEmbedded, findAsset, mimeType, serveAssets } from "std/assets"
+import { Request } from "std/server"
+import { cancellationToken } from "std/task"
+import { fromByte } from "std/bytes"
+import { print } from "std/io"
+
+function req(path: string): Request {
+  return { method: "GET", path, query: "", headers: [], body: "", token: cancellationToken(), disconnected: () => false }
+}
+
+export function main(): void {
+  let files = new Map<string, Asset>()
+  files.set("/index.html", asset("/index.html", "home"))
+  addEmbedded(&files, "2f6120622e706e67", "00ff00")
+  const image = findAsset(files, "/a%20b.png?v=2")
+  assert(image != null && image.body == "\0" + fromByte(255) + "\0" && image.mime == "image/png")
+  assert(mimeType("x.WOFF2") == "font/woff2" && mimeType("x.svg") == "image/svg+xml")
+  assert(mimeType("x.bin") == "application/octet-stream")
+  assert(serveAssets(req("/"), files, false).body == "home")
+  assert(serveAssets(req("/route"), files, false).status == 404)
+  assert(serveAssets(req("/route"), files, true).body == "home")
+  for (const path of ["/unknown.css", "/../", "/%2e%2E/a", "/a%00", "/a%2fb", "/a%5cb", "//", "/.env", "/a%a"]) {
+    assert(serveAssets(req(path), files, true).status == 404)
+  }
+  let request = req("/")
+  const page = serveAssets(request, files, false)
+  assert(page.headers.includes("Cache-Control: no-cache"))
+  request.headers = ["If-None-Match: \"other\", " + asset("/index.html", "home").etag]
+  const cached = serveAssets(request, files, false)
+  assert(cached.status == 304 && cached.body == "")
+  request.method = "POST"
+  assert(serveAssets(request, files, false).status == 405)
+  print("ok")
+}
+// out: ok

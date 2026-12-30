@@ -1,0 +1,17 @@
+// Building, splitting and joining strings.
+import { print } from "std/io"
+
+export function main(): void {
+  let total = 0
+  for (let round = 0; round < 200; round++) {
+    let parts: string[] = []
+    for (let i = 0; i < 2000; i++) parts.push(`item-${i}-${round}`)
+    const line = parts.join(",")
+    const back = line.split(",")
+    for (const p of back) {
+      if (p.startsWith("item-1")) total += p.length
+    }
+    total += line.length
+  }
+  print(total)
+}

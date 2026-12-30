@@ -1,0 +1,70 @@
+import { decode, stringify, schema, JsonError, getString } from "std/json"
+import { codec, Codec } from "std/codec"
+import { fieldNames, typeName } from "std/reflect"
+import { Contract, typed, router, procedure, route, ok } from "std/rpc"
+import { openapi, typescript } from "std/rpcDocs"
+
+type Tree<T> = { data: T, children: Tree<T>[] }
+type Mixed = string | int | bool | int[] | null
+type A = { x: int }
+type B = { y: string }
+type Choice = A | B
+type Numeric = int | float
+type Recursive = int | Recursive[]
+type Expr = { tag: "num", value: int } | { tag: "sum", values: Expr[] }
+type Parent = { children: Child[] }
+type Child = { parents: Parent[] }
+type Box<T> = { v: T | null }
+
+interface Renderable { render(self): string }
+impl<T> Tree<T> {
+  function render(self): string { return stringify(self.data) }
+}
+function render<T: Renderable>(v: T): string { return v.render() }
+function renderAll<T>(values: T[]): string[] { return values.map(v => stringify(v)) }
+function wrap<T>(v: T): string { return stringify(v) }
+function copy<T>(v: T): T throws JsonError { return try decode<T>(wrap(v)) }
+function tree<T>(): Codec<Tree<T>> { return codec<Tree<T>>() }
+function shape<T>(): string { return schema<Tree<T>>() }
+function names<T>(): string { return typeName<T>() + fieldNames<T>().join(",") }
+function spec<T>(): Contract<T, T> { return typed<T, T>(route("tree")) }
+export function main(): void throws JsonError {
+  const t: Tree<int> = { data: 1, children: [{ data: 2, children: [] }] }
+  assert(render(t) == "1")
+  const writer: (bool) => string = wrap
+  assert(writer(true) == "true")
+  assert(renderAll([1, 2]).join(",") == "1,2")
+  assert((try copy(t)).children[0].data == 2)
+  assert((try copy("ok")) == "ok")
+  assert(names<Tree<int>>() == "Tree<int>data,children")
+  const c = tree<int>()
+  assert(c.schema == shape<int>())
+  assert(getString(c.schema, "/properties/children/items/$ref") == "#/$defs/D0")
+  assert(getString(c.schema, "/$defs/D0/type") == "object")
+  assert(c.decode(`{"data":1,"children":[{"data":false}]}`).error.includes("$.children[0].data"))
+  const json = `[true,42,"abc",[1,2],null]`
+  assert(stringify(try decode<Mixed[]>(json)) == json)
+  const a: Choice = { x: 3 }
+  const b: Choice = { y: "hello" }
+  assert(stringify(try copy(a)) == `{"variant":"0","value":{"x":3}}`)
+  assert(stringify(try copy(b)) == `{"variant":"1","value":{"y":"hello"}}`)
+  assert(codec<Choice>().decode(`{"variant":"1","value":{"y":false}}`).error.includes("$.value.y"))
+  const n: Numeric = 4
+  assert(stringify(try copy(n)) == stringify(n))
+  assert(codec<Choice>().decode(`{"variant":"bad","value":{}}`).error.includes("$.variant"))
+  const result = codec<Choice>().decode(stringify(b)).value
+  assert(result != null && stringify(result) == stringify(b))
+  const box: Box<Choice> = { v: b }
+  assert(stringify(try copy(box)) == stringify(box))
+  const expr = `{"tag":"sum","values":[{"tag":"num","value":1}]}`
+  assert(stringify(try decode<Expr>(expr)) == expr)
+  const nums = `[1,[2],[]]`
+  assert(stringify(try decode<Recursive>(nums)) == nums)
+  assert(codec<Parent>().decode(`{"children":[{"parents":[]}]}`).error == "")
+  const api = router([procedure(spec<Tree<int>>(), (ctx, data) => ok(data))])
+  const ts = typescript(api)
+  assert(ts.includes("type Recursive0 = ") && ts.includes("Array<Recursive0>"))
+  const doc = openapi(api)
+  assert(getString(doc, "/components/schemas/Input0_D0/properties/children/items/$ref") == "#/components/schemas/Input0_D0")
+  assert(doc.includes("#/components/schemas/Output0_D0"))
+}

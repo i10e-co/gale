@@ -1,0 +1,71 @@
+{
+  "name": "gale",
+  "displayName": "Gale",
+  "description": "Syntax highlighting, errors, completion, hover and go-to-definition for the Gale language",
+  "version": "0.1.0",
+  "publisher": "gale",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": ["Programming Languages"],
+  "main": "./out/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "gale",
+        "aliases": ["Gale", "gale"],
+        "extensions": [".gl"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "gale",
+        "scopeName": "source.gale",
+        "path": "./syntaxes/gale.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "gale.restartServer",
+        "title": "Gale: Restart Language Server"
+      }
+    ],
+    "configuration": {
+      "title": "Gale",
+      "properties": {
+        "gale.server.path": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Path to the `gale-lsp` binary. If empty, the extension looks in `target/debug/` and `target/release/` of the open folder, then in the extension's `server/` folder, then on your `PATH`."
+        },
+        "gale.trace.server": {
+          "type": "string",
+          "enum": ["off", "messages", "verbose"],
+          "default": "off",
+          "description": "Logs the messages between VS Code and the language server to the Output panel."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "test": "node ./test/grammar.test.mjs",
+    "bundle-server": "cargo build --release -p language-server && mkdir -p server && cp ../../target/release/gale-lsp ../../target/release/gale-query server/",
+    "package": "npm run compile && npm run bundle-server && cp ../../LICENSE LICENSE && vsce package --allow-missing-repository"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "@types/vscode": "^1.90.0",
+    "@vscode/vsce": "^3.2.0",
+    "typescript": "^5.6.0",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.1.0"
+  }
+}

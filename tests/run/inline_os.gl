@@ -1,0 +1,31 @@
+import { addressOf, sizeOf, zeroed } from "std/memory"
+
+// POSIX scatter/gather I/O directly against the OS, with no adapter.
+type Iovec = extern "C" { base: *u8, length: usize }
+extern "C" {
+  function pipe(fds: *i32): i32
+  function writev(fd: i32, vectors: *Iovec, count: i32): int
+  function read(fd: i32, bytes: *u8, count: usize): int
+  function close(fd: i32): i32
+}
+
+export function main(): void {
+  let fds: i32[2] = [-1, -1]
+  let a: u8[3] = [65, 0, 66]
+  let b: u8[2] = [254, 255]
+  unsafe {
+    assert(pipe(addressOf(&fds[0])) == 0)
+    let vectors: Iovec[2] = [
+      { base: addressOf(&a[0]), length: usize(a.length) },
+      { base: addressOf(&b[0]), length: usize(b.length) }
+    ]
+    assert(sizeOf<Iovec[2]>() == 32)
+    const sent = writev(fds[1], addressOf(&vectors[0]), i32(vectors.length))
+    assert(close(fds[1]) == 0 && sent == 5)
+    let bytes = zeroed<u8[5]>()
+    const got = read(fds[0], addressOf(&bytes[0]), usize(bytes.length))
+    assert(close(fds[0]) == 0 && got == 5)
+    const expected: u8[5] = [65, 0, 66, 254, 255]
+    assert(bytes == expected)
+  }
+}

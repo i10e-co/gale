@@ -1,0 +1,51 @@
+import { parse, Document, JsonError, quote } from "std/json"
+import { print } from "std/io"
+
+function subtree(source: string): Document | null throws JsonError {
+  const root = try parse(source)
+  return root.get("/user")
+}
+
+function errorOffset(source: string): int {
+  let offset = -1
+  const root: Document | null = catch (parse(source)) {
+    e as JsonError => {
+      assert(e.message != "")
+      offset = e.offset
+      null
+    }
+  }
+  assert(root == null)
+  return offset
+}
+
+export function main(): void throws JsonError {
+  const user = try subtree(`{"user":{"name":"Ada","active":true,"info":[null,""],"id":5}}`)
+  if (user == null) panic("missing user")
+  for (let i = 0; i < 100; i++) {
+    assert(user.string("/name") == "Ada")
+    assert(user.string("/info/1") == "")
+    assert(user.string("/id") == null)
+    assert(user.raw("/id") == "5")
+    assert(user.raw("/info/0") == "null")
+    assert(user.get("/info/0") != null)
+    assert(user.get("/missing") == null)
+    assert(user.raw("/missing") == "")
+  }
+  assert(user.raw("") == `{"active":true,"id":5,"info":[null,""],"name":"Ada"}`)
+  const many = try parse(`{"z":1,"i":9,"h":8,"g":7,"f":6,"e":5,"d":4,"c":3,"b":2,"a":1,"z":"last"}`)
+  assert(many.string("/z") == "last")
+  assert(many.raw("") == `{"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8,"i":9,"z":"last"}`)
+  const longText = "a\t".repeat(10000)
+  const encoded = quote(longText)
+  const root = try parse(encoded)
+  assert(root.string("") == longText)
+  assert(root.raw("") == encoded)
+  assert(errorOffset("") == 0)
+  assert(errorOffset("[true,") == 6)
+  assert(errorOffset("\"é\"x") == 4)
+  assert(errorOffset("[".repeat(10000)) == 127)
+  assert(errorOffset("{\"a\":1e309}") == 5)
+  print("ok")
+}
+// out: ok

@@ -1,0 +1,31 @@
+[package]
+name = "language-server"
+description = "The gale-lsp program: errors, completion, hover, go-to-definition and outline for editors"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "language_server"
+
+[[bin]]
+name = "gale-lsp"
+path = "src/main.rs"
+test = false
+bench = false
+
+[features]
+default = ["llvm"]
+llvm = ["galec/llvm"]
+
+[build-dependencies]
+galec = { path = "../galec", default-features = false }
+
+[dependencies]
+syntax = { path = "../syntax" }
+check = { path = "../check" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+lsp-server = "0.7"

@@ -1,0 +1,5 @@
+// error: "purple" is not a value of `Color`
+type Color = "red" | "green"
+function f(): Color {
+  return "purple"
+}

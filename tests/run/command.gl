@@ -1,0 +1,37 @@
+import { run, runCancellable, CommandError } from "std/command"
+import { cancellationToken, cancel, isCancelled, spawn, sleep } from "std/task"
+import { print } from "std/io"
+
+function fails(argv: string[]): bool {
+  return catch (launch(argv)) { e => true }
+}
+
+function launch(argv: string[]): bool throws CommandError {
+  try run(argv, 5, "")
+  return false
+}
+
+export function main(): void throws CommandError {
+  const literal = "a b; $HOME *"
+  const echo = try run(["/bin/echo", literal], 5, "")
+  assert(echo.code == 0 && echo.output == literal + "\n")
+  assert(echo.omitted == 0 && !echo.interrupted && !echo.timedOut)
+  assert(fails([]))
+  assert(fails(["echo"]))
+  assert(fails(["/bin/echo", "bad\0argument"]))
+  assert(fails(["/does/not/exist/gale-command"]))
+  const explicit = try run(["/bin/sh", "-c", "exit 127"], 5, "")
+  assert(explicit.code == 127)
+  const token = cancellationToken()
+  assert(!isCancelled(token))
+  spawn(() => { sleep(50); cancel(token) })
+  const stopped = try runCancellable(["/bin/sleep", "5"], 3, "", token)
+  assert(stopped.interrupted && stopped.code == 130 && isCancelled(token))
+  cancel(token)
+  const skipped = try runCancellable(["/does/not/exist"], 1, "", token)
+  assert(skipped.interrupted && skipped.output == "")
+  const ordinary = try run(["/bin/sh", "-c", "exit 130"], 5, "")
+  assert(ordinary.code == 130 && !ordinary.interrupted)
+  print("ok")
+}
+// out: ok

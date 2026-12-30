@@ -1,0 +1,54 @@
+// An arena for trees and graphs. Items refer to each other by handle.
+
+// Refers to an item in a `Pool`. The generation detects handles to removed items.
+export type Handle<T> = { index: int, generation: int }
+
+type PoolSlot<T> = { generation: int, value: T | null }
+
+export type Pool<T> = { slots: PoolSlot<T>[], free: int[], count: int }
+
+impl<T> Pool<T> {
+  function constructor(): Pool<T> {
+    return { slots: [], free: [], count: 0 }
+  }
+
+  // Adds an item and returns its handle.
+  function add(inout self, value: T): Handle<T> {
+    self.count += 1
+    const reuse = self.free.pop()
+    if (reuse != null) {
+      self.slots[reuse].value = value
+      return { index: reuse, generation: self.slots[reuse].generation }
+    }
+    self.slots.push({ generation: 0, value })
+    return { index: self.slots.length - 1, generation: 0 }
+  }
+
+  // The item, or null if it was removed.
+  function get(self, handle: Handle<T>): T | null {
+    if (handle.index < 0 || handle.index >= self.slots.length) return null
+    const slot = self.slots[handle.index]
+    if (slot.generation != handle.generation) return null
+    return slot.value
+  }
+
+  function has(self, handle: Handle<T>): bool {
+    return self.get(handle) != null
+  }
+
+  // Removes the item. Old handles to it stop working. Returns false if it
+  // was already removed.
+  function remove(inout self, handle: Handle<T>): bool {
+    if (!self.has(handle)) return false
+    self.slots[handle.index].value = null
+    self.slots[handle.index].generation += 1
+    self.free.push(handle.index)
+    self.count -= 1
+    return true
+  }
+
+  // The number of items.
+  function size(self): int {
+    return self.count
+  }
+}

@@ -1,0 +1,103 @@
+import { fromBytes } from "std/bytes"
+import { decodeAt } from "std/utf8"
+
+export type Source = { uri: string, path: string | null, text: string, starts: int[] }
+
+function hex(c: u8): int {
+  if (c >= 48 && c <= 57) return int(c) - 48
+  if (c >= 65 && c <= 70) return int(c) - 55
+  if (c >= 97 && c <= 102) return int(c) - 87
+  return -1
+}
+
+// A URI uses ASCII on the wire. In particular, percent-encoded UTF-8 is
+// legal but an unescaped space or multibyte path character is not.
+export function uriError(uri: string): string | null {
+  for (let i = 0; i < uri.length; i++) {
+    const c = uri.byteAt(i)
+    if (c == 37) {
+      if (i + 2 >= uri.length || hex(uri.byteAt(i + 1)) < 0 || hex(uri.byteAt(i + 2)) < 0) {
+        return `invalid percent-encoded octet at index ${i}`
+      }
+      i += 2
+    } else if (c <= 32 || c >= 127 || "\"<>\\^`{|}".includes(uri.charAt(i))) {
+      return `unexpected character at index ${i}`
+    }
+  }
+  return null
+}
+
+// Editors identify files by URI, while the compiler resolves imports by path.
+// Keep the original URI for lookups and replies. Non-file buffers only parse.
+export function filePath(uri: string): string | null {
+  if (!uri.startsWith("file://")) return null
+  if (!uri.includes("%")) return uri.slice(7, uri.length)
+  let bytes: u8[] = []
+  for (let i = 7; i < uri.length; i++) {
+    if (uri.byteAt(i) == 37 && i + 2 < uri.length) {
+      const high = hex(uri.byteAt(i + 1))
+      const low = hex(uri.byteAt(i + 2))
+      if (high >= 0 && low >= 0) {
+        bytes.push(u8(high * 16 + low))
+        i += 2
+        continue
+      }
+    }
+    bytes.push(uri.byteAt(i))
+  }
+  const path = fromBytes(bytes)
+  let at = 0
+  while (at < path.length) {
+    const ch = decodeAt(path, at)
+    if (ch == null) return null
+    at += ch.size
+  }
+  return path
+}
+
+export function source(uri: string, text: string): Source {
+  let starts = [0]
+  for (let i = 0; i < text.length; i++) {
+    if (text.byteAt(i) == 10) starts.push(i + 1)
+  }
+  return { uri, text, path: filePath(uri), starts }
+}
+
+impl Source {
+  // LSP counts UTF-16 code units. Compiler spans count UTF-8 bytes.
+  function offset(self, line: int, character: int): int {
+    if (line >= self.starts.length) return self.text.length
+    let at = self.starts[line]
+    let units = 0
+    while (at < self.text.length && units < character && self.text.byteAt(at) != 10) {
+      const ch = decodeAt(self.text, at)
+      if (ch == null) break
+      at += ch.size
+      units += ch.size == 4 ? 2 : 1
+    }
+    return at
+  }
+
+  function position(self, offset: int): string {
+    const end = min(self.text.length, offset)
+    let lo = 0
+    let hi = self.starts.length
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) / 2
+      if (self.starts[mid] <= end) lo = mid
+      else hi = mid
+    }
+    let units = 0
+    let at = self.starts[lo]
+    while (at < end) {
+      const ch = decodeAt(self.text, at)
+      if (ch == null || at + ch.size > end) {
+        units = 0
+        break
+      }
+      at += ch.size
+      units += ch.size == 4 ? 2 : 1
+    }
+    return `{"character":${units},"line":${lo}}`
+  }
+}

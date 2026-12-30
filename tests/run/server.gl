@@ -1,0 +1,115 @@
+import { serveWith, serverOptions, header, param, matchPath, pathParam, response, sse, event, heartbeat, Request, Response } from "std/server"
+import { listen, localAddress, connect, read, writeAll, finish, TcpListener, NetError } from "std/net"
+import { beginUpload, writeChunk, finishUpload, readChunk, HttpError } from "std/http"
+import { spawn, Channel, CancellationToken, cancellationToken, cancel } from "std/task"
+
+function handler(req: Request): Response {
+  if (req.path == "/events") return sse((sink) => {
+    assert(heartbeat(sink))
+    assert(!event(sink, "a\nb", ""))
+    assert(event(sink, "42", "foo\r\nbar\rbaz\n"))
+  })
+  if (req.path == "/bad") return response(200, "a\r\nInjected: yes", "")
+  if (req.path == "/duplicate") {
+    let result = response(200, "text/plain", "")
+    result.headers = ["content-Length: 99"]
+    return result
+  }
+  if (matchPath("/test/:id", req.path)) {
+    const body = pathParam("/test/:id", req.path, "id") + param(req.query, "q") + header(req, "X-Test") + req.body
+    return response(200, "application/octet-stream", body)
+  }
+  return response(404, "text/plain", "missing")
+}
+
+function server(listener: TcpListener, stop: CancellationToken, custom: bool): bool throws NetError {
+  let options = serverOptions()
+  options.workers = 2
+  if (custom) {
+    options.hosts = ["example.test"]
+    options.origins = ["https://app.test"]
+    options.cors = true
+  }
+  try serveWith(listener, handler, stop, options)
+  return true
+}
+
+function exchange(addr: string, request: string, status: int): string throws NetError {
+  const stream = try connect(addr, 3000)
+  try writeAll(stream, request)
+  try finish(stream)
+  let text = ""
+  while (true) {
+    const part = try read(stream, 2048)
+    if (part == null) break
+    text += part
+  }
+  assert(text.startsWith(`HTTP/1.1 ${status} `))
+  return text
+}
+
+export function main(): void throws NetError | HttpError {
+  assert(!matchPath("/test/:id", "/test/"))
+  assert(!matchPath("/test/:id", "/test/%2f"))
+  assert(!matchPath("/test/:id", "/test/%2E."))
+  assert(!matchPath("/test/:id", "/test/bad%"))
+  assert(pathParam("/test/:id/x", "/test/ok/y", "id") == "")
+  const listener = try listen("127.0.0.1:0")
+  const addr = try localAddress(listener)
+  const stop = cancellationToken()
+  const done = new Channel<bool>()
+  spawn(() => done.send(catch (server(listener, stop, false)) { e => false }))
+  const host = " HTTP/1.1\r\nHost: " + addr + "\r\n"
+  const raw = try exchange(addr, "POST /test/a%20b+?q=c+d%26" + host + "X-test: foo\r\nContent-Length: 3\r\n\r\nx\0y", 200)
+  assert(raw.endsWith("\r\n\r\na b+c d&foox\0y"))
+  const post = "POST /test/id" + host
+  const chunks = post + "Transfer-Encoding: cHunKed\r\n\r\n"
+  assert((try exchange(addr, chunks + "0\r\n\r\n", 200)).endsWith("\r\n\r\nid"))
+  assert((try exchange(addr, chunks + "A\r\n0123456789\r\n02\r\n\0a\r\n00\r\n\r\n", 200)).endsWith("id0123456789\0a"))
+  for (const bad of ["\r\n", "0\n\n", "0\r\n", "0\r\nFoo: value\r\n\r\n", "1\r\nx\r\n", "2\r\nx",
+    "1\r\nxx\r\n0\r\n\r\n", "g\r\n", "+0\r\n\r\n", "0;ext\r\n\r\n", "00000000000000000\r\n\r\n"]) {
+    try exchange(addr, chunks + bad, 400)
+  }
+  for (const bad of ["gzip, chunked", "chunked, chunked", "chunked\r\nContent-Length: 0",
+    "chunked\r\nTransfer-Encoding: chunked", "chunked\r\nTrailer: Foo"]) {
+    try exchange(addr, post + "Transfer-Encoding: " + bad + "\r\n\r\n0\r\n\r\n", 400)
+  }
+  try exchange(addr, chunks + "1\r\nx\r\n100000\r\n", 413)
+  try exchange(addr, chunks + "FFFFFFFFFFFFFFFF\r\n", 413)
+  const upload = try beginUpload({ method: "POST", url: "http://" + addr + "/test/id", body: "",
+    headers: [], timeoutSeconds: 5 }, cancellationToken())
+  try writeChunk(upload, "x\0y")
+  try writeChunk(upload, "A".repeat(40000))
+  const received = try finishUpload(upload)
+  assert(received.status == 200)
+  let body = ""
+  while (true) {
+    const part = try readChunk(received.body)
+    if (part == null) break
+    body += part
+  }
+  assert(body == "idx\0y" + "A".repeat(40000))
+  const head = try exchange(addr, "HEAD /test/id" + host + "\r\n", 200)
+  assert(head.endsWith("Content-Length: 2\r\n\r\n"))
+  const events = try exchange(addr, "GET /events" + host + "Origin: http://" + addr + "\r\n\r\n", 200)
+  assert(events.endsWith("\r\n\r\n: keep-alive\n\nid: 42\ndata: foo\ndata: bar\ndata: baz\ndata: \n\n"))
+  for (const field of ["host: hostile", " folded", "Content-Length : 0", "Content-Length: +0", "A: x\nY: z",
+    "X: \0", "Transfer-Encoding: chunked", "Content-Length: 0\r\ncontent-length: 0", "Content-Length: 1"]) {
+    try exchange(addr, "POST /test/a" + host + field + "\r\n\r\n", 400)
+  }
+  try exchange(addr, "GET / HTTP/1.1\r\nHost: hostile\r\n\r\n", 403)
+  try exchange(addr, "POST /" + host + "Origin: null\r\n\r\n", 403)
+  try exchange(addr, "POST /" + host + "Content-Length: 1048577\r\n\r\n", 413)
+  try exchange(addr, "GET /bad" + host + "\r\n", 500)
+  try exchange(addr, "GET /duplicate" + host + "\r\n", 500)
+  cancel(stop)
+  assert(done.receive())
+  const custom = cancellationToken()
+  spawn(() => done.send(catch (server(listener, custom, true)) { e => false }))
+  const preflight = "OPTIONS / HTTP/1.1\r\nHost: example.test\r\nAccess-Control-Request-Method: POST\r\nOrigin: https://"
+  try exchange(addr, preflight + "evil.test\r\n\r\n", 403)
+  const cors = try exchange(addr, preflight + "app.test\r\n\r\n", 204)
+  assert(cors.includes("Access-Control-Allow-Origin: https://app.test\r\n"))
+  cancel(custom)
+  assert(done.receive())
+}

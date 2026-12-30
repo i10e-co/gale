@@ -1,0 +1,5 @@
+// error: expected `string`, found `int`
+import { procedure, Contract, ok } from "std/rpc"
+function wrong(spec: Contract<int, string>): void {
+  procedure(spec, (ctx, input) => ok(input))
+}

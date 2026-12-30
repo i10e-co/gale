@@ -1,0 +1,38 @@
+import { print } from "std/io"
+
+type NotFound = { key: string }
+type Invalid = { reason: string }
+
+function lookup(key: string): int throws NotFound {
+  if (key == "a") return 1
+  throw { key }
+}
+
+function check(n: int): int throws Invalid {
+  if (n < 0) throw { reason: "negative" }
+  return n * 2
+}
+
+function both(key: string): int throws NotFound | Invalid {
+  const v = try lookup(key)
+  return try check(v - 2)
+}
+
+export function main(): void {
+  print(catch (lookup("a")) { e => -1 })
+  print(catch (lookup("zz")) { { key } => key.length })
+  const r = catch (both("a")) {
+    e as NotFound => `missing ${e.key}`,
+    { reason } as Invalid => `invalid: ${reason}`,
+  }
+  print(r)
+  const s = catch (both("q")) {
+    e as NotFound => `missing ${e.key}`,
+    e as Invalid => `invalid: ${e.reason}`,
+  }
+  print(s)
+}
+// out: 1
+// out: 2
+// out: invalid: negative
+// out: missing q

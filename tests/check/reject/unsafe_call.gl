@@ -1,0 +1,7 @@
+// error: calling the C function `abs` is only allowed in `unsafe` code
+extern "C" {
+  function abs(x: i32): i32
+}
+function f(): i32 {
+  return abs(-3)
+}

@@ -1,0 +1,6 @@
+// error: `a` is used as `inout` twice in one call
+function swap(inout x: int[], inout y: int[]): void {}
+function f(): void {
+  let a = [1]
+  swap(&a, &a)
+}

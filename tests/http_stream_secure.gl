@@ -1,0 +1,24 @@
+// Client for http_stream_secure.py. The server waits for our progress
+// marker before sending the end of the TLS record-split response chunk.
+import { HttpRequest, HttpError, httpClient, closeClient, sendWith, beginUploadWith,
+  writeChunk, finishUpload, responseHeader, readChunk } from "std/http"
+import { args } from "std/process"
+import { cancellationToken } from "std/task"
+import { print } from "std/io"
+
+export function main(): void throws HttpError {
+  const client = httpClient()
+  const req: HttpRequest = { method: "POST", url: args()[0], body: "", headers: [], timeoutSeconds: 5 }
+  const upload = try beginUploadWith(client, req, cancellationToken())
+  try writeChunk(upload, "a\0b")
+  const response = try finishUpload(upload)
+  assert(responseHeader(response, "transfer-encoding") == "chunked")
+  assert(response.status == 202 && (try readChunk(response.body)) == "x")
+  print("first")
+  assert((try readChunk(response.body)) == "\0")
+  assert((try readChunk(response.body)) == null)
+  const again = try sendWith(client, req, cancellationToken())
+  assert(again.status == 200 && again.body == "ok")
+  try closeClient(client)
+  print("ok")
+}

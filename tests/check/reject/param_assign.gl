@@ -1,0 +1,4 @@
+// error: parameter `n` cannot change
+function f(n: int): void {
+  n += 1
+}

@@ -1,0 +1,5 @@
+// error: calling `atomicLoad` is only allowed in `unsafe` code
+import { atomicLoad } from "std/memory"
+export function main(): void {
+  atomicLoad(0)
+}

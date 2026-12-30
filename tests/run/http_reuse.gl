@@ -1,0 +1,137 @@
+import { HttpClient, HttpRequest, HttpError, httpClient, closeClient, streamWith, sendWith,
+  readChunk, beginUploadWith, writeChunk, finishUpload, abortStream } from "std/http"
+import { listen, localAddress, accept, read, writeAll, NetError, TcpListener, TcpStream } from "std/net"
+import { spawn, Channel, cancellationToken, cancel } from "std/task"
+import { print } from "std/io"
+
+function request(url: string): HttpRequest {
+  return { method: "POST", url, body: "", headers: [], timeoutSeconds: 5 }
+}
+
+function receive(socket: TcpStream, upload: bool): string throws NetError {
+  const ending = upload ? "\r\n\r\n1\r\nx\r\n0\r\n\r\n" : "\r\n\r\n"
+  let message = ""
+  while (!message.endsWith(ending)) {
+    const more = try read(socket, 1024)
+    if (more == null || message.length > 8192) return ""
+    message += more
+  }
+  assert(message.startsWith("POST /"))
+  if (upload) assert(message.includes("Transfer-Encoding: chunked\r\n"))
+  else assert(message.includes("Content-Length: 0\r\n"))
+  return message
+}
+
+const ok = "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nx"
+
+function bounded(listener: TcpListener): bool throws NetError {
+  // The first request streams a response, the second streams both ways,
+  // the rest use buffered calls. All sixteen must use this very socket.
+  const socket = try accept(listener, 5000)
+  for (let i = 1; i <= 16; i++) {
+    const msg = try receive(socket, i == 2)
+    assert(msg.startsWith(`POST /${i} HTTP/1.1\r\n`))
+    assert(msg.includes(i == 16 ? "Connection: close\r\n" : "Connection: keep-alive\r\n"))
+    if (i == 1) try writeAll(socket, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n0\r\nX-End: yes\r\n\r\n")
+    else try writeAll(socket, ok)
+  }
+  assert((try read(socket, 1)) == null)
+  const next = try accept(listener, 5000)
+  assert((try receive(next, false)).startsWith("POST /17 "))
+  try writeAll(next, ok)
+  return (try read(next, 1)) == null // closeClient
+}
+
+function failed(client: HttpClient, req: HttpRequest): string throws HttpError {
+  try sendWith(client, req, cancellationToken())
+  return "unexpected success"
+}
+
+function closeBusy(client: HttpClient): bool throws HttpError {
+  try closeClient(client)
+  return false
+}
+
+function limits(listener: TcpListener, base: string): void throws HttpError {
+  spawn(() => { assert(catch (bounded(listener)) { e => false }) })
+  const client = httpClient()
+  const firstToken = cancellationToken()
+  const one = try streamWith(client, request(base + "/1"), firstToken)
+  assert((try readChunk(one.body)) == "x")
+  // The final data byte isn't EOF: another task holding an alias may not
+  // pipeline a request ahead of the unread zero chunk and trailers.
+  const busy = new Channel<string>()
+  spawn(() => { busy.send(catch (failed(client, request(base))) { e => e.message }) })
+  assert(busy.receive() == "HTTP client busy")
+  assert(catch (closeBusy(client)) { e => e.message == "HTTP client busy" })
+  assert((try readChunk(one.body)) == null)
+  cancel(firstToken) // a parked connection must not retain the old budget
+  for (const other of ["http://127.0.0.1:1", base.replaceAll("127.0.0.1", "localhost"), base.replaceAll("http:", "https:")]) {
+    assert((catch (failed(client, request(other))) { e => e.message }) == "HTTP client origin mismatch")
+  }
+  const up = try beginUploadWith(client, request(base + "/2"), cancellationToken())
+  try writeChunk(up, "x")
+  const two = try finishUpload(up)
+  assert((try readChunk(two.body)) == "x" && (try readChunk(two.body)) == null)
+  for (let i = 3; i <= 17; i++) {
+    const res = try sendWith(client, request(base + "/" + string(i)), cancellationToken())
+    assert(res.status == 200 && res.body == "x")
+  }
+  try closeClient(client)
+  try closeClient(client)
+  assert((catch (failed(client, request(base))) { e => e.message }) == "HTTP client closed")
+}
+
+function single(listener: TcpListener, reply: string): bool throws NetError {
+  const socket = try accept(listener, 5000)
+  assert((try receive(socket, false)) != "")
+  try writeAll(socket, reply)
+  return (try read(socket, 1)) == null
+}
+
+function abandon(client: HttpClient, req: HttpRequest): void throws HttpError {
+  const response = try streamWith(client, req, cancellationToken())
+  assert(response.status == 200)
+  // The final owner is dropped before the body was consumed.
+}
+
+function interrupted(listener: TcpListener): bool throws NetError {
+  const socket = try accept(listener, 5000)
+  assert((try receive(socket, false)) != "")
+  try writeAll(socket, ok)
+  assert((try receive(socket, false)) != "")
+  try writeAll(socket, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\na")
+  return true // close mid-response, after the second POST reached the server
+}
+
+function extra(listener: TcpListener): bool throws NetError {
+  try accept(listener, 150)
+  return true
+}
+
+export function main(): void throws NetError | HttpError {
+  const listener = try listen("127.0.0.1:0")
+  const base = "http://" + (try localAddress(listener))
+  try limits(listener, base)
+  const req = request(base)
+  const client = httpClient()
+  for (const reply of ["HTTP/1.1 200 OK\r\nConnection: Keep-Alive, ClOsE\r\nContent-Length: 1\r\n\r\nx",
+    "HTTP/1.0 200 OK\r\nContent-Length: 1\r\n\r\nx"]) {
+    spawn(() => { assert(catch (single(listener, reply)) { e => false }) })
+    const res = try sendWith(client, req, cancellationToken())
+    assert(res.body == "x")
+  }
+  spawn(() => { assert(catch (single(listener, ok)) { e => false }) })
+  try abandon(client, req)
+  spawn(() => { assert(catch (single(listener, ok)) { e => false }) })
+  const response = try streamWith(client, req, cancellationToken())
+  try abortStream(response.body)
+  try abortStream(response.body)
+  spawn(() => { assert(catch (interrupted(listener)) { e => false }) })
+  assert((try sendWith(client, req, cancellationToken())).body == "x")
+  assert((catch (failed(client, req)) { e => e.message }) == "incomplete HTTP body")
+  assert(!(catch (extra(listener)) { e => !e.timedOut }))
+  try closeClient(client)
+  print("ok")
+}
+// out: ok

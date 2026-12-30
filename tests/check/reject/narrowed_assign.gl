@@ -1,0 +1,7 @@
+// error: `x` cannot change here, because a null check narrowed its type
+function f(): void {
+  let x: int | null = 1
+  if (x != null) {
+    x = 2
+  }
+}

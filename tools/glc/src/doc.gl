@@ -1,0 +1,234 @@
+import { readOptional } from "std/fs"
+import { print } from "std/io"
+import { projectFiles, readSource, save } from "./files"
+import { join } from "std/path"
+import { ensureDir, symlink } from "./os"
+import { Project } from "./project"
+import { scan, Token } from "./source"
+
+export type Entry = { name: string, signature: string, description: string, line: int }
+
+function next(tokens: Token[], index: int): int {
+  let i = index + 1
+  while (i < tokens.length && tokens[i].comment) i++
+  return i
+}
+
+// Like editor hover, attach contiguous, standalone // lines. Also accept
+// /// and block doc comments. Never attach another declaration's trailing //.
+function description(tokens: Token[], index: int): string {
+  let parts: string[] = []
+  for (let i = index - 1; i >= 0; i--) {
+    const token = tokens[i]
+    if (!token.comment || tokens[i + 1].breaks > 1 || (i > 0 && token.breaks == 0)) break
+    const text = token.text
+    if (text.startsWith("//")) parts.push(text.slice(text.startsWith("///") ? 3 : 2, text.length).trim())
+    else {
+      let lines: string[] = []
+      for (const raw of text.slice(2, text.length - 2).split("\n")) {
+        const line = raw.trim()
+        lines.push(line.startsWith("*") ? line.slice(1, line.length).trim() : line)
+      }
+      parts.push(lines.join("\n").trim())
+    }
+  }
+  parts.reverse()
+  return parts.join("\n")
+}
+
+// The next declaration (or semicolon) terminates a type or constant. For
+// functions stop before the body, not at an object parameter/return type.
+function signatureEnd(tokens: Token[], start: int, body: bool): int {
+  const depth = tokens[start].depth
+  let last = start
+  for (let i = start + 1; i < tokens.length; i++) {
+    const token = tokens[i]
+    if (token.comment) continue
+    if (token.depth < depth) break
+    if (token.depth == depth) {
+      if ([";", "export", "import", "function", "impl", "type", "interface", "const", "extern"].includes(token.text)) break
+      const typePrefix = [":", "throws", "|", "=>", "<", ",", "*", "+"].includes(tokens[last].text)
+      if (body && token.text == "{" && !typePrefix) break
+      if (depth == 1 && !body && token.breaks > 0 && !typePrefix && valueStart(tokens, i)) break
+    }
+    last = i
+  }
+  return last
+}
+
+// An extern signature may omit 'function'.
+function valueStart(tokens: Token[], i: int): bool {
+  const n = next(tokens, i)
+  return n < tokens.length && (tokens[n].text == "(" || tokens[n].text == "<") &&
+    !["throws", ":", "|", "=>", ")", ">", "}", "]"].includes(tokens[i].text)
+}
+
+function span(source: string, tokens: Token[], start: int, last: int): string {
+  return source.slice(tokens[start].start, tokens[last].start + tokens[last].text.length)
+}
+
+function brace(tokens: Token[], start: int): int throws string {
+  for (let i = start; i < tokens.length; i++) {
+    if (tokens[i].depth == tokens[start].depth && tokens[i].text == "{") return i
+  }
+  throw "expected a block on line " + string(tokens[start].line)
+}
+
+function receiver(tokens: Token[], start: int, open: int): string {
+  let i = next(tokens, start)
+  if (i < open && tokens[i].text == "<") {
+    let angles = 1
+    while (angles > 0 && i < open) {
+      i = next(tokens, i)
+      if (tokens[i].text == "<") angles++
+      if (tokens[i].text == ">") angles--
+    }
+    i = next(tokens, i)
+  }
+  return i < open ? tokens[i].text : ""
+}
+
+// A public extern exports its members, not an item named 'extern'. Keep
+// the ABI in each signature and the block's documentation with its members.
+function foreign(source: string, tokens: Token[], start: int, inout entries: Entry[], inout types: Map<string, bool>): void throws string {
+  const open = try brace(tokens, start)
+  const prefix = span(source, tokens, start, open)
+  const doc = description(tokens, start)
+  for (let i = open + 1; i < tokens.length && tokens[i].depth > 0; i++) {
+    const token = tokens[i]
+    if (token.comment || token.text == ";") continue
+    const named = token.text == "function" || token.text == "type" || token.text == "impl"
+    const nameAt = named ? next(tokens, i) : i
+    if (nameAt >= tokens.length) throw "incomplete extern declaration"
+    const last = signatureEnd(tokens, nameAt, false)
+    const name = token.text == "impl" ? "impl-" + receiver(tokens, i, try brace(tokens, i)) : tokens[nameAt].text
+    if (token.text == "type") types.set(name, true)
+    const signature = prefix + " " + span(source, tokens, i, last) + " }"
+    const docs = (doc + "\n" + description(tokens, i)).trim()
+    entries.push({ name, signature, description: docs, line: token.line })
+    i = last
+  }
+}
+
+// Methods on an exported type are callable by its users without a separate
+// export on each method. Check the target, not just the spelling of 'impl'.
+function methods(source: string, tokens: Token[], start: int, types: Map<string, bool>, inout entries: Entry[]): void throws string {
+  const open = try brace(tokens, start)
+  const owner = receiver(tokens, start, open)
+  if (!types.has(owner)) return
+  for (let i = open + 1; i < tokens.length && tokens[i].depth > 0; i++) {
+    if (tokens[i].depth != 1 || tokens[i].text != "function") continue
+    const id = next(tokens, i)
+    if (id >= tokens.length) throw "incomplete method declaration"
+    const name = owner + "." + tokens[id].text
+    const last = signatureEnd(tokens, id, true)
+    const signature = span(source, tokens, i, last)
+    const docs = description(tokens, tokens[i - 1].text == "export" ? i - 1 : i)
+    entries.push({ name, signature, description: docs, line: tokens[i].line })
+  }
+}
+
+export function api(source: string): Entry[] throws string {
+  const tokens = try scan(source)
+  let entries: Entry[] = []
+  let types = new Map<string, bool>()
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i].depth != 0 || tokens[i].text != "export") continue
+    const kindAt = next(tokens, i)
+    const id = next(tokens, kindAt)
+    if (id >= tokens.length) throw "incomplete export on line " + string(tokens[i].line)
+    const kind = tokens[kindAt].text
+    if (kind == "extern") {
+      try foreign(source, tokens, i, &entries, &types)
+      continue
+    }
+    if (kind == "impl") continue
+    if (!["function", "type", "const", "interface"].includes(kind)) throw "unknown export `" + kind + "`"
+    const name = tokens[id].text
+    if (kind == "type") types.set(name, true)
+    const last = signatureEnd(tokens, id, kind == "function")
+    const signature = span(source, tokens, i, last)
+    entries.push({ name, signature, description: description(tokens, i), line: tokens[i].line })
+  }
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i].depth == 0 && tokens[i].text == "impl") try methods(source, tokens, i, types, &entries)
+  }
+  return entries
+}
+
+function html(text: string): string {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;").replaceAll("'", "&#39;")
+}
+
+// Encode path bytes, not just HTML metacharacters: '#' and '?' are legal
+// filename characters, and links must still work when opened via file://.
+function url(path: string): string {
+  const hex = "0123456789ABCDEF"
+  let out = "../../"
+  for (let i = 0; i < path.length; i++) {
+    const c = int(path.byteAt(i))
+    if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 46 || c == 47 || c == 95) {
+      out += path.charAt(i)
+    } else out += "%" + hex.charAt(c / 16) + hex.charAt(c % 16)
+  }
+  return out
+}
+
+const style = `<style>
+:root { color-scheme: light dark; font: 100%/1.55 system-ui, sans-serif }
+body { margin: 2rem auto; padding: 0 1rem; max-width: 60rem }
+h2, article { border-top: 1px solid #8887; padding-top: 1rem }
+nav a, h3 a { margin-right: 1rem } small { font-size: .85rem; font-weight: normal }
+pre, p { white-space: pre-wrap; overflow-wrap: anywhere }
+pre { background: #8882; padding: .75rem } :target > h3 { text-decoration: underline }
+</style>`
+
+// One self-contained, navigable file avoids stale module pages. Only replace
+// an earlier generated file if its content stamp still matches the payload.
+function stamped(body: string): string {
+  return `<!doctype html><!-- glc doc ${hashOf(body)} -->\n${body}`
+}
+
+export function doc(project: Project): void throws string {
+  const folder = join(project.root, ".gale")
+  const dir = join(folder, "doc")
+  const path = join(dir, "index.html")
+  if (symlink(folder) || symlink(dir) || symlink(path)) throw "refusing to write through symlink " + path
+  const file = readOptional(path)
+  if (file.error != "") throw path + ": " + file.error
+  if (!file.missing && file.data != stamped(file.data.slice(file.data.indexOf("\n") + 1, file.data.length))) {
+    throw "refusing to overwrite " + path + "; not an unmodified glc doc page"
+  }
+  const files = try projectFiles(project, false)
+  const title = html(project.name + " " + project.version)
+  let index = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title} — API</title>${style}
+<body id="top"><h1>${title}</h1><nav>\n`
+  let body = ""
+  let count = 0
+  for (let i = 0; i < files.length; i++) {
+    const source = try readSource(files[i])
+    const entries = catch (api(source)) { e => { throw files[i] + ": " + e } }
+    if (entries.length == 0) continue
+    const relative = files[i].slice(join(project.root, "").length, files[i].length)
+    const label = html(relative)
+    const link = url(relative)
+    index += `<div><strong><a href="#m${i}">${label}</a></strong> `
+    body += `<h2 id="m${i}">${label} <small><a href="#top">Index</a></small></h2>\n`
+    for (const item of entries) {
+      const name = html(item.name)
+      const id = `s${count}-${name}`
+      index += `<a href="#${id}">${name}</a>`
+      body += `<article id="${id}"><h3><a href="#${id}">${name}</a><small><a href="${link}#L${item.line}">${label}:${item.line}</a></small></h3>
+<pre><code>${html(item.signature)}</code></pre>`
+      if (item.description != "") body += `<p>${html(item.description)}</p>`
+      body += "</article>\n"
+      count++
+    }
+    index += "</div>\n"
+  }
+  if (count == 0) body = "<p>No exported declarations.</p>"
+  try ensureDir(dir)
+  try save(path, file.missing ? null : file.data, stamped(index + "</nav>\n" + body + "</body>\n"))
+  print(`Documented ${count} symbols → ${path}`)
+}

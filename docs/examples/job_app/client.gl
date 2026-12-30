@@ -1,0 +1,7 @@
+import { print } from "std/io"
+import { typescript } from "std/rpcDocs"
+import { api } from "./api"
+
+export function main(): void {
+  print(typescript(api("", "")))
+}

@@ -1,0 +1,1777 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Learn Gale by building a command-line tool, from your first program to files, tests and native executables.">
+<title>Gale — The programming language</title></head>
+<body><style>:root {
+  color-scheme: light dark;
+  --paper: light-dark(#fffefa, #141c20);
+  --ink: light-dark(#182d33, #eef3f0);
+  --muted: light-dark(#51646a, #adc0c2);
+  --line: light-dark(#dfe6e3, #344348);
+  --sea: light-dark(#006d60, #78dbc2);
+  --wash: light-dark(#e2f4ee, #1c3836);
+  --soft: light-dark(#f4f6f3, #202d31);
+  --bar: 70px;
+  --pad: clamp(20px, 3vw, 52px);
+  font:
+    16px/1.65 system-ui,
+    sans-serif;
+  background: var(--paper);
+  color: var(--ink);
+}
+* {
+  box-sizing: border-box;
+}
+body,
+figure,
+h1,
+h2,
+pre {
+  margin: 0;
+}
+[hidden] {
+  display: none !important;
+}
+button,
+input {
+  color: inherit;
+  font: inherit;
+  border: 0;
+  background: none;
+}
+button,
+a {
+  touch-action: manipulation;
+}
+button {
+  cursor: pointer;
+}
+a {
+  color: var(--sea);
+  text-underline-offset: 3px;
+}
+nav a,
+header a,
+dialog a {
+  text-decoration: none;
+  color: inherit;
+}
+button:hover,
+nav a:hover,
+header a:hover {
+  color: var(--sea);
+}
+:focus-visible {
+  outline: 3px solid var(--sea);
+  outline-offset: 2px;
+}
+.skip {
+  position: fixed;
+  top: -8rem;
+  left: 1rem;
+  background: var(--paper);
+  padding: 0.8rem;
+  z-index: 8;
+}
+.skip:focus {
+  top: 5px;
+}
+header {
+  border-bottom: 1px solid var(--line);
+}
+.bar,
+.shell {
+  max-width: 1500px;
+  margin: auto;
+  padding: 0 var(--pad);
+}
+.bar,
+.brand,
+.search,
+dialog form {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.bar {
+  height: calc(var(--bar) - 1px);
+  gap: 24px;
+}
+.brand {
+  font-size: 26px;
+  font-weight: 740;
+  letter-spacing: -1px;
+  gap: 8px;
+}
+.brand svg {
+  color: var(--sea);
+}
+.search {
+  margin-left: auto;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 6px 11px;
+  width: min(28vw, 310px);
+}
+kbd {
+  margin-left: auto;
+  padding: 0 7px;
+  line-height: 21px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.source {
+  font-size: 14px;
+  font-weight: 600;
+}
+.theme,
+.menu {
+  font-size: 22px;
+  padding: 2px 5px;
+}
+.menu,
+dialog:not([open]),
+#pager,
+#outline,
+.copy,
+.search,
+.theme {
+  display: none;
+}
+.js .search {
+  display: flex;
+}
+.js .theme,
+.js .copy {
+  display: block;
+}
+.shell {
+  display: grid;
+  grid-template-columns: minmax(205px, 1fr) minmax(0, 760px) minmax(
+      175px,
+      0.86fr
+    );
+  column-gap: clamp(24px, 4vw, 74px);
+}
+.js .shell {
+  height: calc(100vh - var(--bar));
+  height: calc(100dvh - var(--bar));
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+#chapters,
+#outline {
+  position: relative;
+  grid-row: 1/3;
+  padding: 32px 7px 52px 0;
+  font-size: 14px;
+  line-height: 1.48;
+  color: var(--muted);
+}
+.js #chapters,
+.js #outline,
+.js main {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.js #outline {
+  display: block;
+  grid-column: 3;
+}
+.group,
+.eyebrow {
+  font: 700 11px/1.5 system-ui;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink);
+  margin: 0 0 10px 11px;
+}
+.group:not(:first-child) {
+  margin-top: 25px;
+}
+#chapters a,
+#outline a {
+  display: block;
+  padding: 6px 11px;
+  border-radius: 6px;
+}
+#chapters [aria-current] {
+  color: var(--sea);
+  background: var(--wash);
+  font-weight: 650;
+}
+#outline .group {
+  margin-left: 0;
+}
+#outline a {
+  border-radius: 0;
+  border-left: 2px solid var(--line);
+  padding-left: 14px;
+}
+#outline a[aria-current] {
+  color: var(--sea);
+  border-color: var(--sea);
+  font-weight: 600;
+}
+main,
+.js #pager {
+  grid-column: 2;
+  min-width: 0;
+}
+main {
+  scroll-padding: 26px;
+  outline: none;
+}
+article {
+  padding: clamp(30px, 4vw, 64px) 14px 60px 5px;
+  overflow-wrap: anywhere;
+  font-size: 17px;
+  line-height: 1.7;
+  position: relative;
+}
+.eyebrow {
+  color: var(--sea);
+  margin: 0 0 13px;
+}
+h1,
+h2 {
+  line-height: 1.15;
+  letter-spacing: -0.038em;
+  text-wrap: balance;
+}
+h1 {
+  font-size: clamp(34px, 3.5vw, 48px);
+  font-weight: 700;
+  outline: none;
+  margin-bottom: 22px;
+}
+
+h2 {
+  font-size: 1.5em;
+  margin: 1.65em 0 0.65em;
+}
+h1 + h2 {
+  margin-top: 1.1em;
+}
+p {
+  margin: 0 0 1.1em;
+}
+li {
+  margin: 0.4em 0;
+}
+ul,
+ol {
+  padding-left: 1.5em;
+}
+code,
+kbd,
+pre {
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+}
+code {
+  background: var(--soft);
+  border-radius: 4px;
+  padding: 0.14em 0.25em;
+  font-size: 0.875em;
+}
+p code,
+li code {
+  background: none;
+  padding: 0;
+  color: var(--sea);
+  font-size: 0.91em;
+  font-weight: 550;
+}
+figure {
+  margin: 20px 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #13282f;
+  color: #f1f6f5;
+}
+figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  letter-spacing: 0.045em;
+  padding: 8px 17px;
+  color: #c4d7db;
+  border-bottom: 1px solid #ffffff1f;
+}
+.copy {
+  border: 1px solid #ffffff38;
+  border-radius: 5px;
+  padding: 1px 9px;
+  color: inherit;
+}
+.copy:hover {
+  color: #85f4da;
+}
+pre {
+  padding: 16px 18px 20px;
+  overflow: auto;
+  font-size: 14px;
+  line-height: 1.65;
+  tab-size: 2;
+}
+pre code {
+  color: inherit;
+  background: none;
+  padding: 0;
+  font-size: inherit;
+}
+.k {
+  color: #c8b6ff;
+}
+.t,
+.n {
+  color: #ffcf92;
+}
+.s {
+  color: #99e6b4;
+}
+.f {
+  color: #85e6ef;
+}
+.c {
+  color: #a9bdbf;
+}
+.output {
+  background: var(--soft);
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+.output figcaption {
+  color: var(--muted);
+  border-color: var(--line);
+}
+.output .copy {
+  border-color: var(--line);
+}
+.output .copy:hover {
+  color: var(--sea);
+}
+.output pre {
+  padding-block: 10px;
+}
+.table {
+  overflow: auto;
+  margin: 1.3em 0;
+}
+table {
+  font-size: 0.9em;
+  border-collapse: collapse;
+  width: 100%;
+  min-width: 24rem;
+  text-align: left;
+}
+th {
+  background: var(--soft);
+}
+th,
+td {
+  padding: 10px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.js #pager {
+  display: block;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+  padding: 12px 4px max(12px, env(safe-area-inset-bottom));
+}
+#pager > div,
+#pager a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#pager a {
+  max-width: 49%;
+  font-weight: 610;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--sea);
+}
+#pager a:hover span {
+  text-decoration: underline;
+}
+#pager small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 450;
+  margin-bottom: 2px;
+}
+.next {
+  margin-left: auto;
+  text-align: right;
+}
+.previous:before {
+  content: "←";
+  font-size: 20px;
+}
+.next:after {
+  content: "→";
+  font-size: 20px;
+}
+dialog {
+  width: min(620px, 95vw);
+  background: var(--paper);
+  border: none;
+  border-radius: 14px;
+  padding: 15px;
+  color: var(--ink);
+  margin: 10vh auto auto;
+  box-shadow: 0 16px 60px #0002;
+}
+dialog::backdrop {
+  background: #08191f85;
+}
+dialog form {
+  padding: 5px 4px 13px;
+  border-bottom: 1px solid var(--line);
+}
+input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px;
+}
+dialog button,
+dialog small {
+  color: var(--muted);
+  font-size: 14px;
+}
+#results {
+  max-height: 55dvh;
+  overflow: auto;
+}
+#results a {
+  display: block;
+  padding: 12px;
+  border-radius: 8px;
+}
+#results a:hover {
+  background: var(--wash);
+}
+#results small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1080px) {
+  .shell {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+  .js #outline {
+    display: none;
+  }
+}
+@media (max-width: 800px) {
+  :root {
+    --bar: 58px;
+    --pad: 18px;
+  }
+  .bar {
+    gap: 12px;
+  }
+  .brand {
+    font-size: 22px;
+  }
+  .brand svg {
+    width: 31px;
+  }
+  .search {
+    width: auto;
+    padding: 8px;
+  }
+  .search span,
+  kbd {
+    display: none;
+  }
+  .js .menu {
+    display: block;
+  }
+  .shell {
+    display: block;
+  }
+  .js .shell {
+    display: grid;
+    grid-template-columns: 100%;
+  }
+  main,
+  .js #pager {
+    grid-column: 1;
+  }
+  .js #chapters {
+    display: none;
+    position: fixed;
+    inset: var(--bar) 0 0;
+    z-index: 4;
+    background: var(--paper);
+    padding: 22px var(--pad);
+    font-size: 16px;
+  }
+  .js #chapters.open {
+    display: block;
+  }
+  article {
+    padding-inline: 2px;
+    font-size: 16px;
+  }
+  #pager a {
+    font-size: 13px;
+    gap: 6px;
+  }
+  #pager a span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+  }
+  pre {
+    font-size: 13px;
+  }
+  .source {
+    font-size: 13px;
+  }
+}
+@media print {
+  .js .shell {
+    display: block;
+    height: auto;
+  }
+  .js article[hidden] {
+    display: block !important;
+  }
+  header,
+  .js #pager,
+  .js #outline,
+  #chapters,
+  .js .copy {
+    display: none;
+  }
+  article {
+    break-before: page;
+  }
+  pre {
+    white-space: pre-wrap;
+  }
+}
+</style>
+<a href="#reader" class="skip">Skip to article</a>
+<header><div class="bar">
+  <button class="menu" aria-label="Chapters" aria-controls="chapters" aria-expanded="false">☰</button>
+  <a href="#getting-started" class="brand" aria-label="Gale home"><svg viewBox="0 0 42 36" width="39" height="34" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3.7" aria-hidden="true"><path d="M4 15h17a5.7 5.7 0 1 0-5.7-5.7M10 22h21a6.5 6.5 0 1 0-6-9M4 29h13a3.3 3.3 0 0 1 3.3 3.3"/></svg>Gale</a>
+  <button class="search" aria-label="Search handbook"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="5.7"/><path d="m12.2 12.2 5 5"/></svg><span>Search handbook</span><kbd>/</kbd></button>
+  <button class="theme" aria-label="Switch color theme" title="Switch color theme">◐</button>
+</div></header>
+<div class="shell">
+  <nav id="chapters" aria-label="Handbook chapters"><div class="group">Basics</div><a href="#getting-started">Getting Started</a><a href="#first-program">First program</a><a href="#commandline-arguments">Command-line arguments</a><div class="group">Writing Gale</div><a href="#values-variables-and-types">Values, variables and types</a><a href="#expressions-and-control-flow">Expressions and control flow</a><a href="#functions">Functions</a><a href="#ownership-and-inout">Ownership and inout</a><a href="#your-own-types">Your own types</a><a href="#unions-and-match">Unions and match</a><a href="#absent-values-null">Absent values: null</a><a href="#errors">Errors</a><a href="#generics-and-interfaces">Generics and interfaces</a><div class="group">Larger programs</div><a href="#closures">Closures</a><a href="#collections">Collections</a><a href="#modules-and-programs">Modules and programs</a><div class="group">Beyond the basics</div><a href="#pools-and-handles">Pools and handles</a><a href="#tasks">Tasks</a><a href="#unsafe-code-and-c">Unsafe code and C</a><div class="group">Reference</div><a href="#safety-at-run-time">Safety at run time</a><a href="#performance">Performance</a><a href="#tools">Tools</a><a href="#standard-library-recipes">Standard library recipes</a><a href="#syntax-reference">Syntax reference</a></nav>
+  <main id="reader" tabindex="-1"><article id="getting-started"><div class="eyebrow">Basics &nbsp; / &nbsp; 01</div><h1 tabindex="-1">Getting Started</h1><p>Gale is a programming language for building native apps and command-line tools. Here’s a complete program:</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="f">print</span>(<span class="s">"Hello, Gale!"</span>)
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>Hello, Gale!</code></pre></figure>
+<h2 id="getting-started--install-gale">Install Gale</h2>
+<p>The developer preview supports macOS and Linux. Windows requires WSL.</p>
+<figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>curl -fsSL https://github.com/i10e-co/gale/releases/latest/download/install.sh | bash</code></pre></figure>
+<p>Check the version in a new terminal:</p>
+<figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>glc --version</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>glc 0.1.0</code></pre></figure></article>
+<article id="first-program"><div class="eyebrow">Basics &nbsp; / &nbsp; 02</div><h1 tabindex="-1">First program</h1><h2 id="first-program--project-setup">Project setup</h2>
+<p>Create a starter project and run it:</p>
+<figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>glc init hello
+cd hello
+glc run</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>Hello, Gale!</code></pre></figure>
+<h2 id="first-program--the-main-function">The main function</h2>
+<p>Gale starts at <code>main</code> in src/main.gl. Replace the file with the example below.</p>
+<h2 id="first-program--text-and-arithmetic">Text and arithmetic</h2>
+<p>The <code>print</code> function displays the result of a calculation:</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="f">print</span>(<span class="n">3</span> * <span class="n">4</span>)
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>12</code></pre></figure>
+<p>Put quotes around the calculation to print it as text instead.</p>
+<h2 id="first-program--compiler-errors">Compiler errors</h2>
+<p>Misspell <code>print</code> as <code>prnt</code> in the function body. Check the code without running it:</p>
+<figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>glc check</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>error: unknown name `prnt`</code></pre></figure>
+<p>Correct the spelling and check again.</p>
+<p>Keep this project for the next lessons. For short examples, replace just the lines inside <code>main</code> and keep the <code>print</code> import. When an example includes its own <code>main</code> function, replace the entire file.</p>
+<h2 id="first-program--api-reference">API reference</h2>
+<p><a href="#tools--project-commands">Project commands</a> · <a href="std.md#stdio">Output</a></p></article>
+<article id="commandline-arguments"><div class="eyebrow">Basics &nbsp; / &nbsp; 03</div><h1 tabindex="-1">Command-line arguments</h1><h2 id="commandline-arguments--arguments-and-defaults">Arguments and defaults</h2>
+<p>Pass a name to the program when you run it.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+<span class="k">import</span> { args } <span class="k">from</span> <span class="s">"std/process"</span>
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">const</span> name = <span class="f">args</span>().<span class="f">first</span>() ?? <span class="s">"Gale"</span>
+  <span class="f">print</span>(<span class="s">`Hello, ${name}!`</span>)
+}</code></pre></figure>
+<figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>glc run -- Ada</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>Hello, Ada!</code></pre></figure>
+<p>Arguments follow the double dash. The first argument supplies the name. With no arguments, the greeting uses Gale.</p>
+<p>Backticks allow a string to include the value of <code>name</code>.</p>
+<h2 id="commandline-arguments--multiple-arguments">Multiple arguments</h2>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+<span class="k">import</span> { args } <span class="k">from</span> <span class="s">"std/process"</span>
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">for</span> (<span class="k">const</span> name <span class="k">of</span> <span class="f">args</span>()) {
+    <span class="f">print</span>(<span class="s">`Hello, ${name}!`</span>)
+  }
+}</code></pre></figure>
+<figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>glc run -- Ada Sam</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>Hello, Ada!
+Hello, Sam!</code></pre></figure>
+<p>The loop prints a greeting for each argument. Put a full name in quotes to pass it as one argument.</p>
+<h2 id="commandline-arguments--api-reference">API reference</h2>
+<p><a href="std.md#stdprocess">Process arguments</a> · <a href="std.md#arrays">Arrays</a></p></article>
+<article id="values-variables-and-types"><div class="eyebrow">Writing Gale &nbsp; / &nbsp; 04</div><h1 tabindex="-1">Values, variables and types</h1><h2 id="values-variables-and-types--variables">Variables</h2>
+<p>The short examples go inside the <code>main</code> function from <a href="#first-program">First program</a>.</p>
+<p>Use <code>let</code> when a value can change. Use <code>const</code> when it should stay the same.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">let</span> count = <span class="n">1</span>
+count = <span class="n">2</span>
+<span class="k">const</span> limit = <span class="n">10</span>
+<span class="f">print</span>(count)</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>2</code></pre></figure>
+<p>You can assign a new value to <code>count</code>, but not to <code>limit</code>. Gale checks this before the program runs.</p>
+<h2 id="values-variables-and-types--type-inference">Type inference</h2>
+<p>Gale infers a type from the initial value. This example prints the inferred types:</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+<span class="k">import</span> { typeName } <span class="k">from</span> <span class="s">"std/reflect"</span>
+
+<span class="k">function</span> <span class="f">typeOf</span>&lt;<span class="t">T</span>&gt;(value: <span class="t">T</span>): <span class="t">string</span> {
+  <span class="k">return</span> <span class="f">typeName</span>&lt;<span class="t">T</span>&gt;()
+}
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">const</span> age = <span class="n">25</span>
+  <span class="k">const</span> name = <span class="s">"Ada"</span>
+  <span class="k">const</span> active = <span class="k">true</span>
+  <span class="f">print</span>(<span class="f">typeOf</span>(age))
+  <span class="f">print</span>(<span class="f">typeOf</span>(name))
+  <span class="f">print</span>(<span class="f">typeOf</span>(active))
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>int
+string
+bool</code></pre></figure>
+<p>The helper passes the inferred type <code>T</code> to <code>typeName</code> from the reflection library.</p>
+<h2 id="values-variables-and-types--explicit-types">Explicit types</h2>
+<p>To declare a type yourself, put it after the variable name and a colon.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">let</span> age: <span class="t">int</span> = <span class="n">25</span>
+<span class="k">const</span> name: <span class="t">string</span> = <span class="s">"Ada"</span>
+<span class="k">const</span> active: <span class="t">bool</span> = <span class="k">true</span></code></pre></figure>
+<p>A variable keeps its type. Assign the string “twenty” to <code>age</code>, then check the project:</p>
+<figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>glc check</code></pre></figure>
+<p>Gale reports that it expected an integer but found a string. The same check applies when Gale infers the type.</p>
+<h2 id="values-variables-and-types--strings-and-numbers">Strings and numbers</h2>
+<p>Quotes make a string. Without quotes, these values are numbers. The plus sign joins strings or adds numbers.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="f">print</span>(<span class="s">"2"</span> + <span class="s">"3"</span>)
+<span class="f">print</span>(<span class="n">2</span> + <span class="n">3</span>)
+<span class="f">print</span>(<span class="n">2.5</span> + <span class="n">3.0</span>)</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>23
+5
+5.5</code></pre></figure>
+<p>Use <code>int</code> for whole numbers and <code>float</code> for numbers with a fractional part.</p>
+<h2 id="values-variables-and-types--booleans">Booleans</h2>
+<p>A boolean is either <code>true</code> or <code>false</code>. Comparisons produce booleans.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="f">print</span>(<span class="n">3</span> &lt; <span class="n">5</span>)
+<span class="f">print</span>(<span class="n">3</span> == <span class="n">5</span>)</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>true
+false</code></pre></figure>
+<h2 id="values-variables-and-types--arrays">Arrays</h2>
+<p>An array stores items of one type in order. Indexes start at zero. Give an empty array a type when Gale can’t infer one.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">let</span> names: <span class="t">string</span>[] = []
+names.<span class="f">push</span>(<span class="s">"Ada"</span>)
+names.<span class="f">push</span>(<span class="s">"Sam"</span>)
+<span class="f">print</span>(names[<span class="n">0</span>])</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>Ada</code></pre></figure>
+<h2 id="values-variables-and-types--maps">Maps</h2>
+<p>A map stores values by key. Here the keys are names and the values are scores.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">let</span> scores = <span class="k">new</span> <span class="t">Map</span>&lt;<span class="t">string</span>, <span class="t">int</span>&gt;()
+scores.<span class="f">set</span>(<span class="s">"Ada"</span>, <span class="n">10</span>)
+scores.<span class="f">set</span>(<span class="s">"Sam"</span>, <span class="n">8</span>)
+<span class="f">print</span>(scores.<span class="f">get</span>(<span class="s">"Ada"</span>))</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>10</code></pre></figure>
+<h2 id="values-variables-and-types--object-types">Object types</h2>
+<p>Use a named type to group fields. A field can hold another object or an array.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+
+<span class="k">type</span> <span class="t">Address</span> = { city: <span class="t">string</span>, country: <span class="t">string</span> }
+<span class="k">type</span> <span class="t">User</span> = { name: <span class="t">string</span>, address: <span class="t">Address</span>, tags: <span class="t">string</span>[] }
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">const</span> user: <span class="t">User</span> = {
+    name: <span class="s">"Ada"</span>,
+    address: { city: <span class="s">"London"</span>, country: <span class="s">"UK"</span> },
+    tags: [<span class="s">"admin"</span>]
+  }
+  <span class="f">print</span>(user.address.city)
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>London</code></pre></figure>
+<p>The dots follow the fields from the user to the address and then to the city.</p>
+<h2 id="values-variables-and-types--api-reference">API reference</h2>
+<p><a href="#syntax-reference--type-notation">Type notation</a> · <a href="std.md#conversions">Conversions</a> · <a href="std.md#strings">Strings</a> · <a href="std.md#arrays">Arrays</a> · <a href="std.md#map">Maps</a></p></article>
+<article id="expressions-and-control-flow"><div class="eyebrow">Writing Gale &nbsp; / &nbsp; 05</div><h1 tabindex="-1">Expressions and control flow</h1><h2 id="expressions-and-control-flow--expressions">Expressions</h2>
+<p>An expression produces a value. Multiplication comes before addition unless parentheses change the order.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="f">print</span>(<span class="n">2</span> + <span class="n">3</span> * <span class="n">4</span>)
+<span class="f">print</span>((<span class="n">2</span> + <span class="n">3</span>) * <span class="n">4</span>)</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>14
+20</code></pre></figure>
+<h2 id="expressions-and-control-flow--if-and-else">If and else</h2>
+<p>Use <code>if</code> to run code when a condition is true. Use <code>else</code> for the alternative.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">const</span> n = <span class="n">7</span>
+<span class="k">if</span> (n % <span class="n">2</span> == <span class="n">0</span>) {
+  <span class="f">print</span>(<span class="s">"even"</span>)
+} <span class="k">else</span> {
+  <span class="f">print</span>(<span class="s">"odd"</span>)
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>odd</code></pre></figure>
+<p>The percent sign gives the remainder after division. An even number has no remainder when divided by two.</p>
+<h2 id="expressions-and-control-flow--conditional-expressions">Conditional expressions</h2>
+<p>When you’re choosing between two values, use a question mark and a colon. The first value is for <code>true</code>, the second for <code>false</code>.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">const</span> count = <span class="n">2</span>
+<span class="k">const</span> label = count == <span class="n">1</span> ? <span class="s">"item"</span> : <span class="s">"items"</span>
+<span class="f">print</span>(label)</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>items</code></pre></figure>
+<h2 id="expressions-and-control-flow--for-loops">For loops</h2>
+<p>A <code>for</code> loop can visit each item in an array.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">for</span> (<span class="k">const</span> name <span class="k">of</span> [<span class="s">"Ada"</span>, <span class="s">"Sam"</span>]) {
+  <span class="f">print</span>(name)
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>Ada
+Sam</code></pre></figure>
+<p>A counter loop sets a starting value, checks a condition before each pass and updates the counter afterward.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">for</span> (<span class="k">let</span> i = <span class="n">0</span>; i &lt; <span class="n">3</span>; i++) {
+  <span class="f">print</span>(i)
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>0
+1
+2</code></pre></figure>
+<h2 id="expressions-and-control-flow--while-loops">While loops</h2>
+<p>A <code>while</code> loop repeats as long as its condition is true. This one stops when the counter reaches zero.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">let</span> n = <span class="n">3</span>
+<span class="k">while</span> (n &gt; <span class="n">0</span>) {
+  <span class="f">print</span>(n)
+  n--
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>3
+2
+1</code></pre></figure>
+<h2 id="expressions-and-control-flow--break-and-continue">Break and continue</h2>
+<p>Use <code>continue</code> to skip the rest of one pass. Use <code>break</code> to leave the loop entirely.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">for</span> (<span class="k">const</span> n <span class="k">of</span> [<span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>, <span class="n">4</span>, <span class="n">5</span>]) {
+  <span class="k">if</span> (n == <span class="n">2</span>) <span class="k">continue</span>
+  <span class="k">if</span> (n == <span class="n">4</span>) <span class="k">break</span>
+  <span class="f">print</span>(n)
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>1
+3</code></pre></figure>
+<h2 id="expressions-and-control-flow--match-cases">Match cases</h2>
+<p>A <code>match</code> expression selects the first matching case. An underscore covers the remaining cases.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">const</span> status = <span class="n">404</span>
+<span class="k">const</span> message = <span class="k">match</span> (status) {
+  <span class="n">200</span> =&gt; <span class="s">"OK"</span>,
+  <span class="n">404</span> =&gt; <span class="s">"Not found"</span>,
+  _ =&gt; <span class="s">"Other status"</span>,
+}
+<span class="f">print</span>(message)</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>Not found</code></pre></figure>
+<h2 id="expressions-and-control-flow--api-reference">API reference</h2>
+<p><a href="#syntax-reference--statements-and-branches">Statements and branches</a> · <a href="#syntax-reference--operators-strongest-first">Operators</a> · <a href="#unions-and-match">Unions and match</a></p></article>
+<article id="functions"><div class="eyebrow">Writing Gale &nbsp; / &nbsp; 06</div><h1 tabindex="-1">Functions</h1><h2 id="functions--parameters">Parameters</h2>
+<p>A parameter names an input and specifies its type. The result type follows the parentheses.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+
+<span class="k">function</span> <span class="f">add</span>(a: <span class="t">int</span>, b: <span class="t">int</span>): <span class="t">int</span> {
+  <span class="k">return</span> a + b
+}
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="f">print</span>(<span class="f">add</span>(<span class="n">2</span>, <span class="n">3</span>))
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>5</code></pre></figure>
+<h2 id="functions--return-values">Return values</h2>
+<p>A <code>return</code> statement sends a result back to the caller. Functions that don’t return a value use <code>void</code> as their result type.</p>
+<h2 id="functions--api-reference">API reference</h2>
+<p><a href="#syntax-reference--declarations">Function declarations</a> · <a href="std.md#stdio">Input and output</a></p></article>
+<article id="ownership-and-inout"><div class="eyebrow">Writing Gale &nbsp; / &nbsp; 07</div><h1 tabindex="-1">Ownership and inout</h1><h2 id="ownership-and-inout--copies">Copies</h2>
+<p>Assigning an array copies its value. The copies can share storage until one changes.</p>
+<h2 id="ownership-and-inout--inout-parameters">Inout parameters</h2>
+<p>An <code>inout</code> parameter lets a function change the caller’s variable. The ampersand at the call site makes that change explicit.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+
+<span class="k">function</span> <span class="f">append</span>(<span class="k">inout</span> items: <span class="t">int</span>[]): <span class="t">void</span> {
+  items.<span class="f">push</span>(<span class="n">3</span>)
+}
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">const</span> original = [<span class="n">1</span>, <span class="n">2</span>]
+  <span class="k">let</span> copy = original
+  <span class="f">append</span>(&amp;copy)
+  <span class="f">print</span>(original)
+  <span class="f">print</span>(copy)
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>[1, 2]
+[1, 2, 3]</code></pre></figure>
+<p>The permission lasts only for that call. You can’t pass a constant this way.</p>
+<h2 id="ownership-and-inout--api-reference">API reference</h2>
+<p><a href="std.md#arrays">Array operations</a> · <a href="std.md#stdshared">Shared values</a></p></article>
+<article id="your-own-types"><div class="eyebrow">Writing Gale &nbsp; / &nbsp; 08</div><h1 tabindex="-1">Your own types</h1><h2 id="your-own-types--fields">Fields</h2>
+<p>A type defines the fields of a value. Here a rectangle has a width and a height, both integers.</p>
+<h2 id="your-own-types--methods">Methods</h2>
+<p>An <code>impl</code> block adds methods. Inside a method, <code>self</code> refers to the value the method was called on.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+
+<span class="k">type</span> <span class="t">Rectangle</span> = { width: <span class="t">int</span>, height: <span class="t">int</span> }
+
+<span class="k">impl</span> <span class="t">Rectangle</span> {
+  <span class="k">function</span> <span class="f">area</span>(<span class="k">self</span>): <span class="t">int</span> {
+    <span class="k">return</span> <span class="k">self</span>.width * <span class="k">self</span>.height
+  }
+}
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">const</span> box: <span class="t">Rectangle</span> = { width: <span class="n">3</span>, height: <span class="n">4</span> }
+  <span class="f">print</span>(box.<span class="f">area</span>())
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>12</code></pre></figure>
+<p>Declare <code>self</code> as <code>inout</code> if the method changes the value.</p>
+<h2 id="your-own-types--api-reference">API reference</h2>
+<p><a href="#syntax-reference--declarations">Type and method declarations</a> · <a href="#syntax-reference--type-notation">Type notation</a></p></article>
+<article id="unions-and-match"><div class="eyebrow">Writing Gale &nbsp; / &nbsp; 09</div><h1 tabindex="-1">Unions and match</h1><h2 id="unions-and-match--unions">Unions</h2>
+<p>A union lists the possible types of a value. Here an ID is either an integer or a string.</p>
+<h2 id="unions-and-match--matching-by-type">Matching by type</h2>
+<p>A <code>match</code> expression picks the first case that fits. Gale checks that every possibility is covered.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+
+<span class="k">type</span> <span class="t">Id</span> = <span class="t">int</span> | <span class="t">string</span>
+
+<span class="k">function</span> <span class="f">label</span>(id: <span class="t">Id</span>): <span class="t">string</span> {
+  <span class="k">return</span> <span class="k">match</span> (id) {
+    n <span class="k">as</span> <span class="t">int</span> =&gt; <span class="s">`#${n}`</span>,
+    name <span class="k">as</span> <span class="t">string</span> =&gt; name,
+  }
+}
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="f">print</span>(<span class="f">label</span>(<span class="n">42</span>))
+  <span class="f">print</span>(<span class="f">label</span>(<span class="s">"Ada"</span>))
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>#42
+Ada</code></pre></figure>
+<h2 id="unions-and-match--api-reference">API reference</h2>
+<p><a href="#syntax-reference--type-notation">Union types</a> · <a href="#syntax-reference--statements-and-branches">Match expressions</a></p></article>
+<article id="absent-values-null"><div class="eyebrow">Writing Gale &nbsp; / &nbsp; 10</div><h1 tabindex="-1">Absent values: null</h1><h2 id="absent-values-null--optional-values">Optional values</h2>
+<p>Check for <code>null</code> before using an optional value. Inside the branch, Gale knows <code>n</code> is an integer.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">const</span> n: <span class="t">int</span> | <span class="k">null</span> = <span class="f">parseInt</span>(<span class="s">"12"</span>)
+<span class="k">if</span> (n != <span class="k">null</span>) <span class="f">print</span>(n * <span class="n">2</span>)</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>24</code></pre></figure>
+<h2 id="absent-values-null--default-values">Default values</h2>
+<p>Converting text to an integer returns <code>null</code> if the text isn’t a number. The double question mark supplies a default value.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="f">print</span>(<span class="f">parseInt</span>(<span class="s">"42"</span>) ?? <span class="n">0</span>)
+  <span class="f">print</span>(<span class="f">parseInt</span>(<span class="s">"none"</span>) ?? <span class="n">0</span>)
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>42
+0</code></pre></figure>
+<p>If zero and missing input mean different things, check for <code>null</code> instead of supplying a default.</p>
+<h2 id="absent-values-null--api-reference">API reference</h2>
+<p><a href="std.md#conversions">Number conversion</a> · <a href="#syntax-reference--operators-strongest-first">Operators</a></p></article>
+<article id="errors"><div class="eyebrow">Writing Gale &nbsp; / &nbsp; 11</div><h1 tabindex="-1">Errors</h1><h2 id="errors--throwing-errors">Throwing errors</h2>
+<p>The <code>throws</code> clause declares the error type. Here <code>throw</code> ends the call with a message if the divisor is zero.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+
+<span class="k">function</span> <span class="f">divide</span>(a: <span class="t">int</span>, b: <span class="t">int</span>): <span class="t">int</span> <span class="k">throws</span> <span class="t">string</span> {
+  <span class="k">if</span> (b == <span class="n">0</span>) <span class="k">throw</span> <span class="s">"Cannot divide by zero"</span>
+  <span class="k">return</span> a / b
+}
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">const</span> result = <span class="k">catch</span> (<span class="f">divide</span>(<span class="n">6</span>, <span class="n">0</span>)) {
+    message =&gt; {
+      <span class="f">print</span>(message)
+      <span class="n">0</span>
+    },
+  }
+  <span class="f">print</span>(result)
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>Cannot divide by zero
+0</code></pre></figure>
+<h2 id="errors--catching-errors">Catching errors</h2>
+<p>The <code>catch</code> block prints the error and returns zero as a fallback. For a nonzero divisor the result is the quotient.</p>
+<h2 id="errors--propagating-errors">Propagating errors</h2>
+<p>To pass the error along instead, use <code>try</code> and declare the error in the calling function’s signature.</p>
+<h2 id="errors--api-reference">API reference</h2>
+<p><a href="#syntax-reference--statements-and-branches">Error handling</a> · <a href="#safety-at-run-time">Runtime failures</a></p></article>
+<article id="generics-and-interfaces"><div class="eyebrow">Writing Gale &nbsp; / &nbsp; 12</div><h1 tabindex="-1">Generics and interfaces</h1><h2 id="generics-and-interfaces--generics">Generics</h2>
+<p>A generic function works with more than one type. Here <code>T</code> stands for the type of an item in the list.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+
+<span class="k">function</span> <span class="f">first</span>&lt;<span class="t">T</span>&gt;(items: <span class="t">T</span>[]): <span class="t">T</span> | <span class="k">null</span> {
+  <span class="k">if</span> (items.length == <span class="n">0</span>) <span class="k">return</span> <span class="k">null</span>
+  <span class="k">return</span> items[<span class="n">0</span>]
+}
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="f">print</span>(<span class="f">first</span>([<span class="n">1</span>, <span class="n">2</span>]))
+  <span class="f">print</span>(<span class="f">first</span>([<span class="s">"Ada"</span>, <span class="s">"Sam"</span>]))
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>1
+Ada</code></pre></figure>
+<h2 id="generics-and-interfaces--interfaces-and-type-constraints">Interfaces and type constraints</h2>
+<p>An interface lists required methods. The constraint on <code>T</code> lets <code>getName</code> accept any type that implements <code>Named</code>.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+
+<span class="k">interface</span> <span class="t">Named</span> {
+  <span class="f">name</span>(<span class="k">self</span>): <span class="t">string</span>
+}
+
+<span class="k">function</span> getName&lt;<span class="t">T</span>: <span class="t">Named</span>&gt;(item: <span class="t">T</span>): <span class="t">string</span> {
+  <span class="k">return</span> item.<span class="f">name</span>()
+}
+
+<span class="k">type</span> <span class="t">User</span> = { username: <span class="t">string</span> }
+<span class="k">impl</span> <span class="t">User</span> {
+  <span class="k">function</span> <span class="f">name</span>(<span class="k">self</span>): <span class="t">string</span> { <span class="k">return</span> <span class="k">self</span>.username }
+}
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">const</span> user: <span class="t">User</span> = { username: <span class="s">"Ada"</span> }
+  <span class="f">print</span>(<span class="f">getName</span>(user))
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>Ada</code></pre></figure>
+<h2 id="generics-and-interfaces--api-reference">API reference</h2>
+<p><a href="#syntax-reference--declarations">Generic types and interfaces</a> · <a href="std.md#the-prelude">Built-in operations</a></p></article>
+<article id="closures"><div class="eyebrow">Larger programs &nbsp; / &nbsp; 13</div><h1 tabindex="-1">Closures</h1><h2 id="closures--functions-as-arguments">Functions as arguments</h2>
+<p>A function can take another function as an input. Here the first argument specifies which operation to repeat.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+
+<span class="k">function</span> <span class="f">twice</span>(f: (n: <span class="t">int</span>) =&gt; <span class="t">int</span>, start: <span class="t">int</span>): <span class="t">int</span> {
+  <span class="k">return</span> <span class="f">f</span>(<span class="f">f</span>(start))
+}
+
+<span class="k">function</span> <span class="f">addOne</span>(n: <span class="t">int</span>): <span class="t">int</span> { <span class="k">return</span> n + <span class="n">1</span> }
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="f">print</span>(<span class="f">twice</span>(addOne, <span class="n">3</span>))
+  <span class="f">print</span>(<span class="f">twice</span>((n) =&gt; n * <span class="n">2</span>, <span class="n">3</span>))
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>5
+12</code></pre></figure>
+<p>The first call adds one twice. The second doubles the input twice.</p>
+<h2 id="closures--captured-values">Captured values</h2>
+<p>A closure can use a value from the surrounding code.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">let</span> minimum = <span class="n">3</span>
+  <span class="k">const</span> popular = (votes: <span class="t">int</span>) =&gt; {
+    <span class="k">return</span> votes &gt;= minimum
+  }
+  minimum = <span class="n">5</span>
+  <span class="f">print</span>(<span class="f">popular</span>(<span class="n">4</span>))
+  <span class="f">print</span>(<span class="n">4</span> &gt;= minimum)
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>true
+false</code></pre></figure>
+<p>The closure captures the value of <code>minimum</code> when it’s created. Later assignments don’t change that copy.</p>
+<h2 id="closures--api-reference">API reference</h2>
+<p><a href="#syntax-reference--type-notation">Function types</a> · <a href="std.md#arrays">Array methods</a></p></article>
+<article id="collections"><div class="eyebrow">Larger programs &nbsp; / &nbsp; 14</div><h1 tabindex="-1">Collections</h1><h2 id="collections--arrays">Arrays</h2>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">let</span> list = [<span class="s">"Rain"</span>, <span class="s">"Sun"</span>, <span class="s">"Fog"</span>]
+  list.<span class="f">push</span>(<span class="s">"Snow"</span>)
+  <span class="f">print</span>(list.<span class="f">pop</span>())
+  <span class="f">print</span>(list.<span class="f">slice</span>(<span class="n">0</span>, <span class="n">2</span>))
+  <span class="f">print</span>(list)
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>Snow
+[&quot;Rain&quot;, &quot;Sun&quot;]
+[&quot;Rain&quot;, &quot;Sun&quot;, &quot;Fog&quot;]</code></pre></figure>
+<p>The program adds an item to the end, removes it, then takes a slice of the first two items without changing the list.</p>
+<h2 id="collections--map-filter-and-reduce">Map, filter and reduce</h2>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">const</span> lines = [<span class="s">"  Rain "</span>, <span class="s">""</span>, <span class="s">" Sun"</span>, <span class="s">"   "</span>]
+  <span class="k">const</span> words = lines
+    .<span class="f">map</span>((line) =&gt; line.<span class="f">trim</span>())
+    .<span class="f">filter</span>((word) =&gt; word.length &gt; <span class="n">0</span>)
+  <span class="f">print</span>(words.<span class="f">join</span>(<span class="s">" and "</span>))
+  <span class="f">print</span>(words.<span class="f">reduce</span>(<span class="n">0</span>, (total, word) =&gt; total + word.length))
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>Rain and Sun
+7</code></pre></figure>
+<p>The <code>map</code> step trims whitespace, <code>filter</code> removes empty strings and <code>reduce</code> adds the remaining lengths.</p>
+<h2 id="collections--maps">Maps</h2>
+<p>How often does each word appear in a list? A map stores a count under each word.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">let</span> counts = <span class="k">new</span> <span class="t">Map</span>&lt;<span class="t">string</span>, <span class="t">int</span>&gt;()
+  <span class="k">for</span> (<span class="k">const</span> word <span class="k">of</span> [<span class="s">"rain"</span>, <span class="s">"sun"</span>, <span class="s">"rain"</span>]) {
+    <span class="k">const</span> before = counts.<span class="f">get</span>(word) ?? <span class="n">0</span>
+    counts.<span class="f">set</span>(word, before + <span class="n">1</span>)
+  }
+  <span class="f">print</span>(counts.<span class="f">size</span>())
+  <span class="f">print</span>(counts.<span class="f">get</span>(<span class="s">"rain"</span>))
+  <span class="f">print</span>(counts.<span class="f">get</span>(<span class="s">"fog"</span>))
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>2
+2
+null</code></pre></figure>
+<p>A missing key returns <code>null</code>. The fallback starts its count at zero.</p>
+<h2 id="collections--api-reference">API reference</h2>
+<p><a href="std.md#arrays">Arrays</a> · <a href="std.md#map">Maps</a></p></article>
+<article id="modules-and-programs"><div class="eyebrow">Larger programs &nbsp; / &nbsp; 15</div><h1 tabindex="-1">Modules and programs</h1><h2 id="modules-and-programs--project-structure">Project structure</h2>
+<p>This project prints the three most frequent words in a file. It ignores ASCII case, splits on spaces, tabs and line breaks, and keeps punctuation.</p>
+<p>Create a new project outside the hello folder:</p>
+<figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>glc init words
+cd words
+printf &#x27;Rain sun rain\nfog sun rain snow\n&#x27; &gt; notes.txt</code></pre></figure>
+<p>Keep the generated greeting library and its test.</p>
+<h2 id="modules-and-programs--modules-and-exports">Modules and exports</h2>
+<p>Put this in <code>src/count.gl</code>:</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">export</span> <span class="k">function</span> <span class="f">countWords</span>(text: <span class="t">string</span>): <span class="t">Map</span>&lt;<span class="t">string</span>, <span class="t">int</span>&gt; {
+  <span class="k">let</span> counts = <span class="k">new</span> <span class="t">Map</span>&lt;<span class="t">string</span>, <span class="t">int</span>&gt;()
+  <span class="k">const</span> line = text.<span class="f">replaceAll</span>(<span class="s">"\n"</span>, <span class="s">" "</span>)
+    .<span class="f">replaceAll</span>(<span class="s">"\r"</span>, <span class="s">" "</span>)
+    .<span class="f">replaceAll</span>(<span class="s">"\t"</span>, <span class="s">" "</span>)
+  <span class="k">for</span> (<span class="k">const</span> part <span class="k">of</span> line.<span class="f">split</span>(<span class="s">" "</span>)) {
+    <span class="k">if</span> (part.length == <span class="n">0</span>) <span class="k">continue</span>
+    <span class="k">const</span> word = part.<span class="f">toLowerCase</span>()
+    counts.<span class="f">set</span>(word, (counts.<span class="f">get</span>(word) ?? <span class="n">0</span>) + <span class="n">1</span>)
+  }
+  <span class="k">return</span> counts
+}</code></pre></figure>
+<p>Each Gale file is a module. Other modules can import names marked <code>export</code>.</p>
+<h2 id="modules-and-programs--imports-and-tests">Imports and tests</h2>
+<p>Put this in <code>tests/count.gl</code>:</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { countWords } <span class="k">from</span> <span class="s">"../src/count"</span>
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">const</span> counts = <span class="f">countWords</span>(<span class="s">"Rain  sun\train\n"</span>)
+  <span class="f">assert</span>(counts.<span class="f">size</span>() == <span class="n">2</span>)
+  <span class="f">assert</span>(counts.<span class="f">get</span>(<span class="s">"rain"</span>) == <span class="n">2</span>)
+  <span class="f">assert</span>(counts.<span class="f">get</span>(<span class="s">"sun"</span>) == <span class="n">1</span>)
+  <span class="f">assert</span>(<span class="f">countWords</span>(<span class="s">""</span>).<span class="f">size</span>() == <span class="n">0</span>)
+  <span class="f">assert</span>(<span class="f">countWords</span>(<span class="s">"rain,"</span>).<span class="f">has</span>(<span class="s">"rain,"</span>))
+}</code></pre></figure>
+<p>Run <code>glc test</code>. You should see:</p>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>PASS tests/count.gl
+PASS tests/greet.gl
+2 passed, 0 failed</code></pre></figure>
+<p>Relative imports start from the file containing the import. Omit the .gl extension.</p>
+<h2 id="modules-and-programs--file-input-and-sorting">File input and sorting</h2>
+<p>Replace <code>src/main.gl</code> with this program:</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print, eprint, readFile, <span class="t">IoError</span> } <span class="k">from</span> <span class="s">"std/io"</span>
+<span class="k">import</span> { args, exit } <span class="k">from</span> <span class="s">"std/process"</span>
+<span class="k">import</span> { countWords } <span class="k">from</span> <span class="s">"./count"</span>
+
+<span class="k">type</span> <span class="t">Entry</span> = { word: <span class="t">string</span>, count: <span class="t">int</span> }
+
+<span class="k">function</span> <span class="f">topThree</span>(counts: <span class="t">Map</span>&lt;<span class="t">string</span>, <span class="t">int</span>&gt;): <span class="t">Entry</span>[] {
+  <span class="k">let</span> words = counts.<span class="f">keys</span>()
+  words.<span class="f">sort</span>()
+  <span class="k">let</span> entries: <span class="t">Entry</span>[] = []
+  <span class="k">for</span> (<span class="k">const</span> word <span class="k">of</span> words) {
+    entries.<span class="f">push</span>({ word, count: counts.<span class="f">get</span>(word) ?? <span class="n">0</span> })
+  }
+  entries.<span class="f">sortBy</span>((a, b) =&gt; b.count - a.count)
+  <span class="k">return</span> entries.<span class="f">slice</span>(<span class="n">0</span>, <span class="f">min</span>(<span class="n">3</span>, entries.length))
+}
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> <span class="k">throws</span> <span class="t">IoError</span> {
+  <span class="k">const</span> files = <span class="f">args</span>()
+  <span class="k">if</span> (files.length != <span class="n">1</span>) {
+    <span class="f">eprint</span>(<span class="s">"usage: words FILE"</span>)
+    <span class="f">exit</span>(<span class="n">2</span>)
+  }
+  <span class="k">const</span> text = <span class="k">try</span> <span class="f">readFile</span>(files[<span class="n">0</span>])
+  <span class="k">for</span> (<span class="k">const</span> entry <span class="k">of</span> <span class="f">topThree</span>(<span class="f">countWords</span>(text))) {
+    <span class="f">print</span>(<span class="s">`${entry.count} ${entry.word}`</span>)
+  }
+}</code></pre></figure>
+<figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>glc check
+glc run -- notes.txt</code></pre></figure>
+<p>The last command prints:</p>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>3 rain
+2 sun
+1 fog</code></pre></figure>
+<p>The first sort orders words alphabetically. The second sorts by descending count and preserves the earlier order for ties. An empty file produces no output.</p>
+<h2 id="modules-and-programs--local-packages">Local packages</h2>
+<p>Move the counting function to a local library so other projects can import it. Each package has its own gale.toml manifest.</p>
+<h2 id="modules-and-programs--library-manifest">Library manifest</h2>
+<p>From the words folder, create a new sibling folder named tally. Use a location where tally does not already exist.</p>
+<figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>mkdir -p ../tally/src
+mv src/count.gl ../tally/src/lib.gl</code></pre></figure>
+<p>Save as ../tally/gale.toml:</p>
+<figure class="code"><figcaption><span>TOML</span><button type="button" class="copy">Copy</button></figcaption><pre><code>[package]
+name = &quot;tally&quot;
+version = &quot;0.1.0&quot;
+kind = &quot;lib&quot;</code></pre></figure>
+<p>The default entry file for a library is src/lib.gl.</p>
+<h2 id="modules-and-programs--application-manifest">Application manifest</h2>
+<p>Use this manifest in words/gale.toml:</p>
+<figure class="code"><figcaption><span>TOML</span><button type="button" class="copy">Copy</button></figcaption><pre><code>[package]
+name = &quot;words&quot;
+version = &quot;0.1.0&quot;
+kind = &quot;bin&quot;
+entry = &quot;src/main.gl&quot;
+
+[dependencies]
+tally = { path = &quot;../tally&quot;, version = &quot;^0.1&quot; }
+
+[tasks]
+sample = &quot;glc run -- notes.txt&quot;</code></pre></figure>
+<p>The app uses src/main.gl. Its dependency path is relative to its manifest. Gale checks the version of the local package without downloading it.</p>
+<p>Replace the existing import of <code>countWords</code> in both src/main.gl and tests/count.gl:</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { countWords } <span class="k">from</span> <span class="s">"pkg/tally"</span></code></pre></figure>
+<p>The package name matches the dependency in the manifest.</p>
+<p>Run these commands in <code>words</code>:</p>
+<figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>glc check --manifest-path ../tally/gale.toml
+glc test
+glc run sample</code></pre></figure>
+<p>The sample task runs from the project root and passes notes.txt to the program.</p>
+<p>Gale splits a task string into words without running a shell. To keep a file name with spaces together, use a list:</p>
+<figure class="code"><figcaption><span>TOML</span><button type="button" class="copy">Copy</button></figcaption><pre><code>sample = [&quot;glc&quot;, &quot;run&quot;, &quot;--&quot;, &quot;my notes.txt&quot;]</code></pre></figure>
+<p>Review tasks before running them. They can change files on your computer.</p>
+<h2 id="modules-and-programs--package-metadata">Package metadata</h2>
+<p>The package name and version come from the nearest manifest at compile time.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+<span class="k">import</span> { packageName, packageVersion } <span class="k">from</span> <span class="s">"std/package"</span>
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="f">print</span>(<span class="s">`${packageName} ${packageVersion}`</span>)
+}</code></pre></figure>
+<p>In the words project this prints the name and version declared in its manifest.</p>
+<p>For the next chapters, go back to <code>hello</code> so you can keep the finished word counter.</p>
+<h2 id="modules-and-programs--api-reference">API reference</h2>
+<p><a href="std.md#stdio">File access</a> · <a href="#tools--project-commands">Project commands</a></p></article>
+<article id="pools-and-handles"><div class="eyebrow">Beyond the basics &nbsp; / &nbsp; 16</div><h1 tabindex="-1">Pools and handles</h1><h2 id="pools-and-handles--pools-and-handles">Pools and handles</h2>
+<p>A pool stores values. Adding an item returns a handle you can use to look it up later. This example links two cities without copying either one.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+<span class="k">import</span> { <span class="t">Pool</span>, <span class="t">Handle</span> } <span class="k">from</span> <span class="s">"std/pool"</span>
+
+<span class="k">type</span> <span class="t">City</span> = { name: <span class="t">string</span>, neighbors: <span class="t">Handle</span>&lt;<span class="t">City</span>&gt;[] }
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">let</span> cities = <span class="k">new</span> <span class="t">Pool</span>&lt;<span class="t">City</span>&gt;()
+  <span class="k">const</span> paris = cities.<span class="f">add</span>({ name: <span class="s">"Paris"</span>, neighbors: [] })
+  <span class="k">const</span> lyon = cities.<span class="f">add</span>({ name: <span class="s">"Lyon"</span>, neighbors: [] })
+  cities[paris].neighbors.<span class="f">push</span>(lyon)
+  cities[lyon].neighbors.<span class="f">push</span>(paris)
+
+  <span class="k">const</span> link = cities[paris].neighbors[<span class="n">0</span>]
+  <span class="f">print</span>(cities[link].name)
+  cities.<span class="f">remove</span>(lyon)
+  <span class="k">const</span> nice = cities.<span class="f">add</span>({ name: <span class="s">"Nice"</span>, neighbors: [] })
+  <span class="f">print</span>(cities.<span class="f">get</span>(link)?.name ?? <span class="s">"Removed"</span>)
+  <span class="f">print</span>(cities[nice].name)
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>Lyon
+Removed
+Nice</code></pre></figure>
+<h2 id="pools-and-handles--removing-items">Removing items</h2>
+<p>Removing a value invalidates its handle, even if the pool reuses the slot. Use <code>get</code> when an item might have been removed. It returns <code>null</code> for a stale handle. Indexing with a stale handle causes a panic.</p>
+<p>Use each handle only with the pool that issued it.</p>
+<h2 id="pools-and-handles--api-reference">API reference</h2>
+<p><a href="std.md#stdpool">Pool operations</a></p></article>
+<article id="tasks"><div class="eyebrow">Beyond the basics &nbsp; / &nbsp; 17</div><h1 tabindex="-1">Tasks</h1><p>A task lets one part of your program work while another part runs.</p>
+<h2 id="tasks--tasks-and-channels">Tasks and channels</h2>
+<p>Add up two groups of numbers in separate tasks. We need both answers, but it doesn't matter which arrives first.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+<span class="k">import</span> { <span class="t">Channel</span>, spawn } <span class="k">from</span> <span class="s">"std/task"</span>
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">const</span> totals = <span class="k">new</span> <span class="t">Channel</span>&lt;<span class="t">int</span>&gt;()
+  <span class="k">for</span> (<span class="k">const</span> batch <span class="k">of</span> [[<span class="n">2</span>, <span class="n">4</span>], [<span class="n">1</span>, <span class="n">3</span>]]) {
+    <span class="k">const</span> out = totals.<span class="f">sender</span>()
+    <span class="f">spawn</span>(() =&gt; out.<span class="f">send</span>(batch.<span class="f">sum</span>()))
+  }
+  <span class="k">const</span> first = totals.<span class="f">receive</span>()
+  <span class="k">const</span> second = totals.<span class="f">receive</span>()
+  <span class="f">print</span>(first + second)
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>10</code></pre></figure>
+<p>Each task sends its sum through the channel. The two sums can arrive in either order. Each <code>receive</code> waits for a value, so a third call would block. Use <code>tryReceive</code> to check without waiting.</p>
+<h2 id="tasks--mutexes">Mutexes</h2>
+<p>A mutex lets only one task at a time work with the value inside it. Here the tasks update one count. Each sends a message after its update so we know when to read it.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+<span class="k">import</span> { <span class="t">Channel</span>, <span class="t">Mutex</span>, spawn } <span class="k">from</span> <span class="s">"std/task"</span>
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">const</span> count = <span class="k">new</span> <span class="t">Mutex</span>(<span class="n">0</span>)
+  <span class="k">const</span> done = <span class="k">new</span> <span class="t">Channel</span>&lt;<span class="t">bool</span>&gt;()
+  <span class="k">for</span> (<span class="k">let</span> i = <span class="n">0</span>; i &lt; <span class="n">2</span>; i++) {
+    <span class="f">spawn</span>(() =&gt; {
+      count.<span class="f">lock</span>((<span class="k">inout</span> n) =&gt; { n += <span class="n">1</span> })
+      done.<span class="f">send</span>(<span class="k">true</span>)
+    })
+  }
+  done.<span class="f">receive</span>()
+  done.<span class="f">receive</span>()
+  <span class="k">const</span> total = count.<span class="f">lock</span>((<span class="k">inout</span> n) =&gt; n)
+  <span class="f">print</span>(total)
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>2</code></pre></figure>
+<p>Copies of a mutex share one value. Keep the locked section short. Don’t wait for another task that needs the same lock.</p>
+<h2 id="tasks--shared-values-and-cancellation">Shared values and cancellation</h2>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+<span class="k">import</span> { <span class="t">Shared</span> } <span class="k">from</span> <span class="s">"std/shared"</span>
+<span class="k">import</span> { cancellationToken, cancel, isCancelled } <span class="k">from</span> <span class="s">"std/task"</span>
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">const</span> message = <span class="t">Shared</span>.<span class="k">of</span>(<span class="s">"Ready"</span>)
+  <span class="k">const</span> other = message.<span class="f">clone</span>()
+  <span class="f">print</span>(other.<span class="f">get</span>())
+
+  <span class="k">const</span> stop = <span class="f">cancellationToken</span>()
+  <span class="k">const</span> worker = stop
+  <span class="f">print</span>(<span class="f">isCancelled</span>(worker))
+  <span class="f">cancel</span>(stop)
+  <span class="f">print</span>(<span class="f">isCancelled</span>(worker))
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>Ready
+false
+true</code></pre></figure>
+<p>Cloning a shared handle gives another owner access to the same value. Reading it returns a copy.</p>
+<p>Cancellation is cooperative. The worker must check the token or pass it to a cancellable operation.</p>
+<h2 id="tasks--api-reference">API reference</h2>
+<p><a href="std.md#stdtask">Tasks and channels</a> · <a href="std.md#stdshared">Shared values</a></p></article>
+<article id="unsafe-code-and-c"><div class="eyebrow">Beyond the basics &nbsp; / &nbsp; 18</div><h1 tabindex="-1">Unsafe code and C</h1><p>Use <code>unsafe</code> for operations whose safety the compiler can’t verify, such as calling a C function.</p>
+<h2 id="unsafe-code-and-c--memory-layout">Memory layout</h2>
+<p>An inline array stores a fixed number of elements directly in the record.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+<span class="k">import</span> { sizeOf, alignOf } <span class="k">from</span> <span class="s">"std/memory"</span>
+
+<span class="k">type</span> <span class="t">Header</span> = <span class="k">extern</span> <span class="s">"C"</span> {
+  tag: <span class="t">u8</span>
+  flags: <span class="t">u8</span>[<span class="n">3</span>]
+  length: <span class="t">u32</span>
+}
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">const</span> h: <span class="t">Header</span> = { tag: <span class="n">1</span>, flags: [<span class="n">0</span>, <span class="n">1</span>, <span class="n">0</span>], length: <span class="n">5</span> }
+  <span class="f">print</span>(h.flags[<span class="n">1</span>])
+  <span class="f">print</span>(<span class="f">sizeOf</span>&lt;<span class="t">Header</span>&gt;())
+  <span class="f">print</span>(<span class="f">alignOf</span>&lt;<span class="t">Header</span>&gt;())
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>1
+8
+4</code></pre></figure>
+<p><code>sizeOf</code> reports the size in bytes, including padding. <code>alignOf</code> reports the required alignment.</p>
+<p>Padding and byte order can vary. Encode fields explicitly when writing data to a file or network.</p>
+<p><code>extern &quot;C&quot;</code> on a record requests C field order and alignment. Use plain data such as fixed-width numbers, inline arrays and other native records. Pass records to C by pointer.</p>
+<p>For an inline array, the length must be a positive integer literal. Each element must have a fixed size and need no memory management. The compiler limits inline storage to 65,536 bytes. <code>u8[]</code> is a different type: the items live in a growable buffer.</p>
+<h2 id="unsafe-code-and-c--calling-c-functions">Calling C functions</h2>
+<p>The C function <code>memchr</code> searches a bounded region of memory for a byte. It returns a pointer to the match or a null pointer.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+<span class="k">import</span> { address } <span class="k">from</span> <span class="s">"std/memory"</span>
+
+<span class="k">extern</span> <span class="s">"C"</span> {
+  <span class="k">function</span> <span class="f">memchr</span>(data: *<span class="t">u8</span>, value: <span class="t">i32</span>, count: <span class="t">usize</span>): *<span class="t">u8</span>
+}
+
+<span class="k">function</span> <span class="f">hasZero</span>(data: <span class="t">u8</span>[]): <span class="t">bool</span> {
+  <span class="k">if</span> (data.length == <span class="n">0</span>) <span class="k">return</span> <span class="k">false</span>
+  <span class="k">unsafe</span> {
+    <span class="k">const</span> hit = <span class="f">memchr</span>(data.<span class="f">ptr</span>(), <span class="n">0</span>, <span class="t">usize</span>(data.length))
+    <span class="k">return</span> <span class="f">address</span>(hit) != <span class="n">0</span>
+  }
+}
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="f">print</span>(<span class="f">hasZero</span>([<span class="n">65</span>, <span class="n">0</span>, <span class="n">66</span>]))
+  <span class="f">print</span>(<span class="f">hasZero</span>([<span class="n">65</span>, <span class="n">66</span>]))
+  <span class="f">print</span>(<span class="f">hasZero</span>([]))
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>true
+false
+false</code></pre></figure>
+<p>For an ordinary array search, use <code>includes</code>. When calling C, check the following:</p>
+<ul><li>The declaration must agree with the C library. <code>*u8</code> is an address of byte data. <code>i32</code> and <code>usize</code> match the C search value and byte count on these systems.</li><li>The array is nonempty, stays alive and doesn't change during the call. Because the elements are bytes, the number of elements is also the number of readable bytes.</li><li><code>memchr</code> only reads. We check the result while the array is still alive and never keep the pointer. A C null pointer is address zero, not Gale's <code>null</code> union case.</li></ul>
+<p>The <code>unsafe</code> block tells readers which checks you took on yourself. Gale can't verify that an external function respects those promises. A wrong declaration or byte count can corrupt memory. Prefer a short wrapper with ordinary Gale inputs and results. For more examples, see <a href="std.md#stdmemory">memory operations</a> and <a href="../tests/run/inline_os.gl">a pipe with an inline array</a>.</p>
+<h2 id="unsafe-code-and-c--api-reference">API reference</h2>
+<p><a href="std.md#stdmemory">Memory operations</a> · <a href="#tools--native-objects">Native objects</a></p></article>
+<article id="safety-at-run-time"><div class="eyebrow">Reference &nbsp; / &nbsp; 19</div><h1 tabindex="-1">Safety at run time</h1><h2 id="safety-at-run-time--array-bounds">Array bounds</h2>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">const</span> colors = [<span class="s">"Red"</span>, <span class="s">"Green"</span>, <span class="s">"Blue"</span>]
+  <span class="f">print</span>(colors.<span class="f">last</span>() ?? <span class="s">"No colors"</span>)
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>Blue</code></pre></figure>
+<p>Using the array length as an index passes type checking but fails at run time:</p>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>panic: index 3 is out of range for length 3</code></pre></figure>
+<p>The valid indexes here are 0, 1 and 2. The <code>last</code> method returns <code>null</code> for an empty array.</p>
+<h2 id="safety-at-run-time--errors-and-panics">Errors and panics</h2>
+<div class="table"><table><thead><tr><th>What happened</th><th>What to do</th></tr></thead><tbody><tr><td><code>glc check</code> reports an error</td><td>Read the first diagnostic. Correct the source before trying to run it.</td></tr><tr><td>A lookup returned <code>null</code></td><td>Decide whether absence is normal. Test the value or supply a fallback.</td></tr><tr><td>A call threw an error</td><td>Handle it with <code>catch</code> or pass it on with <code>try</code>. An error left to <code>main</code> produces a message on standard error and exit code 1.</td></tr><tr><td>The program panicked</td><td>Find the operation at the reported location. Fix the assumption that made it fail. <code>catch</code> doesn't handle panics.</td></tr></tbody></table></div>
+<p>Exit code zero normally means success. A nonzero code indicates failure.</p>
+<div class="table"><table><thead><tr><th>Message or example</th><th>Likely cause and fix</th></tr></thead><tbody><tr><td><code>index 3 is out of range for length 3</code></td><td>Check both ends of the range. The same rule applies to fixed-length arrays.</td></tr><tr><td><code>integer overflow</code></td><td>The result won't fit. Check the input bounds or choose a wider integer type before doing the arithmetic.</td></tr><tr><td><code>division by zero</code></td><td>Check the divisor before integer <code>/</code> or <code>%</code>.</td></tr><tr><td><code>the value does not fit in `u8`</code></td><td>Check the range before converting. For <code>u8</code>, use 0 through 255.</td></tr><tr><td><code>the handle refers to an item that was removed from the pool</code></td><td>If removal is expected, use <code>pool.get(handle)</code> and deal with <code>null</code>.</td></tr><tr><td><code>assertion failed</code></td><td><code>assert</code> received <code>false</code>. Check the expected answer as well as the calculation.</td></tr><tr><td>Your own message</td><td><code>panic(message)</code> was called. Trace how the program reached it.</td></tr></tbody></table></div>
+<p>Use <code>assert</code> to check something the code promises, such as a test result. For input a person can mistype, give them a useful error instead. In chapter 11 a bad page count says what to change rather than reporting an assertion failure.</p>
+<h2 id="safety-at-run-time--api-reference">API reference</h2>
+<p><a href="std.md#arrays">Array operations</a> · <a href="#errors">Error handling</a></p></article>
+<article id="performance"><div class="eyebrow">Reference &nbsp; / &nbsp; 20</div><h1 tabindex="-1">Performance</h1><h2 id="performance--benchmarks">Benchmarks</h2>
+<p>Benchmark release builds with the same inputs and verify that both produce the same result.</p>
+<p>From the <code>hello</code> project, run <code>mkdir -p benches</code> and save this as <code>benches/sum.gl</code>:</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">const</span> values = <span class="f">range</span>(<span class="n">0</span>, <span class="n">100_000</span>)
+  <span class="f">assert</span>(values.<span class="f">sum</span>() == <span class="n">4_999_950_000</span>)
+}</code></pre></figure>
+<figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>glc bench --iterations 7</code></pre></figure>
+<p>The range ends just before 100,000. The assertion checks the sum.</p>
+<p><code>glc bench</code> builds each program in <code>benches/</code> in release mode. It runs it once to warm up, then times seven complete runs. It reports the median: put the seven times in order and take the fourth.</p>
+<p>The time includes starting the program, making the array, adding the numbers and exiting. It excludes compilation. A result of <code>0 ms</code> means the reported time rounded to zero. Increase the amount of work before drawing a conclusion.</p>
+<p>To ask a different question, replace the file with this version:</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">let</span> total = <span class="n">0</span>
+  <span class="k">for</span> (<span class="k">let</span> i = <span class="n">0</span>; i &lt; <span class="n">100_000</span>; i++) total += i
+  <span class="f">assert</span>(total == <span class="n">4_999_950_000</span>)
+}</code></pre></figure>
+<p>Run the benchmark again. This version computes the sum without building an array.</p>
+<h2 id="performance--common-performance-costs">Common performance costs</h2>
+<div class="table"><table><thead><tr><th>If you see this</th><th>Check this first</th></tr></thead><tbody><tr><td>A large array copied and then changed</td><td>Does the original still need to exist? The first change may copy its contents. <code>inout</code> doesn't erase other live copies.</td></tr><tr><td>Several <code>map</code> and <code>filter</code> calls</td><td>Each produces a result array. Try a loop that keeps just the answer, then measure.</td></tr><tr><td>A loop that assembles text</td><td>If you already have the pieces, try <code>parts.join(&quot;, &quot;)</code>. If you just need to print lines, don't first build one huge string.</td></tr><tr><td>A task for every tiny item</td><td>Try batches. Starting a thread and sending messages take time.</td></tr><tr><td>A timer around a short function</td><td>Use <code>nanos()</code> from <code>std/time</code> before and after many calls. Subtract the readings. This clock measures elapsed time, not a calendar date.</td></tr></tbody></table></div>
+<p>Build the version you intend to deliver with <code>glc build --release</code>. Don't compare a debug build of one program with a release build of another. The compiler may remove checks it can prove unnecessary; don't assume a fixed number of machine instructions or allocations for a line of Gale.</p>
+<h2 id="performance--api-reference">API reference</h2>
+<p><a href="#tools--project-commands">Benchmark commands</a> · <a href="std.md#stdtime">Time</a></p></article>
+<article id="tools"><div class="eyebrow">Reference &nbsp; / &nbsp; 21</div><h1 tabindex="-1">Tools</h1><h2 id="tools--project-commands">Project commands</h2>
+<p>From the <code>hello</code> project, try:</p>
+<figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>cd src
+glc check
+glc check --manifest-path ../gale.toml
+cd ..</code></pre></figure>
+<p>Gale searches parent folders for gale.toml unless you supply a manifest path.</p>
+<div class="table"><table><thead><tr><th>Command</th><th>Result</th></tr></thead><tbody><tr><td><code>glc init hello</code></td><td>Creates an app without replacing existing source files. <code>--lib</code> creates a library. <code>--name books</code> sets the package name.</td></tr><tr><td><code>glc check</code></td><td>Checks the entry file, its imports and the test programs.</td></tr><tr><td><code>glc run -- Ada</code></td><td>Builds the app, runs it in your current folder and returns its exit status.</td></tr><tr><td><code>glc build</code></td><td>Writes <code>.gale/debug/NAME</code>. With <code>--release</code> it writes <code>.gale/release/NAME</code>. Use <code>-o PATH</code> to pick the file. Building a source library checks it without making an executable.</td></tr><tr><td><code>glc test</code></td><td>Builds each file matching <code>tests/*.gl</code> as a separate program and runs it in the package folder. A nonzero exit fails the test.</td></tr><tr><td><code>glc fmt</code></td><td>Formats project files. Give paths to select files, or add <code>--check</code> to report differences without writing.</td></tr><tr><td><code>glc doc</code></td><td>Writes a page for the project's exported declarations to <code>.gale/doc/index.html</code>.</td></tr><tr><td><code>glc run sample</code></td><td>Runs the <code>sample</code> task in the package folder. The task receives the tool path in <code>GLC</code>.</td></tr><tr><td><code>glc bench</code></td><td>Times programs in <code>benches/*.gl</code> in release mode. The default is five measured runs. <code>--iterations</code> accepts 1 through 1,000.</td></tr><tr><td><code>glc install --prefix DIR</code></td><td>Installs the project's release executable under <code>DIR/bin</code>. The default is <code>~/.local/bin</code>. It refuses to overwrite an existing command.</td></tr></tbody></table></div>
+<p>Arguments after the double dash go to your program. Named tasks run from the project root.</p>
+<p>The install command installs your application. To update Gale itself, use the <a href="#getting-started">Gale installer</a>.</p>
+<h2 id="tools--compiler-backends">Compiler backends</h2>
+<p>LLVM is the default in standard builds. Gust is Gale’s own backend for Apple silicon Macs. The older name <code>native</code> is still accepted.</p>
+<p>To compare the two on Apple silicon, try the same tests twice:</p>
+<figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>glc test --release --backend gust
+glc test --release --backend llvm</code></pre></figure>
+<p>The backend option also works with build, run, dev, bench and install.</p>
+<h2 id="tools--single-files">Single files</h2>
+<p>For most projects you only need <code>glc</code>. To work directly with one file, find the matching <code>galec</code> next to the installed <code>glc</code>. Try this from the Gale source folder:</p>
+<figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>compiler_dir=$(dirname &quot;$(readlink &quot;$(command -v glc)&quot;)&quot;)
+export PATH=&quot;$compiler_dir:$PATH&quot;
+galec check docs/examples/01_hello.gl
+galec run docs/examples/01_hello.gl</code></pre></figure>
+<p>Keep the compiler and the project CLI together. A separately built CLI can use an absolute compiler path supplied through <code>GALEC</code>.</p>
+<div class="table"><table><thead><tr><th>Single-file command</th><th>Purpose</th></tr></thead><tbody><tr><td><code>galec check main.gl</code></td><td>Check one file and its imports without building an executable.</td></tr><tr><td><code>galec run main.gl Ada</code></td><td>Build a temporary executable and pass it <code>Ada</code>.</td></tr><tr><td><code>galec build main.gl --release -o demo</code></td><td>Build an optimized executable called <code>demo</code>. Without <code>-o</code>, the executable goes next to the source.</td></tr><tr><td><code>galec lex main.gl</code></td><td>Show the pieces the compiler reads, such as names and numbers.</td></tr><tr><td><code>galec parse main.gl</code></td><td>Show how those pieces form a syntax tree.</td></tr></tbody></table></div>
+<h2 id="tools--native-objects">Native objects</h2>
+<p>An object file contains compiled code that still needs to be linked with other code. For example, this builds the standalone example from the Gale source folder without the usual Gale runtime:</p>
+<figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>galec build tests/standalone/hello.gl --no-runtime --no-std -o target/standalone-hello
+target/standalone-hello</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>Hello, Gale!</code></pre></figure>
+<p>This example calls the operating system's <code>write</code> function. It still needs system libraries. These options belong to <code>galec</code>, not <code>glc</code>:</p>
+<div class="table"><table><thead><tr><th>Option</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--emit-object</code></td><td>With <code>build</code>, write a <code>.o</code> file for exported functions in the entry module. No <code>main</code> is needed. Use with <code>check</code> to check those exports.</td></tr><tr><td><code>--link-object adapter.o</code></td><td>With <code>build</code> or <code>run</code>, link a trusted <code>.o</code> file. Repeat for more objects. Don't combine with <code>--emit-object</code>.</td></tr><tr><td><code>--no-runtime</code></td><td>For an executable, supply an exported <code>main</code> returning <code>i32</code>. Don't link Gale's application runtime.</td></tr><tr><td><code>--no-std</code></td><td>Skip the implicit prelude. Requires <code>--emit-object</code> or <code>--no-runtime</code>. Explicit imports are still possible.</td></tr><tr><td><code>--emit-asm</code></td><td>With <code>--backend gust</code>, also write assembly to a <code>.s</code> file.</td></tr><tr><td><code>--emit-llvm</code></td><td>With <code>--backend llvm</code>, also write LLVM's intermediate code to a <code>.ll</code> file.</td></tr></tbody></table></div>
+<p><code>extern &quot;C&quot;</code> describes how a function is called, not which language implements it. <code>extern &quot;intrinsic&quot;</code> means the compiler handles the operation. See <a href="../interop/README.md">external calls and intrinsics</a>.</p>
+<p>For C code that works with Gale runtime values, use <a href="../interop/c/gale.h">the matching header</a> from the same compiler revision. A linked object runs with the same access to the system as your own code.</p>
+<h2 id="tools--editor-support">Editor support</h2>
+<p><a href="../README.md#editor-support-vs-code">VS Code</a> and <a href="../README.md#editor-support-zed">Zed</a> can highlight <code>.gl</code> files, show errors, suggest names, show a type when you hover, jump to definitions and list the symbols in a file.</p>
+<p>The language server supplies diagnostics, completion and navigation. See <a href="../README.md#editor-support-vs-code">editor setup</a>.</p>
+<p>Use the compiler to confirm diagnostics before committing changes.</p>
+<h2 id="tools--api-reference">API reference</h2>
+<p><a href="#commandline-arguments">Command-line arguments</a> · <a href="#tools--native-objects">Native objects</a></p></article>
+<article id="standard-library-recipes"><div class="eyebrow">Reference &nbsp; / &nbsp; 22</div><h1 tabindex="-1">Standard library recipes</h1><h2 id="standard-library-recipes--standard-input">Standard input</h2>
+<p>This program counts nonempty lines after trimming whitespace.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print, readLine } <span class="k">from</span> <span class="s">"std/io"</span>
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">let</span> count = <span class="n">0</span>
+  <span class="k">while</span> (<span class="k">true</span>) {
+    <span class="k">const</span> line = <span class="f">readLine</span>()
+    <span class="k">if</span> (line == <span class="k">null</span>) <span class="k">break</span>
+    <span class="k">if</span> (line.<span class="f">trim</span>() != <span class="s">""</span>) count++
+  }
+  <span class="f">print</span>(count)
+}</code></pre></figure>
+<figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>printf &#x27;Rain\n\nSun\n&#x27; | glc run</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>2</code></pre></figure>
+<p>A blank line produces an empty string. Only <code>null</code> marks the end of input.</p>
+<h2 id="standard-library-recipes--json">JSON</h2>
+<p>JSON is a text format for exchanging data. Here a user has a name but hasn’t set a nickname.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+<span class="k">import</span> { parse, <span class="t">JsonError</span> } <span class="k">from</span> <span class="s">"std/json"</span>
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> <span class="k">throws</span> <span class="t">JsonError</span> {
+  <span class="k">const</span> source = <span class="s">`{"users":[{"name":"Ada","nickname":null}]}`</span>
+  <span class="k">const</span> doc = <span class="k">try</span> <span class="f">parse</span>(source)
+  <span class="f">print</span>(doc.<span class="t">string</span>(<span class="s">"/users/0/name"</span>) ?? <span class="s">"Unnamed"</span>)
+  <span class="f">print</span>(doc.<span class="f">get</span>(<span class="s">"/users/0/nickname"</span>) == <span class="k">null</span>)
+  <span class="f">print</span>(doc.<span class="f">raw</span>(<span class="s">"/users/0/nickname"</span>))
+  <span class="f">print</span>(doc.<span class="f">get</span>(<span class="s">"/users/0/email"</span>) == <span class="k">null</span>)
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>Ada
+false
+null
+true</code></pre></figure>
+<p>The path selects the first user and then the requested field. Invalid JSON raises <code>JsonError</code>.</p>
+<p>The nickname field exists and contains JSON null. The email field is missing, so <code>get</code> returns Gale’s <code>null</code>.</p>
+<h2 id="standard-library-recipes--utf8-text">UTF-8 text</h2>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+<span class="k">import</span> { fromBytes, toBytes } <span class="k">from</span> <span class="s">"std/bytes"</span>
+<span class="k">import</span> { decodeAt } <span class="k">from</span> <span class="s">"std/utf8"</span>
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">const</span> data = <span class="f">fromBytes</span>([<span class="n">65</span>, <span class="n">0</span>, <span class="n">255</span>])
+  <span class="f">print</span>(<span class="f">toBytes</span>(data))
+  <span class="f">print</span>(<span class="f">decodeAt</span>(data, <span class="n">2</span>) == <span class="k">null</span>)
+  <span class="k">const</span> text = <span class="s">"café"</span>
+  <span class="k">const</span> letter = <span class="f">decodeAt</span>(text, <span class="n">3</span>)
+  <span class="k">if</span> (letter != <span class="k">null</span>) <span class="f">print</span>(text.<span class="f">slice</span>(<span class="n">3</span>, <span class="n">3</span> + letter.size))
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>[65, 0, 255]
+true
+é</code></pre></figure>
+<p>A zero byte doesn't end a Gale string, and a string can contain bytes that aren't valid UTF-8. <code>decodeAt</code> checks a byte position. For a valid Unicode value, advance by <code>size</code>, not by one. At byte 3 of <code>café</code> the size is 2. At byte 2 of <code>data</code> the byte 255 can't start a UTF-8 sequence, so the result is <code>null</code>.</p>
+<h2 id="standard-library-recipes--child-processes">Child processes</h2>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+<span class="k">import</span> { run, <span class="t">CommandError</span> } <span class="k">from</span> <span class="s">"std/command"</span>
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> <span class="k">throws</span> <span class="t">CommandError</span> {
+  <span class="k">const</span> result = <span class="k">try</span> <span class="f">run</span>([<span class="s">"/bin/echo"</span>, <span class="s">"$HOME"</span>], <span class="n">5</span>, <span class="s">""</span>)
+  <span class="f">print</span>(result.code)
+  <span class="f">print</span>(result.output.<span class="f">trim</span>())
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>0
+$HOME</code></pre></figure>
+<p>Use an absolute executable path followed by separate arguments. No shell expands the dollar sign. The timeout is five seconds.</p>
+<p>A failed launch can throw <code>CommandError</code>. A program that runs and exits with a nonzero code still gives you a result. Check <code>code</code>, <code>timedOut</code>, <code>interrupted</code> and <code>omitted</code> before treating the output as complete. Output combines the two output streams and may contain arbitrary bytes. Filter untrusted text with <code>plain</code> from <code>std/terminal</code> before displaying it in a terminal.</p>
+<p>For incremental output, see <a href="std.md#stdcommand">streaming commands</a>.</p>
+<h2 id="standard-library-recipes--http-requests">HTTP requests</h2>
+<p>A server can return a valid HTTP response even when the resource isn’t found. This example runs a local server and client.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+<span class="k">import</span> { listen, localAddress, accept, read, writeAll, <span class="t">TcpListener</span>, <span class="t">NetError</span> } <span class="k">from</span> <span class="s">"std/net"</span>
+<span class="k">import</span> { send, <span class="t">HttpError</span> } <span class="k">from</span> <span class="s">"std/http"</span>
+<span class="k">import</span> { spawn } <span class="k">from</span> <span class="s">"std/task"</span>
+
+<span class="k">function</span> <span class="f">reply</span>(server: <span class="t">TcpListener</span>): <span class="t">bool</span> <span class="k">throws</span> <span class="t">NetError</span> {
+  <span class="k">const</span> client = <span class="k">try</span> <span class="f">accept</span>(server, <span class="n">5000</span>)
+  <span class="k">let</span> request = <span class="s">""</span>
+  <span class="k">while</span> (!request.<span class="f">includes</span>(<span class="s">"\r\n\r\n"</span>)) {
+    <span class="k">const</span> chunk = <span class="k">try</span> <span class="f">read</span>(client, <span class="n">1024</span>)
+    <span class="k">if</span> (chunk == <span class="k">null</span> || request.length &gt; <span class="n">8192</span>) <span class="k">return</span> <span class="k">false</span>
+    request += chunk
+  }
+  <span class="k">const</span> head = <span class="s">"HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n"</span>
+  <span class="k">try</span> <span class="f">writeAll</span>(client, head + <span class="s">"Connection: close\r\n\r\nGone"</span>)
+  <span class="k">return</span> <span class="k">true</span>
+}
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> <span class="k">throws</span> <span class="t">NetError</span> | <span class="t">HttpError</span> {
+  <span class="k">const</span> server = <span class="k">try</span> <span class="f">listen</span>(<span class="s">"127.0.0.1:0"</span>)
+  <span class="k">const</span> address = <span class="k">try</span> <span class="f">localAddress</span>(server)
+  <span class="f">spawn</span>(() =&gt; { <span class="f">assert</span>(<span class="k">catch</span> (<span class="f">reply</span>(server)) { e =&gt; <span class="k">false</span> }) })
+  <span class="k">const</span> response = <span class="k">try</span> <span class="f">send</span>({
+    method: <span class="s">"GET"</span>, url: <span class="s">`http://${address}/user`</span>,
+    headers: [], body: <span class="s">""</span>, timeoutSeconds: <span class="n">5</span>
+  })
+  <span class="f">print</span>(response.status)
+  <span class="f">print</span>(response.body)
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>404
+Gone</code></pre></figure>
+<p><code>127.0.0.1</code> keeps the connection local. Port <code>0</code> asks the system to choose an available port. The server runs in a task so it can wait for a request while <code>main</code> sends one.</p>
+<p>TCP carries the bytes between the two programs. A read may return only part of a message. This one-request demonstration reads until the blank line that ends the request headers. It isn't a general HTTP server.</p>
+<p><code>send</code> returns the status and body. If it can't complete the exchange it throws <code>HttpError</code> instead. Note the units: <code>accept</code> takes milliseconds and <code>timeoutSeconds</code> takes seconds. For a large response, <code>stream</code> and <code>readChunk</code> let you read pieces. A piece needn't end with a whole line or character. Only a final <code>null</code> confirms completion. A later read can still fail.</p>
+<h2 id="standard-library-recipes--standard-library-modules">Standard library modules</h2>
+<div class="table"><table><thead><tr><th>To do this</th><th>Start here</th></tr></thead><tbody><tr><td>Read a file or write text</td><td><a href="std.md#stdio">std/io</a>: <code>readFile</code> and <code>writeFile</code> can throw <code>IoError</code>. <code>writeFile</code> replaces the contents.</td></tr><tr><td>Inspect folders or save a file in one step</td><td><a href="std.md#stdfs">std/fs</a>: <code>cwd</code>, <code>readOptional</code>, <code>readDir</code>, <code>writeAtomic</code>. Check each result for an error.</td></tr><tr><td>Work with a file name</td><td><a href="std.md#stdpath">std/path</a>: <code>join</code>, <code>parent</code>, <code>basename</code>. These work on text, without looking at the disk.</td></tr><tr><td>Read settings or arguments</td><td><a href="std.md#stdprocess">std/process</a>: <code>env(&quot;HOME&quot;)</code> can be <code>null</code>. <code>args()</code> leaves out the program name.</td></tr><tr><td>Measure a duration or pause</td><td><a href="std.md#stdtime">std/time</a>: <code>nanos</code>, <code>millis</code>, <code>sleepMs</code>.</td></tr><tr><td>Calculate a distance</td><td><a href="std.md#stdmath">std/math</a>: <code>sqrt(3.0 * 3.0 + 4.0 * 4.0)</code> gives <code>5</code>.</td></tr><tr><td>Give a child its own Unix terminal</td><td><a href="pty.md">std/pty</a>: <code>ptyOptions</code>, <code>spawnPty</code>. Drain output, wait and close.</td></tr><tr><td>Interact with a terminal</td><td><a href="std.md#stdterminal">std/terminal</a>: <code>isInteractive</code>, <code>writeText</code>, <code>displayWidth</code>. Don't mix line input and raw byte reads.</td></tr><tr><td>Exchange data</td><td><a href="std.md#stdnet">std/net</a> for TCP, <a href="std.md#stdhttp">std/http</a> for HTTP and HTTPS, <a href="std.md#stdjson">std/json</a> for structured data.</td></tr></tbody></table></div></article>
+<article id="syntax-reference"><div class="eyebrow">Reference &nbsp; / &nbsp; 23</div><h1 tabindex="-1">Syntax reference</h1><p>Use these tables to look up Gale syntax and operator precedence.</p>
+<h2 id="syntax-reference--declarations">Declarations</h2>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+
+<span class="k">export</span> <span class="k">const</span> <span class="t">LIMIT</span> = <span class="n">3</span>
+
+<span class="k">type</span> <span class="t">Pair</span>&lt;<span class="t">T</span>&gt; = { left: <span class="t">T</span>, right: <span class="t">T</span> }
+
+<span class="k">function</span> larger&lt;<span class="t">T</span>: <span class="t">Ord</span>&gt;(pair: <span class="t">Pair</span>&lt;<span class="t">T</span>&gt;): <span class="t">T</span> {
+  <span class="k">return</span> pair.left &gt; pair.right ? pair.left : pair.right
+}
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">const</span> scores: <span class="t">Pair</span>&lt;<span class="t">int</span>&gt; = { left: <span class="t">LIMIT</span>, right: <span class="n">5</span> }
+  <span class="f">print</span>(<span class="f">larger</span>(scores))
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>5</code></pre></figure>
+<p>At the top of a file, use imports, <code>const</code>, <code>type</code>, <code>interface</code>, <code>impl</code>, named functions or <code>extern</code> blocks. <code>export</code> makes a declaration available to other modules. Put instructions and variables that change inside functions. There is no top-level <code>let</code>. A named function belongs at file level or inside an <code>impl</code>; use a closure for a local function value.</p>
+<div class="table"><table><thead><tr><th>Form</th><th>Read it as</th></tr></thead><tbody><tr><td><code>import { a, b } from &quot;./lib&quot;</code></td><td>Bring in two named exports from a nearby module. There are no default imports or import aliases.</td></tr><tr><td><code>const x = 1</code> or <code>let x: int = 1</code></td><td>A fixed name or a writable name with an initial value.</td></tr><tr><td><code>type Pair&lt;T&gt; = { left: T, right: T }</code></td><td>A named struct with two fields of the same type.</td></tr><tr><td><code>type Id = int | string</code></td><td>One of two types. Use <code>match</code> to tell them apart.</td></tr><tr><td><code>type Flag = &quot;on&quot; | &quot;off&quot;</code></td><td>Exactly two possible strings.</td></tr><tr><td><code>interface Named { name(self): string }</code></td><td>A method required by a bound such as <code>&lt;T: Named&gt;</code>.</td></tr><tr><td><code>function read(path: string): int throws IoError</code></td><td>A function heading. Success gives an <code>int</code>; failure gives an <code>IoError</code>. Supply a body in braces.</td></tr><tr><td><code>impl Player</code></td><td>Start a group of functions for <code>Player</code>. Methods have <code>self</code> or <code>inout self</code> first.</td></tr><tr><td><code>extern &quot;C&quot;</code></td><td>Declare functions supplied by a C library. Calling them requires <code>unsafe</code>.</td></tr></tbody></table></div>
+<h2 id="syntax-reference--type-notation">Type notation</h2>
+<div class="table"><table><thead><tr><th>Type</th><th>Meaning</th></tr></thead><tbody><tr><td><code>int</code>, <code>float</code>, <code>bool</code>, <code>string</code></td><td>Whole number, floating-point number, truth value, bytes. See <a href="#values-variables-and-types">chapter 4</a> for sizes.</td></tr><tr><td><code>void</code>, <code>never</code></td><td>Returns with no value, or never returns to the caller, as with <code>exit</code>.</td></tr><tr><td><code>T[]</code>, <code>T[4]</code></td><td>A growable array, or four items stored inline.</td></tr><tr><td><code>T | null</code></td><td>A value that can be absent. There's no shorthand <code>T?</code>.</td></tr><tr><td><code>(int | null)[]</code></td><td>A list whose entries can be missing. <code>int[] | null</code> means the list itself can be absent.</td></tr><tr><td><code>(n: int) =&gt; string | null</code></td><td>A function that can return a string or <code>null</code>.</td></tr><tr><td><code>((n: int) =&gt; string) | null</code></td><td>A function that returns a string, or no function at all.</td></tr><tr><td><code>Map&lt;string, int&gt;</code></td><td>Keys are strings; values are integers. Leave a space before <code>=</code> so <code>&gt;</code> and <code>=</code> stay separate.</td></tr><tr><td><code>*u8</code></td><td>A raw pointer to a byte. See <a href="#unsafe-code-and-c">chapter 18</a>.</td></tr></tbody></table></div>
+<h2 id="syntax-reference--names-literals-and-comments">Names, literals and comments</h2>
+<p>Names are case-sensitive. Begin with an ASCII letter or <code>_</code>, then use letters, digits or <code>_</code>. <code>player2</code> and <code>Player2</code> are different names. In a pattern, <code>_</code> ignores a value. You can use non-ASCII text inside strings and comments.</p>
+<ul><li>Numbers: <code>42</code>, <code>1_000</code>, <code>0xFF</code>, <code>0.5</code>, <code>2.5e-3</code>. Include digits on both sides of a decimal point. The digits of an integer literal must fit in the range 0 to 2⁶³ − 1 before Gale applies a minus sign or looks at the target type.</li><li>Text: <code>&quot;rain&quot;</code> and <code>&#x27;rain&#x27;</code> are both strings. A backtick template can span lines and insert expressions with <code>${...}</code>.</li><li>Comments: <code>//</code> to the end of the line, or <code>/*</code> through the next <code>*/</code>. Block comments don't nest.</li></ul>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="f">print</span>(<span class="s">"caf\u{E9}"</span>)
+  <span class="f">print</span>(<span class="s">`\${price} stays literal`</span>)
+  <span class="f">print</span>(<span class="s">"one\ntwo"</span>)
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>café
+${price} stays literal
+one
+two</code></pre></figure>
+<div class="table"><table><thead><tr><th>Escape</th><th>Meaning</th></tr></thead><tbody><tr><td><code>\n</code>, <code>\t</code>, <code>\r</code>, <code>\0</code></td><td>Line break, tab, carriage return, zero byte</td></tr><tr><td><code>\\</code>, <code>\&quot;</code>, <code>\&#x27;</code></td><td>Backslash, double quote, single quote</td></tr><tr><td><code>\`</code>, <code>\$</code></td><td>Backtick, dollar sign</td></tr><tr><td><code>\u{E9}</code></td><td>A Unicode value written in hexadecimal</td></tr></tbody></table></div>
+<h2 id="syntax-reference--statements-and-branches">Statements and branches</h2>
+<div class="table"><table><thead><tr><th>Form</th><th>When to use it</th></tr></thead><tbody><tr><td><code>if (ready) start()</code></td><td>Choose a statement. Add <code>else</code> for the alternative.</td></tr><tr><td><code>while (n &gt; 0) n--</code></td><td>Repeat while a condition holds.</td></tr><tr><td><code>for (const x of xs)</code></td><td>Visit each item in order. Supply a statement or block after the parentheses.</td></tr><tr><td><code>for (let i = 0; i &lt; n; i++)</code></td><td>Set up a counter, test it before each turn and advance it afterwards.</td></tr><tr><td><code>break</code>, <code>continue</code></td><td>Leave the nearest loop, or skip the rest of this turn.</td></tr><tr><td><code>return value</code>, <code>throw error</code></td><td>End a call with a result or a declared error. Keep the result on the <code>return</code> line.</td></tr><tr><td><code>match (n) { 0 =&gt; &quot;none&quot;, _ =&gt; &quot;some&quot; }</code></td><td>Pick the first pattern that fits. Cover every case.</td></tr><tr><td><code>try load()</code>, <code>catch (load()) { e =&gt; 0 }</code></td><td>Pass an error to the caller or handle it here.</td></tr></tbody></table></div>
+<h2 id="syntax-reference--operators-strongest-first">Operators, strongest first</h2>
+<p>Higher rows bind more tightly. Use parentheses to override the order.</p>
+<div class="table"><table><thead><tr><th>Form</th><th>Meaning</th></tr></thead><tbody><tr><td><code>f(x)</code>, <code>a[i]</code>, <code>a.b</code>, <code>a?.b</code>, <code>i++</code>, <code>i--</code></td><td>Call, index, field, optional access, add or subtract one</td></tr><tr><td><code>!</code>, <code>-</code>, <code>&amp;</code>, <code>try</code></td><td>Logical not, negation, mark an <code>inout</code> argument, pass on an error</td></tr><tr><td><code>*</code>, <code>/</code>, <code>%</code></td><td>Multiply, divide, remainder</td></tr><tr><td><code>+</code>, <code>-</code></td><td>Add or join strings, subtract</td></tr><tr><td><code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code></td><td>Order</td></tr><tr><td><code>==</code>, <code>!=</code></td><td>Equality and inequality</td></tr><tr><td><code>&amp;</code></td><td>Bitwise AND on integers</td></tr><tr><td><code>|</code></td><td>Bitwise OR on integers</td></tr><tr><td><code>&amp;&amp;</code></td><td>Logical AND on booleans</td></tr><tr><td><code>||</code></td><td>Logical OR on booleans</td></tr><tr><td><code>??</code></td><td>Fallback for <code>null</code></td></tr><tr><td><code>? :</code></td><td>Choose one of two expressions</td></tr><tr><td><code>=</code>, <code>+=</code>, <code>-=</code>, <code>*=</code>, <code>/=</code>, <code>%=</code></td><td>Store a result</td></tr></tbody></table></div>
+<p>Binary operations of equal precedence group from the left. Nested conditionals group from the right. Assignment produces no value, so assignments cannot be chained.</p>
+<p>An ampersand marks a writable argument at a call site. Between integers it computes bitwise AND.</p>
+<figure class="code"><figcaption><span>Gale</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="k">import</span> { print } <span class="k">from</span> <span class="s">"std/io"</span>
+
+<span class="k">export</span> <span class="k">function</span> <span class="f">main</span>(): <span class="t">void</span> {
+  <span class="k">const</span> read = <span class="n">1</span>
+  <span class="k">const</span> write = <span class="n">2</span>
+  <span class="k">const</span> permissions = read | write
+  <span class="f">print</span>((permissions &amp; read) != <span class="n">0</span>)
+}</code></pre></figure>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>true</code></pre></figure>
+<h2 id="syntax-reference--reserved-words">Reserved words</h2>
+<figure class="code"><figcaption><span>Reserved words</span><button type="button" class="copy">Copy</button></figcaption><pre><code>as        async     await     break     catch     const
+continue  else      export    extern    false     for
+function  if        impl      import    inout     interface
+let       match     new       null      return    self
+throw     throws    true      try       type      unsafe
+while</code></pre></figure>
+<p><code>from</code> in an import and <code>of</code> in a loop are ordinary names elsewhere. <code>constructor</code> has a special meaning in an <code>impl</code>. <code>async</code> and <code>await</code> are reserved but not available. For work that runs concurrently, use <a href="#tasks">tasks</a>.</p></article></main>
+  <nav id="outline" aria-label="On this page"><div class="group">On this page</div><div data-page="getting-started"><a href="#getting-started--install-gale">Install Gale</a></div><div data-page="first-program"><a href="#first-program--project-setup">Project setup</a><a href="#first-program--the-main-function">The main function</a><a href="#first-program--text-and-arithmetic">Text and arithmetic</a><a href="#first-program--compiler-errors">Compiler errors</a><a href="#first-program--api-reference">API reference</a></div><div data-page="commandline-arguments"><a href="#commandline-arguments--arguments-and-defaults">Arguments and defaults</a><a href="#commandline-arguments--multiple-arguments">Multiple arguments</a><a href="#commandline-arguments--api-reference">API reference</a></div><div data-page="values-variables-and-types"><a href="#values-variables-and-types--variables">Variables</a><a href="#values-variables-and-types--type-inference">Type inference</a><a href="#values-variables-and-types--explicit-types">Explicit types</a><a href="#values-variables-and-types--strings-and-numbers">Strings and numbers</a><a href="#values-variables-and-types--booleans">Booleans</a><a href="#values-variables-and-types--arrays">Arrays</a><a href="#values-variables-and-types--maps">Maps</a><a href="#values-variables-and-types--object-types">Object types</a><a href="#values-variables-and-types--api-reference">API reference</a></div><div data-page="expressions-and-control-flow"><a href="#expressions-and-control-flow--expressions">Expressions</a><a href="#expressions-and-control-flow--if-and-else">If and else</a><a href="#expressions-and-control-flow--conditional-expressions">Conditional expressions</a><a href="#expressions-and-control-flow--for-loops">For loops</a><a href="#expressions-and-control-flow--while-loops">While loops</a><a href="#expressions-and-control-flow--break-and-continue">Break and continue</a><a href="#expressions-and-control-flow--match-cases">Match cases</a><a href="#expressions-and-control-flow--api-reference">API reference</a></div><div data-page="functions"><a href="#functions--parameters">Parameters</a><a href="#functions--return-values">Return values</a><a href="#functions--api-reference">API reference</a></div><div data-page="ownership-and-inout"><a href="#ownership-and-inout--copies">Copies</a><a href="#ownership-and-inout--inout-parameters">Inout parameters</a><a href="#ownership-and-inout--api-reference">API reference</a></div><div data-page="your-own-types"><a href="#your-own-types--fields">Fields</a><a href="#your-own-types--methods">Methods</a><a href="#your-own-types--api-reference">API reference</a></div><div data-page="unions-and-match"><a href="#unions-and-match--unions">Unions</a><a href="#unions-and-match--matching-by-type">Matching by type</a><a href="#unions-and-match--api-reference">API reference</a></div><div data-page="absent-values-null"><a href="#absent-values-null--optional-values">Optional values</a><a href="#absent-values-null--default-values">Default values</a><a href="#absent-values-null--api-reference">API reference</a></div><div data-page="errors"><a href="#errors--throwing-errors">Throwing errors</a><a href="#errors--catching-errors">Catching errors</a><a href="#errors--propagating-errors">Propagating errors</a><a href="#errors--api-reference">API reference</a></div><div data-page="generics-and-interfaces"><a href="#generics-and-interfaces--generics">Generics</a><a href="#generics-and-interfaces--interfaces-and-type-constraints">Interfaces and type constraints</a><a href="#generics-and-interfaces--api-reference">API reference</a></div><div data-page="closures"><a href="#closures--functions-as-arguments">Functions as arguments</a><a href="#closures--captured-values">Captured values</a><a href="#closures--api-reference">API reference</a></div><div data-page="collections"><a href="#collections--arrays">Arrays</a><a href="#collections--map-filter-and-reduce">Map, filter and reduce</a><a href="#collections--maps">Maps</a><a href="#collections--api-reference">API reference</a></div><div data-page="modules-and-programs"><a href="#modules-and-programs--project-structure">Project structure</a><a href="#modules-and-programs--modules-and-exports">Modules and exports</a><a href="#modules-and-programs--imports-and-tests">Imports and tests</a><a href="#modules-and-programs--file-input-and-sorting">File input and sorting</a><a href="#modules-and-programs--local-packages">Local packages</a><a href="#modules-and-programs--library-manifest">Library manifest</a><a href="#modules-and-programs--application-manifest">Application manifest</a><a href="#modules-and-programs--package-metadata">Package metadata</a><a href="#modules-and-programs--api-reference">API reference</a></div><div data-page="pools-and-handles"><a href="#pools-and-handles--pools-and-handles">Pools and handles</a><a href="#pools-and-handles--removing-items">Removing items</a><a href="#pools-and-handles--api-reference">API reference</a></div><div data-page="tasks"><a href="#tasks--tasks-and-channels">Tasks and channels</a><a href="#tasks--mutexes">Mutexes</a><a href="#tasks--shared-values-and-cancellation">Shared values and cancellation</a><a href="#tasks--api-reference">API reference</a></div><div data-page="unsafe-code-and-c"><a href="#unsafe-code-and-c--memory-layout">Memory layout</a><a href="#unsafe-code-and-c--calling-c-functions">Calling C functions</a><a href="#unsafe-code-and-c--api-reference">API reference</a></div><div data-page="safety-at-run-time"><a href="#safety-at-run-time--array-bounds">Array bounds</a><a href="#safety-at-run-time--errors-and-panics">Errors and panics</a><a href="#safety-at-run-time--api-reference">API reference</a></div><div data-page="performance"><a href="#performance--benchmarks">Benchmarks</a><a href="#performance--common-performance-costs">Common performance costs</a><a href="#performance--api-reference">API reference</a></div><div data-page="tools"><a href="#tools--project-commands">Project commands</a><a href="#tools--compiler-backends">Compiler backends</a><a href="#tools--single-files">Single files</a><a href="#tools--native-objects">Native objects</a><a href="#tools--editor-support">Editor support</a><a href="#tools--api-reference">API reference</a></div><div data-page="standard-library-recipes"><a href="#standard-library-recipes--standard-input">Standard input</a><a href="#standard-library-recipes--json">JSON</a><a href="#standard-library-recipes--utf8-text">UTF-8 text</a><a href="#standard-library-recipes--child-processes">Child processes</a><a href="#standard-library-recipes--http-requests">HTTP requests</a><a href="#standard-library-recipes--standard-library-modules">Standard library modules</a></div><div data-page="syntax-reference"><a href="#syntax-reference--declarations">Declarations</a><a href="#syntax-reference--type-notation">Type notation</a><a href="#syntax-reference--names-literals-and-comments">Names, literals and comments</a><a href="#syntax-reference--statements-and-branches">Statements and branches</a><a href="#syntax-reference--operators-strongest-first">Operators, strongest first</a><a href="#syntax-reference--reserved-words">Reserved words</a></div></nav>
+  <nav id="pager" aria-label="Adjacent chapters"><div data-page="getting-started"><a class="next" href="#first-program"><span><small>Next</small>First program</span></a></div><div data-page="first-program"><a class="previous" href="#getting-started"><span><small>Previous</small>Getting Started</span></a><a class="next" href="#commandline-arguments"><span><small>Next</small>Command-line arguments</span></a></div><div data-page="commandline-arguments"><a class="previous" href="#first-program"><span><small>Previous</small>First program</span></a><a class="next" href="#values-variables-and-types"><span><small>Next</small>Values, variables and types</span></a></div><div data-page="values-variables-and-types"><a class="previous" href="#commandline-arguments"><span><small>Previous</small>Command-line arguments</span></a><a class="next" href="#expressions-and-control-flow"><span><small>Next</small>Expressions and control flow</span></a></div><div data-page="expressions-and-control-flow"><a class="previous" href="#values-variables-and-types"><span><small>Previous</small>Values, variables and types</span></a><a class="next" href="#functions"><span><small>Next</small>Functions</span></a></div><div data-page="functions"><a class="previous" href="#expressions-and-control-flow"><span><small>Previous</small>Expressions and control flow</span></a><a class="next" href="#ownership-and-inout"><span><small>Next</small>Ownership and inout</span></a></div><div data-page="ownership-and-inout"><a class="previous" href="#functions"><span><small>Previous</small>Functions</span></a><a class="next" href="#your-own-types"><span><small>Next</small>Your own types</span></a></div><div data-page="your-own-types"><a class="previous" href="#ownership-and-inout"><span><small>Previous</small>Ownership and inout</span></a><a class="next" href="#unions-and-match"><span><small>Next</small>Unions and match</span></a></div><div data-page="unions-and-match"><a class="previous" href="#your-own-types"><span><small>Previous</small>Your own types</span></a><a class="next" href="#absent-values-null"><span><small>Next</small>Absent values: null</span></a></div><div data-page="absent-values-null"><a class="previous" href="#unions-and-match"><span><small>Previous</small>Unions and match</span></a><a class="next" href="#errors"><span><small>Next</small>Errors</span></a></div><div data-page="errors"><a class="previous" href="#absent-values-null"><span><small>Previous</small>Absent values: null</span></a><a class="next" href="#generics-and-interfaces"><span><small>Next</small>Generics and interfaces</span></a></div><div data-page="generics-and-interfaces"><a class="previous" href="#errors"><span><small>Previous</small>Errors</span></a><a class="next" href="#closures"><span><small>Next</small>Closures</span></a></div><div data-page="closures"><a class="previous" href="#generics-and-interfaces"><span><small>Previous</small>Generics and interfaces</span></a><a class="next" href="#collections"><span><small>Next</small>Collections</span></a></div><div data-page="collections"><a class="previous" href="#closures"><span><small>Previous</small>Closures</span></a><a class="next" href="#modules-and-programs"><span><small>Next</small>Modules and programs</span></a></div><div data-page="modules-and-programs"><a class="previous" href="#collections"><span><small>Previous</small>Collections</span></a><a class="next" href="#pools-and-handles"><span><small>Next</small>Pools and handles</span></a></div><div data-page="pools-and-handles"><a class="previous" href="#modules-and-programs"><span><small>Previous</small>Modules and programs</span></a><a class="next" href="#tasks"><span><small>Next</small>Tasks</span></a></div><div data-page="tasks"><a class="previous" href="#pools-and-handles"><span><small>Previous</small>Pools and handles</span></a><a class="next" href="#unsafe-code-and-c"><span><small>Next</small>Unsafe code and C</span></a></div><div data-page="unsafe-code-and-c"><a class="previous" href="#tasks"><span><small>Previous</small>Tasks</span></a><a class="next" href="#safety-at-run-time"><span><small>Next</small>Safety at run time</span></a></div><div data-page="safety-at-run-time"><a class="previous" href="#unsafe-code-and-c"><span><small>Previous</small>Unsafe code and C</span></a><a class="next" href="#performance"><span><small>Next</small>Performance</span></a></div><div data-page="performance"><a class="previous" href="#safety-at-run-time"><span><small>Previous</small>Safety at run time</span></a><a class="next" href="#tools"><span><small>Next</small>Tools</span></a></div><div data-page="tools"><a class="previous" href="#performance"><span><small>Previous</small>Performance</span></a><a class="next" href="#standard-library-recipes"><span><small>Next</small>Standard library recipes</span></a></div><div data-page="standard-library-recipes"><a class="previous" href="#tools"><span><small>Previous</small>Tools</span></a><a class="next" href="#syntax-reference"><span><small>Next</small>Syntax reference</span></a></div><div data-page="syntax-reference"><a class="previous" href="#standard-library-recipes"><span><small>Previous</small>Standard library recipes</span></a></div></nav>
+</div>
+<dialog aria-label="Search handbook"><form method="dialog"><input type="search" placeholder="Search chapters and examples…" aria-label="Search" autofocus><button>Close</button></form><div id="results"></div></dialog>
+<script>(() => {
+  const $ = (selector) => document.querySelector(selector);
+  const all = (selector) => [...document.querySelectorAll(selector)];
+  const root = document.documentElement;
+  const reader = $("#reader"),
+    chapters = $("#chapters"),
+    menu = $(".menu");
+  const pages = all("article"),
+    links = all("#chapters a");
+  const dialog = $("dialog"),
+    field = $("dialog input"),
+    results = $("#results");
+  let current, headings, outline;
+  function mark(links, id, kind) {
+    for (const a of links) {
+      if (a.hash === "#" + id) a.setAttribute("aria-current", kind);
+      else a.removeAttribute("aria-current");
+    }
+  }
+  function track() {
+    const top = reader.getBoundingClientRect().top + 48;
+    const end =
+      reader.scrollTop > 0 &&
+      reader.scrollTop + reader.clientHeight >= reader.scrollHeight - 2;
+    const active = headings
+      .filter((h) => end || h.getBoundingClientRect().top <= top)
+      .pop();
+    mark(outline, active?.id || headings[0]?.id, "location");
+  }
+  function showMenu(open) {
+    chapters.classList.toggle("open", open);
+    menu.setAttribute("aria-expanded", String(open));
+    reader.inert = $("#pager").inert = open;
+    if (open) chapters.querySelector("[aria-current]").focus();
+  }
+  function route(focus = true) {
+    const target = document.getElementById(location.hash.slice(1));
+    const page = target?.closest("article") || pages[0];
+    showMenu(false);
+    for (const p of pages) p.hidden = p !== page;
+    for (const el of all("[data-page]"))
+      el.hidden = el.dataset.page !== page.id;
+    if (page !== current && outline) mark(outline, "", "location");
+    if (page !== current) {
+      current = page;
+      headings = [...page.querySelectorAll("h2")];
+      outline = all("#outline [data-page]:not([hidden]) a");
+      $("#outline .group").hidden = outline.length === 0;
+      $("#outline").scrollTop = 0;
+      mark(links, page.id, "page");
+      const selected = chapters.querySelector("[aria-current]");
+      if (
+        selected.offsetTop < chapters.scrollTop ||
+        selected.offsetTop + selected.offsetHeight >
+          chapters.scrollTop + chapters.clientHeight
+      ) {
+        selected.scrollIntoView({ block: "center" });
+      }
+      document.title = page.querySelector("h1").textContent + " · Gale";
+    }
+    const anchor = target?.matches("h2") ? target : page.querySelector("h1");
+    if (focus) {
+      anchor.tabIndex = -1;
+      anchor.focus({ preventScroll: true });
+    }
+    reader.scrollTop = anchor.matches("h2")
+      ? anchor.getBoundingClientRect().top -
+        reader.getBoundingClientRect().top +
+        reader.scrollTop -
+        24
+      : 0;
+    track();
+  }
+  menu.onclick = () => showMenu(!chapters.classList.contains("open"));
+  matchMedia("(max-width:800px)").onchange = () => showMenu(false);
+  reader.addEventListener("scroll", track, { passive: true });
+  $("#outline").addEventListener(
+    "wheel",
+    (event) => {
+      if (event.ctrlKey || !event.deltaY) return;
+      const panel = event.currentTarget;
+      // On short screens, keep offscreen section links reachable first.
+      const remaining =
+        panel.scrollHeight - panel.clientHeight - panel.scrollTop;
+      if (event.deltaY > 0 ? remaining > 1 : panel.scrollTop > 1) return;
+      event.preventDefault();
+      const unit =
+        event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+          ? reader.clientHeight
+          : event.deltaMode === WheelEvent.DOM_DELTA_LINE
+            ? parseFloat(getComputedStyle(reader).lineHeight)
+            : 1;
+      reader.scrollBy(0, event.deltaY * unit);
+    },
+    { passive: false },
+  );
+  window.addEventListener("resize", track);
+  window.onhashchange = () => route();
+  document.addEventListener("click", (event) => {
+    const a = event.target.closest('a[href^="#"]');
+    if (!a || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    if (dialog.open) dialog.close();
+    if (a.hash === "#reader") {
+      event.preventDefault();
+      showMenu(false);
+      reader.focus();
+      return;
+    }
+    if (a.hash === location.hash) {
+      event.preventDefault();
+      route();
+    }
+  });
+  const index = [];
+  for (const page of pages) {
+    let entry;
+    for (const el of page.children) {
+      if (el.matches("h1,h2")) {
+        entry = {
+          id: el.id || page.id,
+          title: page.querySelector("h1").textContent,
+          heading: el.textContent,
+          text: "",
+        };
+        index.push(entry);
+      } else if (entry) entry.text += " " + el.textContent.replace(/\s+/g, " ");
+    }
+  }
+  function search() {
+    const q = field.value.trim().toLowerCase();
+    results.replaceChildren();
+    for (const entry of index) {
+      const pos = entry.text.toLowerCase().indexOf(q);
+      if (
+        !q
+          ? entry.title !== entry.heading
+          : pos < 0 && !entry.heading.toLowerCase().includes(q)
+      )
+        continue;
+      const link = document.createElement("a"),
+        detail = document.createElement("small");
+      link.href = "#" + entry.id;
+      link.textContent = entry.heading;
+      const start = Math.max(0, pos - 35);
+      detail.textContent =
+        entry.title === entry.heading
+          ? entry.text.slice(0, 90)
+          : entry.title +
+            (pos < 0 ? "" : " · " + entry.text.slice(start, start + 95));
+      link.append(detail);
+      results.append(link);
+    }
+    if (!results.children.length)
+      results.textContent = "No matches. Try a command or a shorter word.";
+    results.scrollTop = 0;
+  }
+  field.oninput = search;
+  $(".search").onclick = () => {
+    field.value = "";
+    search();
+    dialog.showModal();
+    field.focus();
+  };
+  field.onkeydown = (event) => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    results.querySelector("a")?.click();
+  };
+  document.addEventListener("keydown", (event) => {
+    if (dialog.open) return;
+    if (event.key === "Escape" && chapters.classList.contains("open")) {
+      showMenu(false);
+      menu.focus();
+    }
+    if (
+      event.key === "/" &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey
+    ) {
+      event.preventDefault();
+      $(".search").click();
+    }
+  });
+  for (const button of all(".copy")) {
+    const code = button.closest("figure").querySelector("code");
+    button.setAttribute("aria-live", "polite");
+    button.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(code.textContent);
+        button.textContent = "Copied";
+      } catch {
+        window.getSelection().selectAllChildren(code);
+        button.textContent = "Selected";
+      }
+      setTimeout(() => (button.textContent = "Copy"), 1600);
+    };
+  }
+  try {
+    root.style.colorScheme = localStorage.getItem("gale-theme") || "";
+  } catch {}
+  $(".theme").onclick = () => {
+    const mode =
+      root.style.colorScheme ||
+      (matchMedia("(prefers-color-scheme:dark)").matches ? "dark" : "light");
+    root.style.colorScheme = mode === "dark" ? "light" : "dark";
+    try {
+      localStorage.setItem("gale-theme", root.style.colorScheme);
+    } catch {}
+  };
+  root.classList.add("js");
+  route(false);
+})();
+</script></body></html>

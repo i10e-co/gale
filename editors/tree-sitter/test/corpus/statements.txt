@@ -1,0 +1,92 @@
+==================
+Statements on separate lines
+==================
+
+function f(): void {
+  let a = 1
+  a += 2
+  return
+}
+
+---
+
+(source_file
+  (function_declaration
+    name: (identifier)
+    parameters: (parameters)
+    return_type: (type_identifier)
+    body: (block
+      (let_statement name: (identifier) value: (number))
+      (expression_statement (assignment_expression left: (identifier) right: (number)))
+      (return_statement))))
+
+==================
+Method chain across lines
+==================
+
+const n = items
+  .filter((x) => x > 0)
+  .map(x => x * 2)
+
+---
+
+(source_file
+  (const_declaration
+    name: (identifier)
+    value: (call_expression
+      function: (member_expression
+        object: (call_expression
+          function: (member_expression object: (identifier) property: (property_identifier))
+          arguments: (arguments
+            (lambda
+              parameters: (parameter_list_lambda (lambda_parameter (identifier)))
+              body: (binary_expression left: (identifier) right: (number)))))
+        property: (property_identifier))
+      arguments: (arguments
+        (lambda
+          parameters: (lambda_parameter)
+          body: (binary_expression left: (identifier) right: (number)))))))
+
+==================
+Union type and match
+==================
+
+type Shape =
+  | { kind: "circle", r: float }
+  | { kind: "square", side: float }
+
+function area(s: Shape): float {
+  return match (s) {
+    { kind: "circle", r } => r * r,
+    _ => 0.0,
+  }
+}
+
+---
+
+(source_file
+  (type_declaration
+    name: (type_identifier)
+    value: (union_type
+      (union_type
+        (object_type
+          (field_declaration name: (property_identifier) type: (literal_type (string (string_fragment))))
+          (field_declaration name: (property_identifier) type: (type_identifier))))
+      (object_type
+        (field_declaration name: (property_identifier) type: (literal_type (string (string_fragment))))
+        (field_declaration name: (property_identifier) type: (type_identifier)))))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameters (parameter name: (identifier) type: (type_identifier)))
+    return_type: (type_identifier)
+    body: (block
+      (return_statement
+        (match_expression
+          value: (identifier)
+          body: (match_body
+            (match_arm
+              pattern: (object_pattern
+                (field_pattern key: (property_identifier) pattern: (string (string_fragment)))
+                (shorthand_field))
+              body: (binary_expression left: (identifier) right: (identifier)))
+            (match_arm pattern: (wildcard) body: (number))))))))

@@ -1,0 +1,81 @@
+name: Gale downloads
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel, ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install matching build tools
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          echo 'RUSTUP_TOOLCHAIN=1.100.1' >> "$GITHUB_ENV"
+      - name: Include a fallback for Linux machines without TLS libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev libzstd-dev
+      - name: Package for this computer
+        run: python3 tools/dist.py
+      - name: Test from a new home without build tools on PATH
+        run: bash tests/install.sh
+      - name: Verify the packaged language server without the checkout on PATH
+        run: |
+          npm ci --prefix editors/vscode --ignore-scripts --no-audit --no-fund
+          dir=$(mktemp -d)
+          tar -xzf target/dist/gale-lsp-*.tar.gz -C "$dir"
+          env -u GALE_QUERY node tools/lsp/tests/editor.mjs "$dir/gale-lsp"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gale-${{ matrix.runner }}
+          path: target/dist/gale-*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  draft:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gale-*
+          path: target/dist
+          merge-multiple: true
+      - name: Pin all downloads and prepare release notes
+        run: |
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+          python3 tools/dist.py --release-url "$url"
+          for os in macos linux; do
+            for arch in arm64 x64; do
+              test -s "target/dist/gale-lsp-$os-$arch.tar.gz"
+            done
+          done
+          bash -n target/dist/install.sh
+          (cd target/dist && sha256sum -c SHA256SUMS)
+          printf 'Run in Terminal on Mac or Linux, or in Ubuntu on Windows (WSL):\n\n```sh\ncurl -fsSL %s/install.sh | bash\n```\n\nOpen a new terminal and run `glc init hello && cd hello && glc run -- Ada`.\n' "$url" > target/notes
+      - name: Create a draft for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Gale $GITHUB_REF_NAME" \
+            --notes-file target/notes target/dist/{install.sh,handbook.html,SHA256SUMS,gale-*.tar.gz}

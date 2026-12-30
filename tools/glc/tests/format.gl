@@ -1,0 +1,40 @@
+import { formatSource } from "../src/format"
+
+function expect(input: string, expected: string): void throws string {
+  const formatted = try formatSource(input)
+  if (formatted != expected) throw "unexpected formatting:\n" + formatted
+  assert((try formatSource(formatted)) == formatted)
+}
+
+function invalid(input: string): bool {
+  catch (formatSource(input)) { error => { return true } }
+  return false
+}
+
+export function main(): void throws string {
+  try expect("\t  \n", "")
+  try expect("\n\nexport  function add (x:int,y:int):int{\n\treturn x+y  \n}\n\n", `export function add(x: int, y: int): int {
+  return x + y
+}
+`)
+  try expect("const x=1e-8+0xFE;let y=- -4", "const x = 1e-8 + 0xFE; let y = - -4\n")
+  try expect("const x=a?.b??(a<c?-1:0)", "const x = a?.b ?? (a < c ? -1 : 0)\n")
+  try expect("type P<T> = {a:Map<string,T[]>,b:*u8}", "type P<T> = { a: Map<string, T[]>, b: *u8 }\n")
+  try expect("for(const x of [1,2])foo.of(&x)", "for (const x of [1, 2]) foo.of(&x)\n")
+  try expect("f(()=>{\nif(a!=b){\nreturn\n(what)()\n}\n})", `f(() => {
+  if (a != b) {
+    return
+    (what)()
+  }
+})
+`)
+  const protected = "`  { π   \n  ${`value=${x+  1}`}  \\` \\${literal} \n `"
+  const block = "/* } //   \n  {   quote '\n */"
+  const line = "// don't trim me   "
+  const literal = "'a  \\' b // }'"
+  try expect("const  t=" + protected + "\n" + block + "\nconst s=" + literal + line,
+    "const t = " + protected + "\n" + block + "\nconst s = " + literal + " " + line + "\n")
+  try expect("// a  \r\nlet  x=1\r\n", "// a  \r\nlet x = 1\r\n")
+  try expect("const v=`a\r\nb`\n// end\r", "const v = `a\r\nb`\n// end\r\n")
+  for (const bad of ["\0", "(]", "{", "'no end", "`abc${x`,", "/* unfinished"]) assert(invalid(bad))
+}

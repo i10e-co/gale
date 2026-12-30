@@ -1,0 +1,2 @@
+// error: unknown type `number`
+function f(x: number): void {}

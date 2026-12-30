@@ -1,0 +1,23 @@
+import { print } from "std/io"
+
+type Json =
+  | { kind: "null" }
+  | { kind: "bool", value: bool }
+  | { kind: "number", value: float }
+  | { kind: "string", value: string }
+  | { kind: "array", items: Json[] }
+
+// `match` must cover every case. Leaving one out is a compile error.
+function describe(j: Json): string {
+  return match (j) {
+    { kind: "null" } => "null",
+    { kind: "bool", value } => value ? "true" : "false",
+    { kind: "number", value } => `${value}`,
+    { kind: "string", value } => `"${value}"`,
+    { kind: "array", items } => `[${items.length} items]`,
+  }
+}
+
+export function main(): void {
+  print(describe({ kind: "bool", value: true }))
+}

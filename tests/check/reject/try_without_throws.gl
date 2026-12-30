@@ -1,0 +1,6 @@
+// error: `try` passes the error to the caller, but this function cannot throw
+type E = { message: string }
+function g(): int throws E { return 1 }
+function f(): int {
+  return try g()
+}

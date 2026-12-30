@@ -1,0 +1,113 @@
+import { HttpError, HttpRequest, HttpStream, beginUpload, writeChunk, finishUpload,
+  readChunk, responseHeader, responseHeaders, streamCancellable } from "std/http"
+import { listen, localAddress, accept, read, writeAll, NetError, TcpListener, TcpStream } from "std/net"
+import { spawn, Channel, cancellationToken } from "std/task"
+import { print } from "std/io"
+
+function through(socket: TcpStream, ending: string): string throws NetError {
+  let received = ""
+  while (!received.endsWith(ending)) {
+    const part = try read(socket, 1024)
+    if (part == null || received.length > 8192) return ""
+    received += part
+  }
+  return received
+}
+
+// Neither side can make progress if an implementation buffers until the
+// request ends, the first response chunk ends, or the entire body arrives.
+function exchange(listener: TcpListener, ack: Channel<int>, more: Channel<int>): bool throws NetError {
+  const socket = try accept(listener, 5000)
+  const head = try through(socket, "\r\n\r\n")
+  assert(head.startsWith("POST /stream HTTP/1.1\r\n"))
+  assert(head.includes("\r\nTransfer-Encoding: chunked\r\n"))
+  assert(!head.includes("Content-Length:") && head.includes("Connection: close\r\n"))
+  ack.send(1)
+  assert((try through(socket, "a\0b\r\n")) == "3\r\na\0b\r\n")
+  ack.send(2)
+  assert((try through(socket, "0\r\n\r\n")) == "1a\r\nabcdefghijklmnopqrstuvwxyz\r\n0\r\n\r\n")
+  try writeAll(socket, "HTTP/1.1 103 Early Hints\r\nSet-Cookie: interim\r\n\r\nHTTP/1.1 202 Accepted\r\nSet-Cookie:\ta=1,2 \r\nset-cookie: b=x:y\r\nEmpty:\t\r\nTransfer-Encoding: chunked\r\n\r\n")
+  assert(more.receive() == 1)
+  try writeAll(socket, "b ; name = \"one;two\";flag\r\ndata:")
+  assert(more.receive() == 2)
+  try writeAll(socket, " a\0b\n\n\r\ne\r\ndata: [DONE]\n\n\r\n0\r\nX-End: ok\r\n\r\n")
+  return (try read(socket, 1)) == null
+}
+
+function all(body: HttpStream): string throws HttpError {
+  let result = ""
+  while (true) {
+    const part = try readChunk(body)
+    if (part == null) break
+    assert(part.length > 0 && part.length <= 16384)
+    result += part
+  }
+  return result
+}
+
+function fixed(listener: TcpListener): bool throws NetError {
+  const socket = try accept(listener, 5000)
+  const request = try through(socket, "\r\n\r\nhello")
+  assert(request.includes("\r\nContent-Length: 5\r\n") && !request.includes("Transfer-Encoding:"))
+  try writeAll(socket, "HTTP/1.1 409 Conflict\r\nContent-Length: 65536\r\n\r\n" + "xy".repeat(32768))
+  return (try read(socket, 1)) == null
+}
+
+function invalidUpload(req: HttpRequest): bool throws HttpError {
+  try beginUpload(req, cancellationToken())
+  return false
+}
+
+export function main(): void throws HttpError | NetError {
+  const listener = try listen("127.0.0.1:0")
+  const url = "http://" + (try localAddress(listener)) + "/stream"
+  const req: HttpRequest = { method: "POST", url, headers: ["Content-Type: application/octet-stream"], body: "", timeoutSeconds: 5 }
+  const ack = new Channel<int>()
+  const more = new Channel<int>()
+  spawn(() => { assert(catch (exchange(listener, ack, more)) { e => false }) })
+  const upload = try beginUpload(req, cancellationToken())
+  assert(ack.receive() == 1)
+  try writeChunk(upload, "")
+  try writeChunk(upload, "a\0b")
+  assert(ack.receive() == 2)
+  try writeChunk(upload, "abcdefghijklmnopqrstuvwxyz")
+  const response = try finishUpload(upload)
+  assert(response.status == 202)
+  assert(response.headers.length == 4 && response.headers[0] == "Set-Cookie:\ta=1,2 ")
+  assert(responseHeader(response, "SET-cookie") == "a=1,2")
+  const cookies = responseHeaders(response, "Set-Cookie")
+  assert(cookies.length == 2 && cookies[1] == "b=x:y")
+  assert(responseHeader(response, "Empty") == "")
+  assert(responseHeader(response, "Missing") == null)
+  more.send(1)
+  let first = ""
+  while (first.length < 5) {
+    const part = try readChunk(response.body)
+    if (part == null) break
+    first += part
+  }
+  assert(first == "data:")
+  more.send(2)
+  assert((try all(response.body)) == " a\0b\n\ndata: [DONE]\n\n")
+  assert((try readChunk(response.body)) == null)
+
+  assert(responseHeader(response, "X-End") == null)
+  assert(responseHeader(response, "transfer-encoding") == "chunked")
+
+  const fixedReq: HttpRequest = { method: "POST", url, headers: [], body: "hello", timeoutSeconds: 5 }
+  spawn(() => { assert(catch (fixed(listener)) { e => false }) })
+  const res = try streamCancellable(fixedReq, cancellationToken())
+  assert(responseHeader(res, "Content-Length") == "65536")
+  assert(res.status == 409 && (try all(res.body)) == "xy".repeat(32768))
+  assert(catch (invalidUpload(fixedReq)) { e => e.message == "streaming upload requires an empty initial body" })
+  assert(catch (invalidUpload({ method: "GET", url, headers: [], body: "", timeoutSeconds: 1 })) {
+    e => e.message == "GET and HEAD cannot have a request body"
+  })
+  for (const h of ["Content-Length: 5", "Transfer-Encoding: chunked", "Keep-Alive: timeout=9", "X: a\r\nHost: x"]) {
+    assert(catch (invalidUpload({ method: "POST", url, headers: [h], body: "", timeoutSeconds: 1 })) {
+      e => e.message == "invalid HTTP header"
+    })
+  }
+  print("ok")
+}
+// out: ok

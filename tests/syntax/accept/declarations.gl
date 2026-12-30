@@ -1,0 +1,20 @@
+export type Pair<A, B> = { first: A, second: B }
+type Color = "red" | "green" | "blue"
+type Grid = int[][]
+
+interface Container<T> {
+  function get(self, i: int): T | null
+  size(self): int
+}
+
+impl<T> Pair<T, T> {
+  export function swap(inout self): void {
+    const tmp = self.first
+    self.first = self.second
+    self.second = tmp
+  }
+}
+
+function largest<T: Ord + Copy>(items: T[]): T | null {
+  return null
+}

@@ -1,0 +1,15 @@
+import { env } from "std/process"
+import { NetError } from "std/net"
+import { serve } from "std/server"
+import { dispatch } from "std/rpc"
+import { api } from "./api"
+
+export function main(): void {
+  const alice = env("ALICE_TOKEN") ?? ""
+  const bob = env("BOB_TOKEN") ?? ""
+  if (alice == "" || bob == "" || alice == bob) panic("Set distinct ALICE_TOKEN and BOB_TOKEN")
+  const jobs = api(alice, bob)
+  catch (serve("127.0.0.1:8787", (req) => dispatch(jobs, req))) {
+    e as NetError => panic(e.message),
+  }
+}

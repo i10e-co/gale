@@ -1,0 +1,173 @@
+// Binary64 to decimal, by exact long division. Keep the remainder and the
+// distance to a rounding boundary in the same units as the divisor. This lets
+// us test the nearest decimal at each precision without parsing it again.
+import { zeroed } from "std/memory"
+
+// Little-endian base 10^9; multiplying by up to one base fits a signed int.
+// The largest denominator is 2^1075. Even scaling the smallest subnormal's
+// half-ulp by 10^(324 + 16) fits in 38 limbs (342 digits).
+const base = 1000000000
+type Wide = extern "C" { words: int[38], len: int }
+
+function wide(n: int): Wide {
+  unsafe {
+    let a = zeroed<Wide>()
+    a.words[0] = n % base
+    a.words[1] = n / base
+    a.len = n < base ? 1 : 2
+    return a
+  }
+}
+
+function multiply(inout a: Wide, factor: int): void {
+  let carry = 0
+  for (let i = 0; i < a.len; i++) {
+    const v = a.words[i] * factor + carry
+    a.words[i] = v % base
+    carry = v / base
+  }
+  if (carry != 0) {
+    a.words[a.len] = carry
+    a.len++
+  }
+}
+
+function scale(inout a: Wide, radix: int, power: int): void {
+  // 2^29 and 10^9 are the largest powers no greater than the limb base.
+  const step = radix == 2 ? 29 : 9
+  let left = power
+  while (left >= step) {
+    multiply(&a, radix == 2 ? 536870912 : base)
+    left -= step
+  }
+  let factor = 1
+  for (let i = 0; i < left; i++) factor *= radix
+  if (factor != 1) multiply(&a, factor)
+}
+
+function width(a: Wide): int {
+  let n = (a.len - 1) * 9
+  for (let x = a.words[a.len - 1]; x != 0; x /= 10) n++
+  return n
+}
+
+function compare(a: Wide, b: Wide): int {
+  if (a.len != b.len) return a.len - b.len
+  for (let i = a.len - 1; i >= 0; i--) {
+    if (a.words[i] != b.words[i]) return a.words[i] - b.words[i]
+  }
+  return 0
+}
+
+// Requires a >= b.
+function subtract(inout a: Wide, b: Wide): void {
+  let borrow = 0
+  for (let i = 0; i < a.len; i++) {
+    const v = a.words[i] - borrow - (i < b.len ? b.words[i] : 0)
+    borrow = v < 0 ? 1 : 0
+    a.words[i] = v < 0 ? v + base : v
+  }
+  while (a.len > 1 && a.words[a.len - 1] == 0) a.len--
+}
+
+function render(len: int, exponent: int, inout buf: u8[32]): int {
+  const digits = buf // Keep the contiguous digits while inserting the point and zeros.
+  const scientific = exponent < -6 || exponent > 20
+  const point = scientific ? 1 : exponent + 1
+  let n = 0
+  for (let i = point > 0 ? 0 : point - 1; i < len || i < point; i++) {
+    if (i == point) {
+      buf[n] = 46
+      n++
+    }
+    buf[n] = i < 0 || i >= len ? 48 : digits[i]
+    n++
+  }
+  if (!scientific) return n
+  buf[n] = 101
+  buf[n + 1] = exponent < 0 ? 45 : 43
+  n += 2
+  const exp = exponent < 0 ? -exponent : exponent
+  if (exp >= 100) {
+    buf[n] = u8(48 + exp / 100)
+    n++
+  }
+  if (exp >= 10) {
+    buf[n] = u8(48 + exp / 10 % 10)
+    n++
+  }
+  buf[n] = u8(48 + exp % 10)
+  return n + 1
+}
+
+// Positive, finite, nonzero magnitude bits. At most 17 significant digits,
+// or 21 digits for an exact integer in the fixed-notation range.
+export function decimal(bits: int, inout buf: u8[32]): int {
+  const hidden = 4503599627370496 // 2^52
+  const field = bits / hidden
+  const mantissa = bits % hidden + (field == 0 ? 0 : hidden)
+  // value = (2 * mantissa) * 2^shift; half the next spacing = 2^shift.
+  const shift = (field == 0 ? 1 : field) - (1023 + 52 + 1)
+  let rem = wide(2 * mantissa)
+  let divisor = wide(1)
+  let margin = wide(1)
+  if (shift < 0) scale(&divisor, 2, -shift)
+  else {
+    scale(&rem, 2, shift)
+    scale(&margin, 2, shift)
+  }
+
+  // Normalize to [1, 10). Decimal widths overestimate the exponent by at
+  // most one. Keep the margin scaled with the numerator throughout.
+  let exponent = width(rem) - width(divisor)
+  if (exponent >= 0) scale(&divisor, 10, exponent)
+  else {
+    scale(&rem, 10, -exponent)
+    scale(&margin, 10, -exponent)
+  }
+  if (compare(rem, divisor) < 0) {
+    multiply(&rem, 10)
+    multiply(&margin, 10)
+    exponent--
+  }
+
+  let len = 0
+  let up = false
+  while (true) {
+    let digit = 0
+    while (compare(rem, divisor) >= 0) {
+      subtract(&rem, divisor)
+      digit++
+    }
+    buf[len] = u8(48 + digit)
+    len++
+    // Fixed notation used %f on the original value. Never stop before
+    // the units place: e.g. 1.0000000000000001e20 ends in 16384, not 10000.
+    if (len > exponent || exponent > 20) {
+      let distance = divisor
+      subtract(&distance, rem)
+      const side = compare(rem, distance)
+      up = side > 0 || (side == 0 && digit % 2 != 0)
+      // Only the nearest decimal (ties to even) is eligible. At a normal
+      // power of two above the smallest normal the lower gap is half as
+      // wide. At a binary midpoint only an even mantissa wins.
+      if (!up) {
+        distance = rem
+        if (field > 1 && mantissa == hidden) multiply(&distance, 2)
+      }
+      const edge = compare(distance, margin)
+      if (edge < 0 || (edge == 0 && mantissa % 2 == 0)) break
+    }
+    multiply(&rem, 10)
+    multiply(&margin, 10)
+  }
+  if (up) {
+    while (len > 0 && buf[len - 1] == 57) len--
+    if (len == 0) {
+      buf[0] = 49
+      len = 1
+      exponent++
+    } else buf[len - 1]++
+  }
+  return render(len, exponent, &buf)
+}

@@ -1,0 +1,4 @@
+// error: Gale has no `var`
+function f(): void {
+  var x = 1
+}

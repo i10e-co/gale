@@ -1,0 +1,58 @@
+import { send, sendCancellable, HttpError, HttpRequest } from "std/http"
+import { listen, localAddress, accept, read, writeAll, NetError, TcpListener } from "std/net"
+import { spawn, cancellationToken, cancel, CancellationToken } from "std/task"
+import { print } from "std/io"
+
+function serve(listener: TcpListener): bool throws NetError {
+  const client = try accept(listener, 5000)
+  let request = ""
+  while (!request.includes("\r\n\r\n")) {
+    const data = try read(client, 1024)
+    if (data == null || request.length > 8192) return false
+    request += data
+  }
+  if (!request.startsWith("GET /item HTTP/1.") || !request.includes("X-Example: hello")) return false
+  try writeAll(client, "HTTP/1.1 404 Not Found\r\nContent-Length: 3\r\nConnection: close\r\n\r\na\0b")
+  return true
+}
+
+function interrupt(listener: TcpListener, token: CancellationToken): bool throws NetError {
+  const client = try accept(listener, 5000)
+  let request = ""
+  while (!request.includes("\r\n\r\n")) {
+    const data = try read(client, 1024)
+    if (data == null) return false
+    request += data
+  }
+  cancel(token)
+  return (try read(client, 1)) == null
+}
+
+function interrupted(request: HttpRequest, token: CancellationToken): bool throws HttpError {
+  try sendCancellable(request, token)
+  return false
+}
+
+function invalid(method: string): bool throws HttpError {
+  try send({ method, url: "file:///dev/null", body: "", headers: [], timeoutSeconds: 1 })
+  return false
+}
+
+export function main(): void throws NetError | HttpError {
+  assert(catch (invalid("GET\r\nHost: invalid")) { e => e.message == "unsupported HTTP method" })
+  const listener = try listen("127.0.0.1:0")
+  const address = try localAddress(listener)
+  spawn(() => { assert(catch (serve(listener)) { e => false }) })
+  const request: HttpRequest = {
+    method: "GET", url: `http://${address}/item`, headers: ["X-Example: hello"],
+    body: "", timeoutSeconds: 5
+  }
+  const result = try send(request)
+  assert(result.status == 404 && result.body == "a\0b")
+  const token = cancellationToken()
+  spawn(() => { assert(catch (interrupt(listener, token)) { e => false }) })
+  assert(catch (interrupted(request, token)) { e => e.message == "cancelled" })
+  assert(catch (interrupted(request, token)) { e => e.message == "cancelled" })
+  print("ok")
+}
+// out: ok

@@ -1,0 +1,276 @@
+// Entry, allocation, ownership, process and byte I/O. This object is built
+// without the prelude; even failure during allocation must not allocate.
+import {
+  address, addressOf, atomicAdd, atomicCAS, atomicLoad, atomicStore, bytesAddress,
+  invoke, loadByte, loadInt, staticWord, storeByte, storeInt, zeroed
+} from "std/memory"
+
+extern "C" {
+  function gale_entry(): void
+  function gale_join_all(): void
+  function gale_darwin(): bool
+  function gale_errno(): int
+  function gale_str_new(data: int, length: int): int
+  function gale_str_array(): int
+  function gale_str_array_push(slot: int, s: int): void
+  function malloc(n: int): int
+  function realloc(p: int, n: int): int
+  function free(p: int): void
+  function memset(p: int, c: i32, n: int): int
+  function memchr(p: int, ch: i32, n: int): int
+  function strlen(p: int): int
+  function getenv(name: int): int
+  function write(fd: i32, data: int, n: int): int
+  function fdopen(fd: i32, mode: int): int
+  function getline(line: int, size: int, stream: int): int
+  function clock_gettime(id: i32, out: int): i32
+  function nanosleep(request: int, remaining: int): i32
+  function sched_yield(): i32
+  function exit(code: i32): never
+}
+
+export function gale_write_all(fd: i32, data: int, len: int): bool {
+  unsafe {
+    let done = 0
+    while (done < len) {
+      const n = write(fd, data + done, len - done)
+      if (n < 0 && gale_errno() == 4) continue // EINTR
+      if (n <= 0) return false
+      done += n
+    }
+    return true
+  }
+}
+
+function diagnostic(p: int): void {
+  unsafe { gale_write_all(2, p, strlen(p)) }
+}
+
+// Render numbers on the stack; keep the magnitude negative for INT_MIN.
+function number(value: int): void {
+  unsafe {
+    let scratch = zeroed<u8[24]>()
+    const end = address(addressOf(&scratch)) + scratch.length
+    let p = end
+    let n = value > 0 ? -value : value
+    while (true) {
+      p--
+      storeByte(p, 48 - n % 10)
+      n = n / 10
+      if (n == 0) break
+    }
+    if (value < 0) { p--; storeByte(p, 45) }
+    gale_write_all(2, p, end - p)
+  }
+}
+
+function fatal(loc: int): never {
+  unsafe {
+    diagnostic(bytesAddress("\n  at "))
+    diagnostic(loc)
+    diagnostic(bytesAddress("\n"))
+    exit(101)
+  }
+}
+
+export function gale_panic(message: int, loc: int): never {
+  unsafe { diagnostic(bytesAddress("panic: ")) }
+  diagnostic(message)
+  fatal(loc)
+}
+
+export function gale_panic_str(message: int, loc: int): never {
+  unsafe {
+    diagnostic(bytesAddress("panic: "))
+    gale_write_all(2, message + 16, loadInt(message + 8))
+  }
+  fatal(loc)
+}
+
+export function gale_index_fail(index: int, length: int, loc: int): never {
+  unsafe {
+    diagnostic(bytesAddress("panic: index "))
+    number(index)
+    diagnostic(bytesAddress(" is out of range for length "))
+    number(length)
+  }
+  fatal(loc)
+}
+
+function live(): int { unsafe { return staticWord() } }
+
+export function gale_alloc(size: int): int {
+  unsafe {
+    const p = size < 0 ? 0 : malloc(size == 0 ? 1 : size)
+    if (p == 0) gale_panic(bytesAddress("out of memory"), bytesAddress("allocate"))
+    atomicAdd(live(), 1)
+    return p
+  }
+}
+
+export function gale_realloc(p: int, size: int): int {
+  if (p == 0) return gale_alloc(size)
+  unsafe {
+    const next = size < 0 ? 0 : realloc(p, size == 0 ? 1 : size)
+    if (next == 0) gale_panic(bytesAddress("out of memory"), bytesAddress("reallocate"))
+    return next
+  }
+}
+
+export function gale_free(p: int): void {
+  if (p == 0) return
+  unsafe {
+    atomicAdd(live(), -1)
+    free(p)
+  }
+}
+
+// Negative counts mark immutable literal storage. Never write to those pages.
+export function gale_retain(p: int): void {
+  unsafe { if (p != 0 && atomicLoad(p) >= 0) atomicAdd(p, 1) }
+}
+
+export function gale_release_count(p: int): bool {
+  unsafe { return atomicLoad(p) >= 0 && atomicAdd(p, -1) == 1 }
+}
+
+export function gale_obj_new(size: int, drop: int): int {
+  unsafe {
+    if (size < 16) gale_panic(bytesAddress("invalid object size"), bytesAddress("allocate"))
+    const p = gale_alloc(size)
+    storeInt(p, 1)
+    storeInt(p + 8, drop)
+    if (size > 16) memset(p + 16, 0, size - 16)
+    return p
+  }
+}
+
+export function gale_obj_free(p: int): void {
+  unsafe {
+    const drop = loadInt(p + 8)
+    if (drop != 0) invoke(drop, p)
+    gale_free(p)
+  }
+}
+
+export function gale_obj_release(p: int): void {
+  if (p != 0 && gale_release_count(p)) gale_obj_free(p)
+}
+
+export function gale_print(s: int, diagnosticFlag: i32): void {
+  const fd: i32 = diagnosticFlag == 0 ? 1 : 2
+  unsafe {
+    const lock = staticWord()
+    while (atomicCAS(lock, 0, 1) != 0) sched_yield()
+    gale_write_all(fd, s + 16, loadInt(s + 8))
+    gale_write_all(fd, bytesAddress("\n"), 1)
+    atomicStore(lock, 0)
+  }
+}
+
+export function gale_read_line(out: int): bool {
+  unsafe {
+    // Open the stream only for programs that read lines. getline serializes
+    // concurrent readers and owns its temporary (libc, not Gale) buffer.
+    const slot = staticWord()
+    let file = atomicLoad(slot)
+    if (file == 0 && atomicCAS(slot, 0, -1) == 0) {
+      file = fdopen(0, bytesAddress("r"))
+      atomicStore(slot, file)
+    }
+    file = atomicLoad(slot)
+    while (file == -1) { sched_yield(); file = atomicLoad(slot) }
+    if (file == 0) return false
+    let data = 0
+    let cap = 0
+    let n = getline(address(addressOf(&data)), address(addressOf(&cap)), file)
+    if (n < 0) { free(data); return false }
+    if (n > 0 && loadByte(data + n - 1) == 10) n--
+    if (n > 0 && loadByte(data + n - 1) == 13) n--
+    storeInt(out, gale_str_new(data, n))
+    free(data)
+    return true
+  }
+}
+
+function argvSlot(): int { unsafe { return staticWord() } }
+function argcSlot(): int { unsafe { return staticWord() } }
+function epoch(): int { unsafe { return staticWord() } }
+
+export function gale_args(): int {
+  unsafe {
+    let result = gale_str_array()
+    const slot = address(addressOf(&result))
+    const argc = loadInt(argcSlot())
+    const argv = loadInt(argvSlot())
+    for (let i = 1; i < argc; i++) {
+      const p = loadInt(argv + 8 * i)
+      gale_str_array_push(slot, gale_str_new(p, strlen(p)))
+    }
+    return result
+  }
+}
+
+export function gale_env(name: int, out: int): bool {
+  unsafe {
+    const n = loadInt(name + 8)
+    if (memchr(name + 16, 0, n) != 0 || memchr(name + 16, 61, n) != 0) return false
+    const p = getenv(name + 16)
+    if (p == 0) return false
+    storeInt(out, gale_str_new(p, strlen(p)))
+    return true
+  }
+}
+
+type Timespec = extern "C" { sec: int, nsec: int }
+function monotonic(): int {
+  let t: Timespec = { sec: 0, nsec: 0 }
+  unsafe {
+    if (clock_gettime(gale_darwin() ? 6 : 1, address(addressOf(&t))) != 0) {
+      gale_panic(bytesAddress("monotonic clock unavailable"), bytesAddress("clock"))
+    }
+  }
+  return t.sec * 1000000000 + t.nsec
+}
+
+export function gale_clock_nanos(): int {
+  unsafe { return monotonic() - loadInt(epoch()) }
+}
+
+export function gale_clock(): int { return gale_clock_nanos() / 1000000 }
+
+export function gale_sleep(ms: int): void {
+  if (ms <= 0) return
+  let t: Timespec = { sec: ms / 1000, nsec: (ms % 1000) * 1000000 }
+  unsafe {
+    const p = address(addressOf(&t))
+    while (nanosleep(p, p) != 0 && gale_errno() == 4) {}
+  }
+}
+
+export function gale_exit(code: int): never {
+  unsafe { exit(i32(code & 255)) }
+}
+
+export function main(argc: i32, argv: int): i32 {
+  unsafe {
+    storeInt(epoch(), monotonic())
+    storeInt(argcSlot(), int(argc))
+    storeInt(argvSlot(), argv)
+    gale_entry()
+    gale_join_all()
+    if (getenv(bytesAddress("GALE_LEAKCHECK")) != 0) {
+      diagnostic(bytesAddress("live allocations: "))
+      number(atomicLoad(live()))
+      diagnostic(bytesAddress("\n"))
+    }
+  }
+  return 0
+}
+
+// Serialize descriptor creation through setting CLOEXEC against other forks.
+function forkGate(): int { unsafe { return staticWord() } }
+export function gale_fork_lock(): void {
+  unsafe { while (atomicCAS(forkGate(), 0, 1) != 0) gale_sleep(1) }
+}
+export function gale_fork_unlock(): void { unsafe { atomicStore(forkGate(), 0) } }

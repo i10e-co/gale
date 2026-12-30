@@ -1,0 +1,36 @@
+[package]
+name = "galec"
+description = "Gale project manager (glc) and single-file compiler (galec)"
+default-run = "galec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "galec"
+path = "src/main.rs"
+
+[[bin]]
+name = "glc"
+path = "src/bin/glc.rs"
+test = false
+bench = false
+
+[features]
+default = ["llvm"]
+# Distribution builds carry their own assembler, linker and import files.
+portable = ["llvm", "llvm/portable", "native/portable"]
+
+[dependencies]
+syntax = { path = "../syntax" }
+check = { path = "../check" }
+llvm = { path = "../llvm", optional = true }
+native = { path = "../native" }
+tempfile = "3"
+
+# Bootstrap the runtime with this very compiler. Neither a stage-zero binary
+# nor the Cargo target directory is a trusted input to this build.
+[build-dependencies]
+check = { path = "../check" }
+native = { path = "../native" }
+llvm = { path = "../llvm", optional = true }

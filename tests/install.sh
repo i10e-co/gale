@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Test the generated installer and the actual host archive, not an installer
+# backed by a developer checkout or PATH full of build tools.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+dist=$(cd "${1:-$root/target/dist}" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/bin" "$work/home with spaces"
+for tool in bash curl uname getconf mktemp mkdir rm mv cp ln readlink grep tar gzip shasum sha256sum; do
+    if path=$(command -v "$tool"); then ln -s "$path" "$work/bin/$tool"; fi
+done
+export HOME="$work/home with spaces" SHELL=/bin/bash
+unset PREFIX GLC GALEC GALE_BACKEND GALE_SANITIZE LD_LIBRARY_PATH DYLD_LIBRARY_PATH BASH_ENV
+export DEVELOPER_DIR=/no/developer/tools
+cd "$work"
+# The generated script must fail before extraction on a mismatched archive.
+sed -E 's/[0-9a-f]{64}  gale-/0000000000000000000000000000000000000000000000000000000000000000  gale-/' \
+    "$dist/install.sh" > bad.sh
+(
+    export PATH="$work/bin"
+    if bash bad.sh >log 2>&1; then exit 1; fi
+    grep -F 'did not match' log
+    [[ ! -e $HOME/.bashrc && ! -e $HOME/.local/bin/glc ]]
+    # Pipe from outside the project with no Rust, C compiler, SDK or linker.
+    curl -fsSL "file://${dist// /%20}/install.sh" | bash
+    source "$HOME/.bashrc"
+    [[ $(command -v glc) = "$HOME/.local/bin/glc" ]]
+    glc --version
+    glc init hello
+    cd hello
+    glc check
+    glc test | grep -F 'PASS tests/greet.gl'
+    result=$(glc run -- Ada)
+    echo "$result"
+    [[ $result = 'Hello, Ada!' ]]
+    printf '\n[tasks]\nsample = "glc run -- Ada"\n' >> gale.toml
+    [[ $(glc run sample) = "$result" ]]
+    glc build --release
+    [[ $(.gale/release/hello) = 'Hello, Gale!' ]]
+    cmd=$(readlink "$(command -v glc)")
+    compiler=${cmd%/*}/galec
+    [[ $(<"${cmd%/*}/LICENSE") = "$(<"$root/LICENSE")" ]]
+    # The matching archive can travel with the saved script. This must
+    # actually install, not reuse the first copy or fetch a remote archive.
+    mkdir "$work/offline kit"
+    cp "$dist/install.sh" "$work/offline kit/"
+    for archive in "$dist"/gale-*.tar.gz; do
+        ln -s "$archive" "$work/offline kit/${archive##*/}"
+    done
+    mv "$work/bin/curl" "$work/curl"
+    bash "$work/offline kit/install.sh" --name gale-test --prefix "$work/new location" --no-modify-path
+    [[ $("$work/new location/bin/gale-test" run -- Ada) = 'Hello, Ada!' ]]
+    mv "$work/curl" "$work/bin/curl"
+    "$compiler" run "$root/tests/run/fs.gl"
+    "$compiler" run "$root/tests/run/http_loopback.gl"
+    "$compiler" run "$root/tests/standalone/hello.gl" --no-std --no-runtime
+    bash "$dist/install.sh"
+    [[ $(grep -c '^# Gale$' "$HOME/.bashrc") = 1 ]]
+    [[ $(readlink "$(command -v glc)") = "$cmd" ]]
+    # Protect unrelated commands and leave a working version in place.
+    echo other > "$HOME/.local/bin/other"
+    if bash "$dist/install.sh" --name other >log 2>&1; then exit 1; fi
+    grep -F "Won't replace" log
+    [[ $(<"$HOME/.local/bin/other") = other ]]
+    if bash ../bad.sh >log 2>&1; then exit 1; fi
+    grep -F 'did not match' log
+    [[ $(glc run) = 'Hello, Gale!' ]]
+)
+echo "PASS $(uname -sm): piped and offline installs, project, filesystem, HTTP, standalone, reinstall, failed upgrade and collision"

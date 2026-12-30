@@ -1,0 +1,39 @@
+import { Pty, PtyError, spawnPty, ptyOptions } from "std/pty"
+import { Channel, spawn, cancellationToken, cancel } from "std/task"
+
+function create(): Pty throws PtyError {
+  const p = try spawnPty(ptyOptions("/bin/sh", ["-c", "stty -echo; printf R; read line; stty size"]))
+  assert((try p.read(1)) == "R")
+  return p
+}
+function collect(p: Pty): string throws PtyError {
+  let result = ""
+  while (true) {
+    const data = try p.read(100)
+    if (data == null) return result
+    result += data
+  }
+}
+export function main(): void throws PtyError {
+  const a = try create()
+  const b = try create()
+  const stop = cancellationToken()
+  const detached = new Channel<string>()
+  const result = new Channel<string>()
+  spawn(() => {
+    const bytes = catch (a.readCancellable(100, 0, stop)) { e => e.kind }
+    detached.send(bytes ?? "EOF")
+  })
+  spawn(() => { result.send(catch (collect(b)) { e => e.message }) })
+  try a.resize(100, 40)
+  try b.resize(90, 30)
+  cancel(stop)
+  assert(detached.receive() == "cancelled")
+  try b.writeAll("second\r")
+  try a.writeAll("first\r")
+  assert(result.receive() == "30 90\r\n")
+  assert((try collect(a)) == "40 100\r\n")
+  assert((try a.wait()).code == 0 && (try b.wait()).code == 0)
+  a.close()
+  b.close()
+}

@@ -1,0 +1,5 @@
+// error: `x` is a `const` and cannot change
+function f(): void {
+  const x = 1
+  x = 2
+}

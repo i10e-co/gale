@@ -1,0 +1,20 @@
+import { basename, join, parent } from "std/path"
+import { millis, nanos, sleepMs } from "std/time"
+import { clock, executablePath } from "std/process"
+import { sleep } from "std/task"
+
+export function main(): void {
+  assert(parent("file") == "." && parent("/file") == "/" && parent("/") == "/")
+  assert(basename("/a/") == "" && basename("a/é.gl") == "é.gl")
+  assert(join("", "file") == "file" && join("a/", "b") == "a/b")
+  assert(join("/a", "/b") == "/b" && join("a", "../c") == "a/../c")
+  const exe = executablePath()
+  assert(exe.startsWith("/") && join(parent(exe), basename(exe)) == exe)
+  const start = nanos()
+  sleepMs(-1)
+  const before = clock()
+  sleep(2)
+  assert(nanos() > start && millis() >= before)
+  sleepMs(1)
+  assert(clock() > before)
+}

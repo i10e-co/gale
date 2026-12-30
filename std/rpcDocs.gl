@@ -1,0 +1,263 @@
+import { Router, Endpoint } from "std/rpc"
+import { Document, parse, quote } from "std/json"
+
+function schema(text: string): Document {
+  return catch (parse(text)) { e => panic(e.message) }
+}
+
+function required(doc: Document, name: string): bool {
+  const fields = doc.get("/required")
+  if (fields == null) return false
+  for (const field of fields.members) if (field.value.text == name) return true
+  return false
+}
+
+// RPC takes the entire codec input. REST moves individual fields to their
+// mapped parameters; only the remainder is validated as the JSON body.
+function request(ep: Endpoint, rest: bool): string {
+  let params: string[] = []
+  if (ep.streaming) params.push(`{"name":"Last-Event-ID","in":"header","schema":{"type":"string"}}`)
+  let body = ep.inputSchema
+  if (rest) {
+    const doc = schema(body)
+    const fields = doc.get("/properties")
+    if (fields != null) {
+      let props: string[] = []
+      let names: string[] = []
+      for (const field of fields.members) {
+        const key = field.key
+        const value = field.value.raw("")
+        const mapping = ep.route.mappings.find(m => m.field == key)
+        if (mapping == null) {
+          props.push(quote(key) + ":" + value)
+          if (required(doc, key)) names.push(quote(key))
+        } else {
+          const needed = mapping.source == "path" || required(doc, key)
+          params.push(`{"name":${quote(mapping.key)},"in":${quote(mapping.source)},"required":${needed},"schema":${value}}`)
+        }
+      }
+      body = ""
+      if (props.length > 0) {
+        body = `{"type":"object","properties":{${props.join(",")}},"required":[${names.join(",")}],"additionalProperties":false}`
+      }
+    }
+  }
+  let out = `"parameters":[${params.join(",")}]`
+  if (body != "") out += `,"requestBody":{"required":true,"content":{"application/json":{"schema":${body}}}}`
+  return out
+}
+
+const fault = `{"type":"object","required":["status","code","message"],"properties":{"status":{"type":"integer"},"code":{"type":"string"},"message":{"type":"string"}}}`
+
+function responses(ep: Endpoint): string {
+  let media = `"application/json":{"schema":${ep.outputSchema}}`
+  if (ep.streaming) {
+    media = `"text/event-stream":{"schema":{"type":"string"},"x-event-data-schema":${ep.outputSchema}}`
+  }
+  let entries = [`"${ep.route.status}":{"description":"Success","content":{${media}}}`]
+  const ref = `"schema":{"$ref":"#/components/schemas/Fault"}`
+  let examples = new Map<int, string[]>()
+  for (const err of ep.route.errors) {
+    let items: string[] = examples.get(err.status) ?? []
+    const value = `{"status":${err.status},"code":${quote(err.code)},"message":${quote(err.message)}}`
+    items.push(`"fault${items.length}":{"value":${value}}`)
+    examples.set(err.status, items)
+  }
+  for (const status of examples.keys()) {
+    const items: string[] = examples.get(status) ?? []
+    entries.push(`"${status}":{"description":"Fault","content":{"application/json":{${ref},"examples":{${items.join(",")}}}}}`)
+  }
+  entries.push(`"default":{"description":"Fault","content":{"application/json":{${ref}}}}`)
+  return "{" + entries.join(",") + "}"
+}
+
+function operation(ep: Endpoint, rest: bool): string {
+  const route = ep.route
+  const id = rest ? "rest:" + route.name : route.name
+  const tags = route.tags.map(tag => quote(tag)).join(",")
+  return `{"operationId":${quote(id)},"description":${quote(route.description)},"tags":[${tags}],${request(ep, rest)},"responses":${responses(ep)}}`
+}
+
+function restPath(path: string): string {
+  const parts = path.split("/")
+  return parts.map(p => p.startsWith(":") ? "{" + p.slice(1, p.length) + "}" : p).join("/")
+}
+
+// A codec schema is a standalone document. Once embedded in OpenAPI,
+// its local recursive references must point into this document instead.
+function componentSchema(text: string, prefix: string, inout definitions: string[]): string {
+  if (!text.includes("$defs")) return text
+  const doc = schema(text)
+  const defs = doc.get("/$defs")
+  if (defs == null) return text
+  let fields: string[] = []
+  for (const field of doc.members) {
+    if (field.key != "$defs") fields.push(quote(field.key) + ":" + field.value.raw(""))
+  }
+  const root = "{" + fields.join(",") + "}"
+  const local = `"$ref":"#/$defs/`
+  const target = `"$ref":"#/components/schemas/${prefix}`
+  for (const entry of defs.members) {
+    const value = entry.value.raw("").replaceAll(local, target)
+    definitions.push(quote(prefix + entry.key) + ":" + value)
+  }
+  return root.replaceAll(local, target)
+}
+
+export function openapi(router: Router): string {
+  let paths = new Map<string, string>()
+  let definitions = [`"Fault":${fault}`]
+  let index = 0
+  for (const endpoint of router.endpoints) {
+    let ep = endpoint
+    ep.inputSchema = componentSchema(ep.inputSchema, `Input${index}_`, &definitions)
+    ep.outputSchema = componentSchema(ep.outputSchema, `Output${index}_`, &definitions)
+    index++
+    const route = ep.route
+    paths.set("/rpc/" + route.name, `"post":${operation(ep, false)}`)
+    if (route.path != "") {
+      const path = restPath(route.path)
+      const prior = paths.get(path)
+      const prefix = prior == null ? "" : prior + ","
+      paths.set(path, prefix + quote(route.method.toLowerCase()) + ":" + operation(ep, true))
+    }
+  }
+  let entries: string[] = []
+  for (const key of paths.keys()) entries.push(quote(key) + ":{" + (paths.get(key) ?? "") + "}")
+  return `{"openapi":"3.1.0","info":{"title":"Gale RPC","version":"1.0.0"},"paths":{${entries.join(",")}},"components":{"schemas":{${definitions.join(",")}}}}`
+}
+
+function tsType(doc: Document, aliases: Map<string, string>): string {
+  const ref = doc.string("/$ref")
+  if (ref != null) return aliases.get(ref) ?? "unknown"
+  const literal = doc.string("/const")
+  if (literal != null) return quote(literal)
+  const variants = doc.get("/anyOf")
+  if (variants != null) {
+    let types: string[] = []
+    for (const item of variants.members) types.push(tsType(item.value, aliases))
+    return types.join(" | ")
+  }
+  const kind = doc.string("/type") ?? ""
+  if (kind == "integer" || kind == "number") return "number"
+  if (kind == "boolean" || kind == "string" || kind == "null") return kind
+  if (kind == "array") {
+    const item = doc.get("/items")
+    if (item != null) return "Array<" + tsType(item, aliases) + ">"
+  }
+  const fields = doc.get("/properties")
+  if (kind == "object" && fields != null) {
+    let props: string[] = []
+    for (const field of fields.members) {
+      const sep = required(doc, field.key) ? ": " : "?: "
+      props.push(quote(field.key) + sep + tsType(field.value, aliases))
+    }
+    if (props.length == 0) return "Record<string, never>"
+    return "{ " + props.join("; ") + " }"
+  }
+  return "unknown"
+}
+
+function endpointType(text: string, inout declarations: string[]): string {
+  const doc = schema(text)
+  const defs = doc.get("/$defs")
+  let aliases = new Map<string, string>()
+  if (defs != null) {
+    let index = declarations.length
+    for (const entry of defs.members) {
+      aliases.set("#/$defs/" + entry.key, "Recursive" + string(index))
+      index++
+    }
+    for (const entry of defs.members) {
+      const name = aliases.get("#/$defs/" + entry.key) ?? "unknown"
+      declarations.push("type " + name + " = " + tsType(entry.value, aliases) + ";\n")
+    }
+  }
+  return tsType(doc, aliases)
+}
+
+const tsBase = `export type Fault = { status: number; code: string; message: string };
+export type Options = { signal?: AbortSignal; headers?: HeadersInit; lastEventId?: string };
+
+export function createClient(baseUrl: string) {
+  async function post(path: string, input: unknown, options: Options, stream: boolean) {
+    const headers = new Headers(options.headers);
+    headers.set('Content-Type', 'application/json');
+    headers.set('Accept', stream ? 'text/event-stream' : 'application/json');
+    if (options.lastEventId !== undefined) headers.set('Last-Event-ID', options.lastEventId);
+    const response = await fetch(baseUrl.replace(/\\/$/, '') + path, {
+      method: 'POST', headers, body: JSON.stringify(input), signal: options.signal ?? null
+    });
+    if (!response.ok) throw await response.json() as Fault;
+    return response;
+  }
+`
+
+const tsStream = `
+  async function* subscribe<T>(path: string, input: unknown, options: Options): AsyncGenerator<{ id: string; data: T }> {
+    const response = await post(path, input, options, true);
+    if (!response.body) throw new Error('Missing event stream');
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    let buffer = '', id = options.lastEventId ?? '';
+    const data: string[] = [];
+    let size = 0;
+    try {
+      while (true) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        buffer += decoder.decode(chunk.value, { stream: true });
+        if (buffer.length > 16777216) throw new Error('Event line too long');
+        let end: number;
+        while ((end = buffer.indexOf('\\n')) >= 0) {
+          const line = buffer.slice(0, end).replace(/\\r$/, '');
+          buffer = buffer.slice(end + 1);
+          if (line === '' && data.length) {
+            yield { id, data: JSON.parse(data.join('\\n')) as T };
+            data.length = 0;
+            size = 0;
+          } else if (line.startsWith('id:')) id = line.slice(3).replace(/^ /, '');
+          else if (line.startsWith('data:')) {
+            size += line.length;
+            if (size > 16777216) throw new Error('Event too large');
+            data.push(line.slice(5).replace(/^ /, ''));
+          }
+        }
+      }
+      decoder.decode();
+      if (data.length || buffer.length) throw new Error('Truncated event stream');
+    } finally {
+      await reader.cancel();
+    }
+  }
+`
+
+export function typescript(router: Router): string {
+  let declarations: string[] = []
+  let faults: string[] = []
+  for (const ep of router.endpoints) {
+    let variants: string[] = []
+    for (const fault of ep.route.errors) {
+      variants.push(`{ status: ${fault.status}; code: ${quote(fault.code)}; message: string }`)
+    }
+    const errors = variants.length == 0 ? "never" : variants.join(" | ")
+    faults.push("  " + quote(ep.route.name) + ": " + errors + ";")
+  }
+  const declared = "export type ApplicationErrors = {\n" + faults.join("\n") + "\n};\n"
+  let out = declared + tsBase
+  if (router.endpoints.some(ep => ep.streaming)) out += tsStream
+  out += "\n  return {\n"
+  for (const ep of router.endpoints) {
+    const name = ep.route.name
+    const input = endpointType(ep.inputSchema, &declarations)
+    const output = endpointType(ep.outputSchema, &declarations)
+    const path = quote("/rpc/" + name)
+    const method = `[${quote(name)}](input: ${input}, options: Options = {})`
+    if (ep.streaming) {
+      out += `    ${method} {\n      return subscribe<${output}>(${path}, input, options);\n    },\n`
+    } else {
+      out += `    async ${method}: Promise<${output}> {\n      return (await post(${path}, input, options, false)).json();\n    },\n`
+    }
+  }
+  return declarations.join("") + out + "  };\n}\n"
+}

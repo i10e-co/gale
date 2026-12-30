@@ -1,0 +1,396 @@
+// Darwin TCP and Secure Transport. An exchange owns the socket exclusively;
+// every wait uses the same absolute monotonic deadline, even on short I/O.
+import { address, addressOf, atomicCAS, atomicLoad, atomicStore, bytesAddress, functionAddress,
+  load, loadByte, loadInt, pointer, sizeOf, store, storeByte, storeInt } from "std/memory"
+import { Request, cancelled, checkTime } from "./http_common"
+
+extern "C" {
+  function gale_clock(): int
+  function gale_errno(): int
+  function gale_alloc(n: int): int
+  function gale_free(p: int): void
+  function memcpy(dst: int, src: int, n: int): int
+  function getaddrinfo(host: int, service: int, hints: int, out: int): i32
+  function freeaddrinfo(first: int): void
+  function socket(family: i32, kind: i32, protocol: i32): i32
+  function close(fd: i32): i32
+  function connect(fd: i32, addr: int, len: i32): i32
+  function poll(fds: int, count: i32, ms: i32): i32
+  function setsockopt(fd: i32, level: i32, option: i32, data: int, len: i32): i32
+  function getsockopt(fd: i32, level: i32, option: i32, data: int, len: int): i32
+  // The first vararg goes on the stack on Apple silicon, in a register on Intel.
+  function fcntl(fd: i32, cmd: i32, arg: int, a: int, b: int, c: int, d: int, e: int, stack: int): i32
+  function recv(fd: i32, data: int, n: int, flags: i32): int
+  function send(fd: i32, data: int, n: int, flags: i32): int
+
+  function dispatch_group_create(): int
+  function dispatch_get_global_queue(priority: int, flags: int): int
+  function dispatch_group_async_f(group: int, queue: int, context: int, work: int): void
+  function dispatch_group_wait(group: int, until: int): int
+  function dispatch_time(now: int, delta: int): int
+  function dispatch_release(group: int): void
+
+  function inet_pton(family: i32, host: int, addr: int): i32
+  function inet_aton(host: int, addr: int): i32
+  function inet_ntop(family: i32, addr: int, buf: int, size: i32): int
+  function SSLCreateContext(allocator: int, side: i32, kind: i32): int
+  function SSLSetProtocolVersionMin(tls: int, version: i32): i32
+  function SSLSetSessionOption(tls: int, option: i32, enabled: u8): i32
+  function SSLSetPeerDomainName(tls: int, host: int, n: int): i32
+  function SSLCopyPeerTrust(tls: int, trust: int): i32
+  function CFStringCreateWithCString(allocator: int, bytes: int, encoding: u32): int
+  function SecPolicyCreateSSL(server: u8, name: int): int
+  function SecTrustSetPolicies(trust: int, policy: int): i32
+  function SecTrustEvaluateWithError(trust: int, error: int): bool
+  function SSLSetIOFuncs(tls: int, reader: int, writer: int): i32
+  function SSLSetConnection(tls: int, context: int): i32
+  function SSLHandshake(tls: int): i32
+  function SSLWrite(tls: int, data: int, n: int, sent: int): i32
+  function SSLRead(tls: int, data: int, n: int, received: int): i32
+  function SSLGetBufferedReadSize(tls: int, size: int): i32
+  function SSLGetSessionState(tls: int, state: int): i32
+  function SSLClose(tls: int): i32
+  function CFRelease(ref: int): void
+}
+
+type AddrInfo = extern "C" {
+  flags: i32, family: i32, kind: i32, protocol: i32, length: i32, cname: int, addr: int, next: int
+}
+type PollFd = extern "C" { fd: i32, events: i16, revents: i16 }
+type Stream = { fd: i32, tls: int, token: int, deadline: int, hostLength: int, secure: bool }
+const WOULD_BLOCK = -9803
+const CLOSED = -9805
+const ABORTED = -9806
+const AGAIN = 35
+const EINTR = 4
+const WAIT_MS = 40
+
+// Layout: atomic ownership word, Stream, copied NUL-terminated host and port.
+// The token belongs to the calling task and is installed only after setup.
+function stream(ctx: int): Stream {
+  unsafe { return load(pointer<Stream>(ctx + 8)) }
+}
+
+function remaining(ctx: int): int {
+  const s = stream(ctx)
+  unsafe {
+    if (s.token == 0 ? atomicLoad(ctx) == -1 : cancelled(s.token)) return 0
+    return s.deadline - gale_clock()
+  }
+}
+
+function ready(ctx: int, fd: i32, writing: bool): bool {
+  let p: PollFd = { fd, events: writing ? 4 : 1, revents: 0 }
+  unsafe {
+    while (true) {
+      const left = remaining(ctx)
+      if (left <= 0) return false
+      const n = poll(address(addressOf(&p)), 1, i32(min(WAIT_MS, left)))
+      if (n > 0) return remaining(ctx) > 0 // read/write or SO_ERROR reports the specific outcome
+      if (n < 0 && gale_errno() != EINTR) return false
+    }
+  }
+  return false
+}
+
+function dial(ctx: int, ai: AddrInfo): i32 {
+  unsafe {
+    const fd = socket(ai.family, ai.kind, ai.protocol)
+    if (fd < 0) return -1
+    let one: i32 = 1
+    if (fcntl(fd, 2, 1, 0, 0, 0, 0, 0, 1) == 0 && // F_SETFD, FD_CLOEXEC
+      fcntl(fd, 4, 4, 0, 0, 0, 0, 0, 4) == 0 && // F_SETFL, O_NONBLOCK
+      setsockopt(fd, 0xffff, 0x1022, address(addressOf(&one)), 4) == 0) { // SO_NOSIGPIPE
+      if (connect(fd, ai.addr, ai.length) == 0) return fd
+      if (gale_errno() == 36 && ready(ctx, fd, true)) { // EINPROGRESS
+        let error: i32 = -1
+        let length: i32 = 4
+        if (getsockopt(fd, 0xffff, 0x1007, address(addressOf(&error)), address(addressOf(&length))) == 0 &&
+            error == 0) return fd
+      }
+    }
+    close(fd)
+    return -1
+  }
+}
+
+function writeSocket(ctx: int, data: int, n: int): bool {
+  const fd = stream(ctx).fd
+  let done = 0
+  unsafe {
+    while (done < n) {
+      if (remaining(ctx) <= 0) return false
+      const sent = send(fd, data + done, min(n - done, 65536), 0)
+      if (sent > 0) done += sent
+      else if (sent == 0) return false
+      else {
+        const error = gale_errno()
+        if (error != EINTR && (error != AGAIN || !ready(ctx, fd, true))) return false
+      }
+    }
+  }
+  return true
+}
+
+// Secure Transport can ask for more ciphertext after producing plaintext.
+// Report short reads immediately so SSLRead can return those bytes. A raw
+// socket EOF is NOT an authenticated TLS close_notify.
+function tlsRead(ctx: int, data: int, count: int): i32 {
+  unsafe {
+    const want = loadInt(count)
+    storeInt(count, 0)
+    if (want == 0) return 0
+    if (remaining(ctx) <= 0) return i32(ABORTED)
+    const got = recv(stream(ctx).fd, data, want, 0)
+    if (got < 0) {
+      const error = gale_errno()
+      if (error == AGAIN || error == EINTR) return i32(WOULD_BLOCK)
+    }
+    if (got <= 0) return i32(ABORTED)
+    storeInt(count, got)
+    return got == want ? 0 : i32(WOULD_BLOCK)
+  }
+}
+
+function tlsWrite(ctx: int, data: int, count: int): i32 {
+  unsafe {
+    if (writeSocket(ctx, data, loadInt(count))) return 0
+    storeInt(count, 0)
+    return i32(ABORTED)
+  }
+}
+
+const SERVER_AUTH = -9841 // errSSLServerAuthCompleted
+type IP = { hi: int, lo: int }
+type IPText = { a: int, b: int, c: int, d: int, e: int, f: int } // room for INET6_ADDRSTRLEN
+
+function verifyPeer(tls: int, name: int): bool {
+  unsafe {
+    const domain = CFStringCreateWithCString(0, name, 0x08000100) // UTF-8
+    if (domain == 0) return false
+    const policy = SecPolicyCreateSSL(1, domain) // server chain and DNS or IP SAN
+    CFRelease(domain)
+    if (policy == 0) return false
+    let trust = 0
+    const ok = SSLCopyPeerTrust(tls, address(addressOf(&trust))) == 0 && trust != 0 &&
+      SecTrustSetPolicies(trust, policy) == 0 && SecTrustEvaluateWithError(trust, 0)
+    if (trust != 0) CFRelease(trust)
+    CFRelease(policy)
+    return ok
+  }
+}
+
+function handshake(ctx: int, host: int): bool {
+  const s = stream(ctx)
+  unsafe {
+    // Pause before finishing the handshake: IP literals need a server
+    // identity check too, but SSLSetPeerDomainName would send them as SNI.
+    if (s.tls == 0 || SSLSetProtocolVersionMin(s.tls, 8) != 0 || // kTLSProtocol12
+      SSLSetSessionOption(s.tls, 0, 1) != 0 || // kSSLSessionOptionBreakOnServerAuth
+      SSLSetIOFuncs(s.tls, functionAddress(tlsRead), functionAddress(tlsWrite)) != 0 ||
+        SSLSetConnection(s.tls, ctx) != 0) return false
+
+    // DNS already used the original host; omit its root dot from SNI and
+    // the SSL policy. Match Darwin's decimal-first, then legacy IPv4 parsing.
+    let length = s.hostLength
+    if (loadByte(host + length - 1) == 46) {
+      length--
+      storeByte(host + length, 0)
+    }
+    let ip: IP = { hi: 0, lo: 0 }
+    let text: IPText = { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0 }
+    const addr = address(addressOf(&ip))
+    const family = inet_pton(2, host, addr) == 1 || inet_aton(host, addr) == 1 ? 2 :
+      (inet_pton(30, host, addr) == 1 ? 30 : 0)
+    let name = host
+    if (family != 0) {
+      name = inet_ntop(i32(family), addr, address(addressOf(&text)), 46)
+      if (name == 0) return false
+    } else if (SSLSetPeerDomainName(s.tls, host, length) != 0) return false
+
+    let verified = false
+    while (remaining(ctx) > 0) {
+      const code = int(SSLHandshake(s.tls))
+      if (code == 0) return verified
+      if (code == SERVER_AUTH) {
+        if (verified || !verifyPeer(s.tls, name)) return false
+        verified = true
+      } else if (code != WOULD_BLOCK || !ready(ctx, s.fd, false)) return false
+    }
+  }
+  return false
+}
+
+const CONNECTED = 1
+const DNS_ERROR = 2
+const TCP_ERROR = 3
+const TLS_ERROR = 4
+
+function establish(ctx: int): int {
+  let s = stream(ctx)
+  const host = ctx + 8 + sizeOf<Stream>()
+  let hints: AddrInfo = { flags: 0, family: 0, kind: 1, protocol: 6, length: 0, cname: 0, addr: 0, next: 0 }
+  let first = 0
+  unsafe {
+    if (remaining(ctx) <= 0 || getaddrinfo(host, host + s.hostLength + 1,
+      address(addressOf(&hints)), address(addressOf(&first))) != 0 || first == 0) return DNS_ERROR
+    // Address selection ends before the handshake or any application bytes.
+    let p = first
+    while (p != 0 && s.fd < 0 && remaining(ctx) > 0) {
+      const ai = load(pointer<AddrInfo>(p))
+      s.fd = dial(ctx, ai)
+      p = ai.next
+    }
+    freeaddrinfo(first)
+    if (s.fd < 0) return TCP_ERROR
+    if (s.secure) s.tls = SSLCreateContext(0, 1, 0) // client, stream
+    store(pointer<Stream>(ctx + 8), s)
+    if (s.secure && !handshake(ctx, host)) return TLS_ERROR
+    return CONNECTED
+  }
+}
+
+export function dispose(ctx: int): void {
+  const s = stream(ctx)
+  unsafe {
+    if (s.tls != 0) CFRelease(s.tls)
+    if (s.fd >= 0) close(s.fd)
+    gale_free(ctx)
+  }
+}
+
+// DNS and system trust evaluation may themselves block. Only setup runs on
+// a dispatch worker; it owns copies and never sees request bytes or a token.
+// State goes from 0 to a completed result (caller owns cleanup) OR -1
+// (caller stopped waiting; worker owns cleanup). The CAS is its last access
+// in the first case. Even a late success cannot send a cancelled request.
+function setup(ctx: int): void {
+  const code = establish(ctx)
+  unsafe { if (atomicCAS(ctx, 0, code) != 0) dispose(ctx) }
+}
+
+export function openStream(req: Request): int throws string {
+  try checkTime(req.connectDeadline, req.token)
+  unsafe {
+    const group = dispatch_group_create()
+    if (group == 0) throw "HTTP initialization failed"
+    const ctx = gale_alloc(8 + sizeOf<Stream>() + req.host.length + req.port.length + 2)
+    atomicStore(ctx, 0)
+    let s: Stream = { fd: -1, tls: 0, token: 0, deadline: req.connectDeadline, hostLength: req.host.length, secure: req.secure }
+    store(pointer<Stream>(ctx + 8), s)
+    const host = ctx + 8 + sizeOf<Stream>()
+    memcpy(host, bytesAddress(req.host), req.host.length + 1)
+    memcpy(host + s.hostLength + 1, bytesAddress(req.port), req.port.length + 1)
+    dispatch_group_async_f(group, dispatch_get_global_queue(0, 0), ctx, functionAddress(setup))
+    while (!cancelled(req.token)) {
+      const left = req.connectDeadline - gale_clock()
+      if (left <= 0 || dispatch_group_wait(group, dispatch_time(0, min(WAIT_MS, left) * 1000000)) == 0) break
+    }
+    if (cancelled(req.token) || gale_clock() >= req.connectDeadline) {
+      if (atomicCAS(ctx, 0, -1) != 0) dispose(ctx)
+      else {
+        // Let a worker in poll observe cancellation and close its socket
+        // before returning. Never join an uninterruptible OS lookup forever.
+        dispatch_group_wait(group, dispatch_time(0, 2 * WAIT_MS * 1000000))
+      }
+      dispatch_release(group)
+      throw "HTTP connection timed out"
+    }
+    dispatch_release(group)
+    const code = atomicLoad(ctx)
+    if (code != CONNECTED) {
+      dispose(ctx)
+      if (code == DNS_ERROR) throw "could not resolve HTTP host"
+      if (code == TLS_ERROR) throw "TLS handshake or certificate verification failed"
+      throw "could not connect to HTTP host"
+    }
+    setBudget(ctx, req.token, req.deadline)
+    return ctx
+  }
+}
+
+export function setBudget(ctx: int, token: int, deadline: int): void {
+  let s = stream(ctx)
+  s.token = token
+  s.deadline = deadline
+  unsafe { store(pointer<Stream>(ctx + 8), s) }
+}
+
+// No reads are expected between exchanges. Treat EOF, errors, buffered
+// plaintext and even unsolicited TLS records as reasons to retire the socket.
+export function quiet(ctx: int, probeMs: i32): bool {
+  const s = stream(ctx)
+  let p: PollFd = { fd: s.fd, events: 1, revents: 0 }
+  unsafe {
+    if (s.secure) {
+      let state: i32 = 0
+      let pending = 0
+      if (SSLGetSessionState(s.tls, address(addressOf(&state))) != 0 || state != 2 || // kSSLConnected
+        SSLGetBufferedReadSize(s.tls, address(addressOf(&pending))) != 0 || pending != 0) return false
+    }
+    return poll(address(addressOf(&p)), 1, probeMs) == 0
+  }
+}
+
+export function writeStream(ctx: int, data: int, n: int): void throws string {
+  const s = stream(ctx)
+  if (!s.secure) {
+    if (writeSocket(ctx, data, n)) return
+    try checkTime(s.deadline, s.token)
+    throw "HTTP send failed"
+  }
+  let done = 0
+  unsafe {
+    while (done < n) {
+      try checkTime(s.deadline, s.token)
+      let sent = 0
+      const code = int(SSLWrite(s.tls, data + done, min(n - done, 16384), address(addressOf(&sent))))
+      done += sent
+      if (code == 0 && sent > 0) continue
+      if (code == WOULD_BLOCK && ready(ctx, s.fd, false)) continue
+      try checkTime(s.deadline, s.token)
+      throw "TLS send failed"
+    }
+  }
+}
+
+export function readStream(ctx: int, data: int, n: int): int throws string {
+  const s = stream(ctx)
+  unsafe {
+    while (remaining(ctx) > 0) {
+      if (s.secure) {
+        // Never read ahead into a partial second record: it would be
+        // invisible to both SSLGetBufferedReadSize and poll at reuse time.
+        let pending = 0
+        if (SSLGetBufferedReadSize(s.tls, address(addressOf(&pending))) != 0) break
+        let got = 0
+        const want = pending == 0 ? 1 : min(n, pending)
+        const code = int(SSLRead(s.tls, data, want, address(addressOf(&got))))
+        if (code == CLOSED || (got > 0 && (code == 0 || code == WOULD_BLOCK))) return got
+        if (code != WOULD_BLOCK) break
+      } else {
+        const got = recv(s.fd, data, n, 0)
+        if (got >= 0) return got
+        const error = gale_errno()
+        if (error == EINTR) continue
+        if (error != AGAIN) break
+      }
+      if (!ready(ctx, s.fd, false)) break
+    }
+  }
+  try checkTime(s.deadline, s.token)
+  throw "HTTP receive failed"
+}
+
+export function finishStream(ctx: int): void {
+  let s = stream(ctx)
+  if (s.secure && remaining(ctx) > 0) {
+    unsafe {
+      // Best effort close_notify; don't wait out a long request timeout.
+      s.deadline = min(s.deadline, gale_clock() + WAIT_MS)
+      store(pointer<Stream>(ctx + 8), s)
+      SSLClose(s.tls)
+    }
+  }
+  dispose(ctx)
+}

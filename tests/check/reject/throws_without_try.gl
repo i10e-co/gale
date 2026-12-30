@@ -1,0 +1,6 @@
+// error: this call can fail with `E`
+type E = { message: string }
+function g(): int throws E { return 1 }
+function f(): int {
+  return g()
+}

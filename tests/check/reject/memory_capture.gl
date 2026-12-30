@@ -1,0 +1,6 @@
+// error: `functionAddress` requires a named
+import { functionAddress } from "std/memory"
+export function main(): void {
+  const captured = 12
+  unsafe { const bad = functionAddress((x: int) => { assert(x == captured) }) }
+}

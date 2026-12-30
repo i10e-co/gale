@@ -1,0 +1,157 @@
+import { print, eprint } from "std/io"
+import { packageName, packageVersion } from "std/package"
+import { args, env, executablePath, exit } from "std/process"
+import { join, parent } from "std/path"
+import { execute, exists, setGlc } from "./os"
+import { embed } from "./embed"
+import { init } from "./init"
+import { discover, validateGraph } from "./project"
+import { Compiler, build, suite } from "./build"
+import { format } from "./format"
+import { doc } from "./doc"
+
+const help = `glc — Gale projects
+
+  glc init [directory] [--name NAME] [--lib]  Create an app or library without overwriting files
+  glc codecs FILE.gl                          Print JSON codecs and schemas for public records
+  glc embed INPUT OUTPUT.gl                   Embed a public file or directory as a Gale module
+  glc check                                   Check the entry and all tests
+  glc fmt [--check] [FILE.gl ...]             Format files or the project; --check never writes
+  glc doc                                     Document exported APIs in .gale/doc/index.html
+  glc build [--release] [-o PATH]             Build .gale/{debug,release}/NAME
+  glc dev [--backend llvm|gust] [-- ARGS...]  Watch and hot-reload a running app
+  glc run [--release] [-- ARGS...]            Build and execute in the caller's directory
+  glc run NAME [ARGS...]                      Run a task from gale.toml in the project root
+  glc test [--release]                        Build and run tests/*.gl in the project root
+  glc bench [--iterations N]                  Time benches/*.gl in release mode (default: 5 runs)
+  glc install [--prefix DIR]                  Install a release binary into DIR/bin (default: ~/.local)
+
+Use --manifest-path PATH instead of finding the nearest gale.toml.
+Use -- before application arguments. Everything after a task name goes to the task.
+Explicit fmt files are relative to the caller, or to the selected manifest if provided.
+Build, run, test, bench and install accept --backend llvm|gust. LLVM is the default when enabled.
+Gust (alias native) targets Apple silicon macOS. Only execute trusted projects.`
+
+function compilerPath(glc: string): string throws string {
+  if (glc == "") throw "cannot locate glc"
+  // Installed pairs always travel together. A separately built glc can use
+  // an explicit compiler, never an implicit PATH or workspace executable.
+  let compiler = join(parent(glc), "galec")
+  if (!exists(compiler)) {
+    compiler = env("GALEC") ?? ""
+    if (!compiler.startsWith("/")) throw "galec not found beside glc; install both tools or set GALEC to an absolute path"
+  }
+  return compiler
+}
+
+function run(argv: string[]): void throws string {
+  const cmd = argv.first() ?? "--help"
+  if (cmd == "--version" || cmd == "-V") {
+    print(packageName + " " + packageVersion)
+    return
+  }
+  if (cmd == "--help" || cmd == "-h" || cmd == "help") {
+    print(help)
+    return
+  }
+  if (cmd == "embed") {
+    try embed(argv.slice(1, argv.length))
+    return
+  }
+  if (cmd == "codecs") {
+    if (argv.length != 2) throw "usage: glc codecs FILE.gl"
+    try execute([try compilerPath(executablePath()), "codecs", argv[1]], "", true, false)
+    return
+  }
+  if (cmd == "init") {
+    try init(argv.slice(1, argv.length))
+    return
+  }
+  const builds = ["build", "run", "dev", "test", "bench", "install"].includes(cmd)
+  if (!builds && !["check", "fmt", "doc"].includes(cmd)) throw "unknown command `" + cmd + "`; try glc --help"
+  let checkFormat = false
+  let manifest: string | null = null
+  let output: string | null = null
+  let task: string | null = null
+  let release = cmd == "bench" || cmd == "install"
+  let iterations = cmd == "bench" ? 5 : 0
+  // Let galec choose the host default unless the user overrides it.
+  let backend = ""
+  let forwarded: string[] = []
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i]
+    if (arg == "--manifest-path" || (builds && arg == "--backend") || (cmd == "build" && arg == "-o") ||
+        (cmd == "install" && arg == "--prefix") || (cmd == "bench" && arg == "--iterations")) {
+      i++
+      if (i >= argv.length) throw arg + " needs a value"
+      if (arg == "--manifest-path") manifest = argv[i]
+      else if (arg == "--backend") {
+        backend = argv[i] == "gust" ? "native" : argv[i]
+        if (backend != "native" && backend != "llvm") throw "unknown backend `" + backend + "`; expected llvm or gust (alias native)"
+      }
+      else if (arg == "--iterations") {
+        iterations = parseInt(argv[i]) ?? 0
+        if (iterations < 1 || iterations > 1000) throw "--iterations needs a count from 1 to 1000"
+      } else output = argv[i]
+    } else if (builds && cmd != "dev" && arg == "--release") release = true
+    else if (cmd == "fmt" && arg == "--check") checkFormat = true
+    else if (cmd == "fmt" && !arg.startsWith("-")) forwarded.push(arg)
+    else if ((cmd == "run" || cmd == "dev" || cmd == "fmt") && arg == "--") {
+      if (cmd == "fmt" && i + 1 == argv.length) throw "expected files after --"
+      forwarded = forwarded.concat(argv.slice(i + 1, argv.length))
+      break
+    } else if (cmd == "dev" && !arg.startsWith("-")) {
+      throw "glc dev uses the entry in gale.toml; run glc dev without a filename, or glc dev -- ARGS to pass arguments"
+    } else if (cmd == "run" && !arg.startsWith("-")) {
+      if (release || backend != "") throw "put --release or --backend in the task command, not before its name"
+      task = arg
+      forwarded = argv.slice(i + 1, argv.length)
+      break
+    } else throw "unexpected argument `" + arg + "` for glc " + cmd + "; try glc --help"
+  }
+  if (cmd == "fmt") {
+    try format(manifest, forwarded, checkFormat)
+    return
+  }
+  const project = try discover(manifest)
+  if (cmd == "doc") {
+    try doc(project)
+    return
+  }
+  const glc = executablePath()
+  if (glc == "") throw "cannot locate glc"
+  if (task != null) {
+    const words = project.tasks.get(task)
+    if (words == null) throw "unknown task `" + task + "`; use glc run -- ARGS to pass application arguments"
+    try setGlc(glc)
+    // A task like "glc run -- notes.txt" uses this installation even if renamed.
+    let command = words.concat(forwarded)
+    if (command[0] == "glc") command[0] = glc
+    catch (execute(command, project.root, true, false)) {
+      error => { throw "cannot start task `" + task + "`: " + error }
+    }
+    return
+  }
+  try validateGraph(project)
+  const compiler = try compilerPath(glc)
+  if (cmd == "dev") {
+    if (project.library) throw "dev needs an application, not a library"
+    let command = [compiler, "dev", project.root]
+    if (backend != "") command = command.concat(["--backend", backend])
+    command.push("--")
+    try execute(command.concat(forwarded), "", true, false)
+    return
+  }
+  const cc: Compiler = { path: compiler, backend, release }
+  if (cmd == "test" || cmd == "check" || cmd == "bench") try suite(cc, project, cmd, iterations)
+  else try build(cc, project, cmd, output, forwarded)
+}
+
+export function main(): void {
+  catch (run(args())) {
+    error => {
+      eprint("glc: " + error)
+      exit(1)
+    }
+  }
+}

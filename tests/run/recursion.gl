@@ -1,0 +1,35 @@
+import { print } from "std/io"
+
+type Json =
+  | { kind: "null" }
+  | { kind: "num", value: float }
+  | { kind: "str", value: string }
+  | { kind: "list", items: Json[] }
+
+function show(j: Json): string {
+  return match (j) {
+    { kind: "null" } => "null",
+    { kind: "num", value } => `${value}`,
+    { kind: "str", value } => `"${value}"`,
+    { kind: "list", items } => `[${items.map((i) => show(i)).join(",")}]`,
+  }
+}
+
+function fib(n: int): int {
+  if (n < 2) return n
+  return fib(n - 1) + fib(n - 2)
+}
+
+export function main(): void {
+  const doc: Json = { kind: "list", items: [{ kind: "num", value: 1 }, { kind: "str", value: "x" }, { kind: "list", items: [{ kind: "null" }] }] }
+  print(show(doc))
+  print(fib(25))
+  let parts: string[] = []
+  for (let i = 0; i < 20000; i++) parts.push(`${i}`)
+  print(parts.length)
+  print(parts[19999])
+}
+// out: [1,"x",[null]]
+// out: 75025
+// out: 20000
+// out: 19999

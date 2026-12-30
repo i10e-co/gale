@@ -1,0 +1,23 @@
+import { print } from "std/io"
+
+// `inout` lets the function change the caller's array.
+function addTax(inout prices: float[], rate: float): void {
+  for (let i = 0; i < prices.length; i++) prices[i] *= 1 + rate
+}
+
+export function main(): void {
+  // The arrays have independent values. The first write may copy shared storage.
+  const a = [1, 2, 3]
+  let b = a
+  b.push(4)
+  print(a) // [1, 2, 3]
+  print(b) // [1, 2, 3, 4]
+
+  // The caller writes `&` to show that the value can change.
+  let prices = [10.0, 20.0]
+  addTax(&prices, 0.2)
+  print(prices) // [12, 24]
+
+  // The checker rejects changes to an array during a for-of loop over it:
+  // for (const price of prices) prices.push(price)
+}

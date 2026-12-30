@@ -1,0 +1,8 @@
+// panic: the handle refers to an item that was removed from the pool
+import { Pool } from "std/pool"
+export function main(): void {
+  let p = new Pool<int>()
+  const h = p.add(1)
+  p.remove(h)
+  p[h] = 2
+}

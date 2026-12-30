@@ -1,0 +1,6 @@
+// panic: index 9223372036854775807 is out of range for length 2
+export function main(): void {
+  let data: u64[2] = [1, 2]
+  // Folding the byte offset must not overflow the compiler before this traps.
+  data[9223372036854775807] = 3
+}

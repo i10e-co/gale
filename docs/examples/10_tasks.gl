@@ -1,0 +1,25 @@
+import { print } from "std/io"
+import { spawn, Channel, Mutex } from "std/task"
+import { Shared } from "std/shared"
+
+function work(n: int): int {
+  return n * n
+}
+
+export function main(): void {
+  // Values are copied or moved into each task, so tasks cannot race.
+  const results = new Channel<int>()
+  for (let i = 0; i < 4; i++) {
+    const sender = results.sender()
+    spawn(() => sender.send(work(i)))
+  }
+
+  let total = 0
+  for (let n = 0; n < 4; n++) total += results.receive()
+  print(`total: ${total}`)
+
+  // Data that tasks share must sit behind a Mutex.
+  const counter = Shared.of(new Mutex(0))
+  const mine = counter.clone()
+  spawn(() => mine.lock((inout c) => { c += 1 }))
+}

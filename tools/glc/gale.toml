@@ -1,0 +1,8 @@
+[package]
+name = "glc"
+version = "0.1.0"
+kind = "bin"
+entry = "src/main.gl"
+
+[tasks]
+integration = ["python3", "tests/cli.py"]

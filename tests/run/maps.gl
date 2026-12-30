@@ -1,0 +1,43 @@
+import { print } from "std/io"
+
+export function main(): void {
+  let ages = new Map<string, int>()
+  ages.set("ada", 36)
+  ages.set("alan", 41)
+  ages.set("ada", 37)
+  print(ages.get("ada"))
+  print(ages.get("bob"))
+  print(ages.has("alan"))
+  print(ages.size())
+  print(ages.remove("alan"))
+  print(ages.remove("alan"))
+  print(ages.keys())
+
+  let squares = new Map<int, int>()
+  for (let i = 0; i < 1000; i++) squares.set(i, i * i)
+  for (let i = 0; i < 1000; i += 2) squares.remove(i)
+  print(squares.size())
+  print(squares.get(999))
+  print(squares.get(998))
+  let sum = 0
+  for (const k of squares.keys()) sum += squares.get(k) ?? 0
+  print(sum)
+
+  let counts = new Map<string, int>()
+  for (const w of "the cat the dog the end".split(" ")) {
+    counts.set(w, (counts.get(w) ?? 0) + 1)
+  }
+  print(counts.get("the"))
+}
+// out: 37
+// out: null
+// out: true
+// out: 2
+// out: true
+// out: false
+// out: ["ada"]
+// out: 500
+// out: 998001
+// out: null
+// out: 166666500
+// out: 3

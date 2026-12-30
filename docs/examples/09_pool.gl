@@ -1,0 +1,20 @@
+import { print } from "std/io"
+import { Pool, Handle } from "std/pool"
+
+// Trees and graphs store handles, not references.
+type Node = {
+  value: int
+  children: Handle<Node>[]
+}
+
+export function main(): void {
+  let tree = new Pool<Node>()
+  const root = tree.add({ value: 1, children: [] })
+  const child = tree.add({ value: 2, children: [] })
+  tree[root].children.push(child)
+
+  tree.remove(child)
+  // tree[child] now stops the program with a clear error, not a crash.
+  // tree.get(child) returns Node | null instead:
+  if (tree.get(child) == null) print("child was removed")
+}

@@ -1,0 +1,48 @@
+import { Child, ChildError, childOptions, spawnChild } from "std/command"
+import { cancellationToken, cancel, spawn, Channel } from "std/task"
+
+function drain(p: Child): string throws ChildError {
+  let data = ""
+  while (true) {
+    const part = try p.readCancellable(4096, 3000, cancellationToken())
+    if (part == null) return data
+    data += part
+  }
+}
+
+export function main(): void throws ChildError {
+  let options = childOptions("/bin/sh", ["-c", "test ! -t 0 && test ! -t 1 || exit 42; printf '%s:%s:' \"$TERM\" \"$PWD\"; /bin/cat; exit 7"])
+  options.cwd = "/"
+  options.clean = true
+  options.env = ["TERM=test"]
+  const p = try spawnChild(options)
+  assert(p.pid() > 0)
+  try p.writeAll("a\0b\r\n")
+  try p.closeInput()
+  try p.closeInput()
+  assert((try drain(p)) == "test:/:a\0b\r\n")
+  assert((try p.wait()).code == 7)
+  p.close()
+  const c = try spawnChild(childOptions("/bin/cat", []))
+  const stop = cancellationToken()
+  cancel(stop)
+  assert((catch (c.readCancellable(8, 500, stop)) { e => e.kind }) == "cancelled")
+  assert((catch (c.readCancellable(8, 20, cancellationToken())) { e => e.kind }) == "timeout")
+  const done = new Channel<string>()
+  spawn(() => {
+    const text = catch (drain(c)) { e => e.kind }
+    done.send(text)
+  })
+  const payload = "abc\0".repeat(131072)
+  try c.writeAllCancellable(payload, 5000, cancellationToken())
+  try c.closeInput()
+  assert(done.receive() == payload)
+  assert((try c.wait()).code == 0)
+  c.close()
+  const dead = try spawnChild(childOptions("/bin/sh", ["-c", "exit 0"]))
+  assert((try dead.wait()).code == 0)
+  let failed = false
+  catch (dead.writeAll("after exit")) { e => { failed = true } }
+  assert(failed)
+  dead.close()
+}

@@ -1,0 +1,79 @@
+// Layout queries and bitCast are safe. Everything else in this module must
+// be called directly inside unsafe { ... }, including the integer wrappers.
+export extern "intrinsic" {
+  // Size (including tail padding) and required alignment, in bytes.
+  function sizeOf<T>(): int
+  function alignOf<T>(): int
+  // Native structs have declaration order and natural C padding:
+  // type Header = extern "C" { tag: u8, ids: u32[4] }
+  // T[N] holds N elements inline; a native layout is limited to 65536 bytes.
+  // Use numbers, bool, raw pointers, other native structs and inline arrays.
+  // Use an exact array literal, or zeroed<T>() for a native struct or array.
+  // This initializes fields (raw pointers become null). Padding bytes are not
+  // guaranteed; use explicit byte fields for any padding sent over a wire.
+  // Pass native aggregates across the C boundary by pointer, not by value.
+  function zeroed<T>(): T
+  // Reinterpret the bits of equal-width integer or floating-point types.
+  function bitCast<From, To>(value: From): To
+
+  // Raw addresses carry neither ownership nor lifetime information. Keep the
+  // backing allocation alive, aligned and unaliased for writes. Do not resize
+  // an array while using a pointer into it. offset counts elements, not bytes.
+  function pointer<T>(addr: int): *T
+  function address<T>(p: *T): int
+  function offset<T>(p: *T, n: int): *T
+  function addressOf<T>(inout value: T): *T
+  // load copies an initialized T. store initializes storage with an owned
+  // copy; it does not drop the previous contents. Prefer plain data here.
+  function load<T>(p: *T): T
+  function store<T>(p: *T, value: T): void
+
+  // A distinct, zero-initialized, aligned word per source call site, shared
+  // by all calls and threads. Atomic operations require 8-byte alignment and
+  // are sequentially consistent. Add and strong CAS return the previous word.
+  function staticWord(): int
+  function atomicLoad(p: int): int
+  function atomicStore(p: int, value: int): void
+  function atomicAdd(p: int, delta: int): int
+  function atomicCAS(p: int, expected: int, value: int): int
+
+  // A named non-generic Gale function's native entry point, not a closure.
+  // Takes 0..8 word (64-bit integer or pointer) values and returns a word,
+  // i32 or void. Only pass (arg: int) => void callbacks to invoke.
+  function functionAddress<T>(f: T): int
+  function invoke(callback: int, arg: int): void
+
+  // Borrow the UTF-8 data, not the header. Keep s alive and never write to it.
+  // Use the string data intrinsic directly: a bootstrap build has no prelude
+  // and therefore no string.ptr() method.
+  function bytesAddress(s: string): int
+}
+
+export function loadInt(p: int): int {
+  unsafe {
+    const word: *int = pointer(p)
+    return load(word)
+  }
+}
+
+export function storeInt(p: int, v: int): void {
+  unsafe {
+    const word: *int = pointer(p)
+    store(word, v)
+  }
+}
+
+export function loadByte(p: int): int {
+  unsafe {
+    const byte: *u8 = pointer(p)
+    return int(load(byte))
+  }
+}
+
+// Write the low eight bits.
+export function storeByte(p: int, v: int): void {
+  unsafe {
+    const byte: *u8 = pointer(p)
+    store(byte, u8(v & 255))
+  }
+}

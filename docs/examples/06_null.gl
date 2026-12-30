@@ -1,0 +1,16 @@
+import { print } from "std/io"
+
+type User = { id: int, name: string }
+
+function find(users: User[], id: int): User | null {
+  for (const u of users) if (u.id == id) return u
+  return null
+}
+
+export function main(): void {
+  const users: User[] = [{ id: 7, name: "Ada" }]
+  const u = find(users, 7)
+  // print(u.name)              // type error: u can be null
+  if (u != null) print(u.name) // OK: u is narrowed to User
+  print(u?.name ?? "none") // OK
+}

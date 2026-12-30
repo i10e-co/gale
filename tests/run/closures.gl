@@ -1,0 +1,47 @@
+import { print } from "std/io"
+
+function makeCounter(start: int): (step: int) => int {
+  return (step) => start + step
+}
+
+function apply(f: (x: int) => int, v: int): int {
+  return f(v)
+}
+
+function twice<T>(f: (x: T) => T, v: T): T {
+  return f(f(v))
+}
+
+function double(x: int): int {
+  return x * 2
+}
+
+function compose(f: (x: int) => int, g: (x: int) => int): (x: int) => int {
+  return (x) => g(f(x))
+}
+
+export function main(): void {
+  const add10 = makeCounter(10)
+  print(add10(5))
+  print(apply(double, 21))
+  print(twice((s: string) => s + "!", "hi"))
+  print(twice(double, 3))
+  const ops: ((x: int) => int)[] = [double, (x) => x + 1, compose(double, (x) => x - 1)]
+  print(ops.map((f) => f(10)))
+  const prefix = "item"
+  const names = [1, 2].map((i) => `${prefix}${i}`)
+  print(names)
+  let total = 0
+  for (const f of ops) total += f(1)
+  print(total)
+  const nested = (a: int) => (b: int) => a * b
+  print(nested(6)(7))
+}
+// out: 15
+// out: 42
+// out: hi!!
+// out: 12
+// out: [20, 11, 19]
+// out: ["item1", "item2"]
+// out: 5
+// out: 42

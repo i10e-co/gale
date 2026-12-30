@@ -1,0 +1,5 @@
+// error: the value can be `null`, so `name` is not available
+type User = { id: int, name: string }
+function f(u: User | null): string {
+  return u.name
+}

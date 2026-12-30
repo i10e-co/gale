@@ -1,0 +1,46 @@
+import { sendCancellable, postTimeout, HttpError, HttpRequest } from "std/http"
+import { listen, localAddress, accept, read, writeAll, NetError, TcpListener } from "std/net"
+import { spawn, cancellationToken, cancel, CancellationToken } from "std/task"
+import { print } from "std/io"
+
+// Hold TLS open after the client hello. No certificates, keys or trust-store
+// changes are needed to exercise cancellation inside a handshake.
+function stallTLS(listener: TcpListener, token: CancellationToken): bool throws NetError {
+  const client = try accept(listener, 5000)
+  const hello = try read(client, 8192)
+  if (hello == null || hello.byteAt(0) != 22) return false
+  cancel(token)
+  while ((try read(client, 8192)) != null) {}
+  return true
+}
+
+function interrupted(req: HttpRequest, token: CancellationToken): bool throws HttpError {
+  try sendCancellable(req, token)
+  return false
+}
+
+function stallBody(listener: TcpListener): bool throws NetError {
+  const client = try accept(listener, 5000)
+  let request = ""
+  while (!request.includes("\r\n\r\n")) {
+    const next = try read(client, 1024)
+    if (next == null) return false
+    request += next
+  }
+  try writeAll(client, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\npart")
+  return (try read(client, 1)) == null
+}
+
+export function main(): void throws NetError {
+  const listener = try listen("127.0.0.1:0")
+  const address = try localAddress(listener)
+  const token = cancellationToken()
+  spawn(() => { assert(catch (stallTLS(listener, token)) { e => false }) })
+  const req: HttpRequest = { method: "GET", url: "https://" + address, headers: [], body: "", timeoutSeconds: 5 }
+  assert(catch (interrupted(req, token)) { e => e.message == "cancelled" })
+  spawn(() => { assert(catch (stallBody(listener)) { e => false }) })
+  const timed = postTimeout("http://" + address, "", [], 1)
+  assert(timed.status == 0 && timed.body != "" && timed.body != "part")
+  print("ok")
+}
+// out: ok

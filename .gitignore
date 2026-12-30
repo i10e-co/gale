@@ -1,0 +1,14 @@
+/target
+/editors/vscode/node_modules
+/editors/vscode/out
+/editors/vscode/server
+/editors/vscode/LICENSE
+*.vsix
+/editors/tree-sitter/node_modules
+/editors/tree-sitter/build
+/editors/zed/target
+/editors/zed/grammars
+/editors/zed/extension.wasm
+/runtime/target/
+.gale/
+__pycache__/

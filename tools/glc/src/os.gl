@@ -1,0 +1,174 @@
+// POSIX operations that are not exposed by std/fs and std/process. In
+// particular, std/command captures and truncates output, closes stdin and
+// imposes a timeout. Builds, tests and interactive programs must not do that.
+import { fromBytes, toBytes } from "std/bytes"
+import { mkdirs, readDir } from "std/fs"
+import { env } from "std/process"
+import { join } from "std/path"
+
+extern "C" {
+  function realpath(path: *u8, buffer: usize): usize
+  function free(p: usize): void
+  function strlen(p: usize): usize
+  function memcpy(dst: *u8, src: usize, len: usize): usize
+  function readlink(path: *u8, buffer: *u8, len: usize): int
+  function access(path: *u8, mode: i32): i32
+  function fopen(path: *u8, mode: *u8): usize
+  function fwrite(data: *u8, size: usize, count: usize, stream: usize): usize
+  function fclose(stream: usize): i32
+  function mkdtemp(template: *u8): usize
+  function rename(src: *u8, dst: *u8): i32
+  function link(src: *u8, dst: *u8): i32
+  function unlink(path: *u8): i32
+  function rmdir(path: *u8): i32
+  function setenv(key: *u8, value: *u8, overwrite: i32): i32
+  function strchr(s: *u8, c: i32): *u8
+  function execv(path: *u8, argv: **u8): i32
+  function fork(): i32
+  function chdir(path: *u8): i32
+  function open(path: *u8, flags: i32): i32
+  function dup2(src: i32, dst: i32): i32
+  function close(fd: i32): i32
+  function _exit(code: i32): void
+  function waitpid(pid: i32, status: *i32, flags: i32): i32
+}
+
+function cString(address: usize): string {
+  if (address == 0) return ""
+  unsafe {
+    const size = strlen(address)
+    let bytes: u8[] = []
+    for (let i = 0; i < int(size); i++) bytes.push(0)
+    if (size > 0) memcpy(bytes.ptr(), address, size)
+    return fromBytes(bytes)
+  }
+}
+
+export function canonical(path: string): string throws string {
+  if (path.includes("\0")) throw "NUL in path"
+  const name = path + "\0"
+  unsafe {
+    const address = realpath(name.ptr(), 0)
+    if (address == 0) throw path + ": cannot resolve path"
+    const result = cString(address)
+    free(address)
+    return result
+  }
+}
+
+export function exists(path: string): bool {
+  const name = path + "\0"
+  unsafe { return access(name.ptr(), 0) == 0 }
+}
+
+export function symlink(path: string): bool {
+  const name = path + "\0"
+  const byte: u8[] = [0]
+  unsafe { return readlink(name.ptr(), byte.ptr(), 1) >= 0 }
+}
+
+export function ensureDir(path: string): void throws string {
+  const error = mkdirs(path)
+  if (error != "") throw path + ": " + error
+}
+
+// C11 "x" uses exclusive creation, including when the final component is a
+// dangling symlink. A preflight check alone would race another initializer.
+export function createNew(path: string, data: string): void throws string {
+  const name = path + "\0"
+  unsafe {
+    const file = fopen(name.ptr(), "wx\0".ptr())
+    if (file == 0) throw "cannot create " + path + "; refusing to overwrite"
+    const written = fwrite(data.ptr(), 1, usize(data.length), file)
+    const status = fclose(file)
+    if (int(written) != data.length || status != 0) throw path + ": write failed"
+  }
+}
+
+export function tempDir(dir: string): string throws string {
+  const template = toBytes(join(dir, ".gale-XXXXXX\0"))
+  unsafe {
+    if (mkdtemp(template.ptr()) == 0) throw dir + ": cannot create temporary directory"
+  }
+  return fromBytes(template.slice(0, template.length - 1))
+}
+
+// Only remove files from our own private compiler output directory. Never
+// recurse through links, including on a failed build.
+export function discard(dir: string): void {
+  const path = dir + "\0"
+  if (!symlink(dir)) {
+    for (const name of readDir(dir).names) {
+      const file = join(dir, name) + "\0"
+      unsafe { unlink(file.ptr()) }
+    }
+    unsafe { rmdir(path.ptr()) }
+  }
+}
+
+// An install must not replace an unrelated executable, even if another
+// process creates the destination while galec is running. A hard link to
+// the staged file publishes atomically and fails on any existing name.
+export function publish(src: string, dst: string, replace: bool): bool {
+  const fromPath = src + "\0"
+  const toPath = dst + "\0"
+  unsafe {
+    if (replace) return rename(fromPath.ptr(), toPath.ptr()) == 0
+    return link(fromPath.ptr(), toPath.ptr()) == 0
+  }
+}
+
+export function setGlc(path: string): void throws string {
+  const value = path + "\0"
+  unsafe {
+    if (setenv("GLC\0".ptr(), value.ptr(), 1) != 0) throw "cannot set GLC"
+  }
+}
+
+// Keep the terminated strings alive for the whole call. Use execv, not
+// execvp: even a file without a shebang must never trigger a shell fallback.
+// For run and task replace this process, preserving signals and exit codes.
+export function execute(argv: string[], dir: string, replace: bool, quiet: bool): int throws string {
+  if (argv.length == 0 || argv[0] == "") throw "empty command"
+  let words: string[] = []
+  for (const arg of argv) {
+    if (arg.includes("\0")) throw "NUL in argument"
+    words.push(arg + "\0")
+  }
+  const directory = dir + "\0"
+  unsafe {
+    let pointers: (*u8)[] = []
+    for (const word of words) pointers.push(word.ptr())
+    // strchr on an empty string yields the null pointer terminating argv.
+    pointers.push(strchr("\0".ptr(), 1))
+    if (replace) {
+      if (dir != "" && chdir(directory.ptr()) != 0) throw dir + ": cannot change directory"
+      if (argv[0].includes("/")) execv(words[0].ptr(), pointers.ptr())
+      else {
+        for (const folder of (env("PATH") ?? "/usr/bin:/bin").split(":")) {
+          const file = join(folder == "" ? "." : folder, words[0])
+          execv(file.ptr(), pointers.ptr())
+        }
+      }
+      throw argv[0] + ": cannot execute"
+    }
+    const file = words[0]
+    if (access(file.ptr(), 1) != 0) throw argv[0] + ": cannot execute"
+    const pid = fork()
+    if (pid < 0) throw "cannot fork"
+    if (pid == 0) {
+      if (dir != "" && chdir(directory.ptr()) != 0) _exit(126)
+      if (quiet) {
+        // Suppress galec's success banner, never its diagnostics.
+        const fd = open("/dev/null\0".ptr(), 1)
+        if (fd < 0 || dup2(fd, 1) < 0) _exit(126)
+        if (fd != 1) close(fd)
+      }
+      execv(file.ptr(), pointers.ptr())
+      _exit(126)
+    }
+    const status: i32[] = [0]
+    if (waitpid(pid, status.ptr(), 0) != pid) throw "cannot wait for " + argv[0]
+    return int(status[0])
+  }
+}

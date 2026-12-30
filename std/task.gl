@@ -1,0 +1,56 @@
+// Tasks that run at the same time, and the tools they use to share data.
+import { sleepMs } from "std/time"
+
+export function sleep(ms: int): void { sleepMs(ms) }
+
+// Copies share a one-way flag. A fresh operation needs a fresh token.
+export extern "C" {
+  type CancellationToken
+}
+extern "C" {
+  function gale_cancel_new(): CancellationToken
+  function gale_cancel_request(token: CancellationToken): void
+  function gale_cancel_requested(token: CancellationToken): int
+}
+export function cancellationToken(): CancellationToken {
+  unsafe { return gale_cancel_new() }
+}
+export function cancel(token: CancellationToken): void {
+  unsafe { gale_cancel_request(token) }
+}
+export function isCancelled(token: CancellationToken): bool {
+  unsafe { return gale_cancel_requested(token) != 0 }
+}
+
+export extern "intrinsic" {
+  // A queue that tasks use to send values to each other. Copies of a
+  // channel refer to the same queue.
+  type Channel<T>
+  // A value that one task at a time can change. Copies of a mutex refer
+  // to the same value.
+  type Mutex<T>
+
+  // Starts a task on a new thread. The task gets copies of the values it uses.
+  // The program waits for all tasks before it exits.
+  function spawn(task: () => void): void
+
+  impl<T> Channel<T> {
+    constructor(): Channel<T>
+    send(self, value: T): void
+    // Waits for the next value.
+    receive(self): T
+    // Returns the next value, or null if there is none yet.
+    tryReceive(self): T | null
+  }
+
+  impl<T> Mutex<T> {
+    constructor(value: T): Mutex<T>
+    // Runs `f` with access to the value. Other tasks wait until `f` returns.
+    lock<R>(self, f: (inout value: T) => R): R
+  }
+}
+
+impl<T> Channel<T> {
+  // A copy of the handle for another task, not a copy of the queue.
+  function sender(self): Channel<T> { return self }
+}

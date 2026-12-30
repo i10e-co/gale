@@ -1,0 +1,35 @@
+// Darwin LP64. Reading errno must remain async-signal-safe after fork.
+import { address, addressOf, bytesAddress, load, store } from "std/memory"
+extern "C" {
+  function __error(): *i32
+  function malloc_size(p: int): int
+}
+export function gale_darwin(): bool { return true }
+export function gale_errno(): int { unsafe { return int(load(__error())) } }
+export function gale_clear_errno(): void { unsafe { store(__error(), i32(0)) } }
+export function gale_capacity(p: int, size: int): int { unsafe { return malloc_size(p) } }
+
+extern "C" {
+  function sysctlbyname(name: int, out: int, length: int, data: int, size: int): i32
+  function close(fd: i32): i32
+}
+
+// Read the system ceiling before fork, not the soft limit (which the host
+// could have lowered below its highest open descriptor).
+export function gale_fd_ceiling(): int {
+  unsafe {
+    let count: i32 = 0
+    let length = 4
+    if (sysctlbyname(bytesAddress("kern.maxfilesperproc"), address(addressOf(&count)), address(addressOf(&length)), 0, 0) != 0) return -1
+    return int(count)
+  }
+}
+
+export function gale_close_extra(limit: int): bool {
+  unsafe {
+    for (let fd = 4; fd < limit; fd++) {
+      if (close(i32(fd)) < 0 && gale_errno() != 9) return false
+    }
+  }
+  return true
+}

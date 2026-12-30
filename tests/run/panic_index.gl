@@ -1,0 +1,7 @@
+// panic: index 5 is out of range for length 3
+import { print } from "std/io"
+export function main(): void {
+  const xs = [1, 2, 3]
+  const i = 5
+  print(xs[i])
+}

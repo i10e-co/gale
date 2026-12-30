@@ -1,0 +1,137 @@
+// Blocking, numeric-address TCP. The last reference closes the socket.
+import { CancellationToken } from "std/task"
+
+export extern "C" {
+  type TcpListener
+  type TcpStream
+}
+
+extern "C" {
+  function gale_tcp_bind(address: string): TcpListener
+  function gale_tcp_local_stream(stream: TcpStream): string
+  function gale_tcp_local(listener: TcpListener): string
+  function gale_tcp_connect(address: string, ms: int): TcpStream
+  function gale_tcp_accept_with_timeout(listener: TcpListener, ms: int, ioMs: int): TcpStream
+  function gale_tcp_disconnected(stream: TcpStream): int
+  function gale_tcp_status(stream: TcpStream): string
+  function gale_tcp_read_timeout(stream: TcpStream, limit: int, ms: int): string
+  function gale_tcp_read_cancellable(stream: TcpStream, limit: int, ms: int, token: CancellationToken): string
+  function gale_tcp_write_timeout(stream: TcpStream, data: string, finish: int, ms: int): string
+  function gale_tcp_write_cancellable(stream: TcpStream, data: string, ms: int, token: CancellationToken): string
+  function gale_tcp_write(stream: TcpStream, data: string, finish: int): string
+}
+
+export type NetError = { operation: string, message: string, timedOut: bool }
+
+function check(operation: string, raw: string): void throws NetError {
+  if (raw != "" && !raw.startsWith("+")) {
+    throw { operation, message: raw.slice(1, raw.length), timedOut: raw.startsWith("T") }
+  }
+}
+
+function timeout(ms: int): void throws NetError {
+  if (ms <= 0 || ms > 2147483647) {
+    throw { operation: "timeout", message: "expected 1 to 2147483647 milliseconds", timedOut: false }
+  }
+}
+
+export function listen(address: string): TcpListener throws NetError {
+  unsafe {
+    const listener = gale_tcp_bind(address)
+    try check("listen", gale_tcp_local(listener))
+    return listener
+  }
+}
+
+export function localAddress(listener: TcpListener): string throws NetError {
+  unsafe {
+    const raw = gale_tcp_local(listener)
+    try check("localAddress", raw)
+    return raw.slice(1, raw.length)
+  }
+}
+
+export function connect(address: string, timeoutMs: int): TcpStream throws NetError {
+  try timeout(timeoutMs)
+  unsafe {
+    const stream = gale_tcp_connect(address, timeoutMs)
+    try check("connect", gale_tcp_status(stream))
+    return stream
+  }
+}
+
+export function accept(listener: TcpListener, timeoutMs: int): TcpStream throws NetError {
+  return try acceptWithTimeout(listener, timeoutMs, timeoutMs)
+}
+
+// Poll for shutdown independently of the accepted socket's IO timeout.
+export function acceptWithTimeout(listener: TcpListener, waitMs: int, ioMs: int): TcpStream throws NetError {
+  try timeout(waitMs)
+  try timeout(ioMs)
+  unsafe {
+    const stream = gale_tcp_accept_with_timeout(listener, waitMs, ioMs)
+    try check("accept", gale_tcp_status(stream))
+    return stream
+  }
+}
+
+// A short read is data, not EOF. Only an orderly peer shutdown returns null.
+export function read(stream: TcpStream, limit: int): string | null throws NetError {
+  return try readFor(stream, limit, 0, null)
+}
+
+export function readTimeout(stream: TcpStream, limit: int, timeoutMs: int): string | null throws NetError {
+  try timeout(timeoutMs)
+  return try readFor(stream, limit, timeoutMs, null)
+}
+
+export function readCancellable(stream: TcpStream, limit: int, timeoutMs: int, stop: CancellationToken): string | null throws NetError {
+  try timeout(timeoutMs)
+  return try readFor(stream, limit, timeoutMs, stop)
+}
+
+function readFor(stream: TcpStream, limit: int, ms: int, stop: CancellationToken | null): string | null throws NetError {
+  if (limit <= 0 || limit > 16777216) {
+    throw { operation: "read", message: "expected 1 to 16777216 bytes", timedOut: false }
+  }
+  unsafe {
+    const raw = stop == null ? gale_tcp_read_timeout(stream, limit, ms) : gale_tcp_read_cancellable(stream, limit, ms, stop)
+    if (raw == "") return null
+    try check("read", raw)
+    return raw.slice(1, raw.length)
+  }
+}
+
+export function writeAll(stream: TcpStream, data: string): void throws NetError {
+  unsafe { try check("write", gale_tcp_write(stream, data, 0)) }
+}
+
+export function writeAllTimeout(stream: TcpStream, data: string, timeoutMs: int): void throws NetError {
+  try timeout(timeoutMs)
+  unsafe { try check("write", gale_tcp_write_timeout(stream, data, 0, timeoutMs)) }
+}
+
+// Cancellation, like timeout, may follow a partial write. Never replay data.
+export function writeAllCancellable(stream: TcpStream, data: string, timeoutMs: int, stop: CancellationToken): void throws NetError {
+  try timeout(timeoutMs)
+  unsafe { try check("write", gale_tcp_write_cancellable(stream, data, timeoutMs, stop)) }
+}
+
+// Half-close the shared write side. The read side can still receive a reply.
+export function finish(stream: TcpStream): void throws NetError {
+  unsafe { try check("finish", gale_tcp_write(stream, "", 1)) }
+}
+
+// True when a non-blocking peek observes EOF (including a peer write
+// half-close) or a socket error. A false result does not promise liveness.
+export function disconnected(stream: TcpStream): bool {
+  unsafe { return gale_tcp_disconnected(stream) != 0 }
+}
+
+export function localEndpoint(stream: TcpStream): string throws NetError {
+  unsafe {
+    const raw = gale_tcp_local_stream(stream)
+    try check("localEndpoint", raw)
+    return raw.slice(1, raw.length)
+  }
+}

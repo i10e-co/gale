@@ -1,0 +1,105 @@
+import { Pty, PtyOptions, PtyError, ptyOptions, spawnPty } from "std/pty"
+import { fromByte, fromBytes, toBytes } from "std/bytes"
+import { cancellationToken } from "std/task"
+import { env } from "std/process"
+
+function launch(options: PtyOptions): string throws PtyError {
+  const p = try spawnPty(options)
+  p.close()
+  return "unexpected"
+}
+function rejected(options: PtyOptions, kind: string): void {
+  assert((catch (launch(options)) { e => e.kind }) == kind)
+}
+function drain(p: Pty): string throws PtyError {
+  let data = ""
+  while (true) {
+    const part = try p.readCancellable(100, 5000, cancellationToken())
+    if (part == null) return data
+    data += part
+  }
+}
+function shell(command: string): Pty throws PtyError {
+  return try spawnPty(ptyOptions("/bin/sh", ["-c", command]))
+}
+export function main(): void throws PtyError {
+  rejected(ptyOptions("sh", []), "invalid")
+  rejected(ptyOptions("/bin/sh", ["bad\0arg"]), "invalid")
+  rejected(ptyOptions("/bin/sh", ["x".repeat(131072)]), "invalid")
+  rejected(ptyOptions("/bin/sh\0", []), "invalid")
+  rejected(ptyOptions("/nonexistent/gale", []), "os")
+  rejected(ptyOptions("/", []), "os")
+  let bad = ptyOptions("/bin/sh", [])
+  bad.cwd = "/nonexistent/gale"
+  rejected(bad, "os")
+  bad.cwd = ""
+  bad.cols = 0
+  rejected(bad, "invalid")
+  bad.cols = 65536
+  rejected(bad, "invalid")
+  bad.cols = 80
+  for (const entry of ["", "=x", "TERM=x", "A=x\0", "x".repeat(131072)]) {
+    bad.env = [entry]
+    rejected(bad, "invalid")
+  }
+  const before = env("HOME")
+  let config = ptyOptions("/bin/sh", ["-c", "test -t 0 && test -t 1 && test -t 2 && test -t 3 3<>/dev/tty || exit 42; pwd; printf '%s:%s:%s:%s:%s:%s' \"$TERM\" \"$HOME\" \"$A\" \"$1\" \"$2\" \"$3\" >&2; exit 127", "sh", "a b", "", "$(false);"])
+  config.cwd = "/"
+  config.env = ["HOME", "A=b=c"]
+  const p = try spawnPty(config)
+  assert(p.pid() > 1)
+  assert((try drain(p)) == "/\r\nxterm-256color::b=c:a b::$(false);")
+  assert((try p.wait()).code == 127)
+  assert((try p.read(1)) == null)
+  assert((try p.poll()) != null)
+  p.close()
+  p.close()
+  assert((try p.wait()).code == 127)
+  assert(env("HOME") == before)
+  config.clean = true
+  config.term = "dumb"
+  config.env = ["A=b=c"]
+  assert((try drain(try spawnPty(config))) == "/\r\ndumb::b=c:a b::$(false);")
+
+  const tail = try shell("printf last; exit 7")
+  // Some kernels don't finish closing the slave until the master drains.
+  assert((try drain(tail)) == "last")
+  assert((try tail.wait()).code == 7)
+  const tty = try shell("stty -echo; trap 'stty size; exit 0' WINCH; printf R; while :; do :; done")
+  assert((try tty.read(1)) == "R")
+  assert((try tty.size()).cols == 80)
+  try tty.resize(123, 37)
+  assert((try tty.size()).rows == 37)
+  assert((try drain(tty)) == "37 123\r\n")
+  assert((try tty.wait()).code == 0)
+
+  const raw = try shell("stty raw -echo; printf R; dd bs=1 count=7 2>/dev/null")
+  assert((try raw.read(1)) == "R")
+  const binary = "\0" + fromByte(255) + fromByte(27) + "[2J" + fromByte(3)
+  assert((try raw.writeBytes(toBytes(binary))) == 7)
+  const first = try raw.readBytes(1)
+  assert(first != null && fromBytes(first) + (try drain(raw)) == binary)
+  assert((try raw.wait()).code == 0)
+
+  const cat = try shell("exec cat")
+  try cat.writeAll("abc\r" + fromByte(4))
+  const echoed = try drain(cat)
+  assert(echoed.startsWith("abc\r\n") && echoed.endsWith("abc\r\n") && echoed.length >= 10)
+  assert((try cat.wait()).code == 0)
+  const victim = try shell("printf R; exec sleep 20")
+  assert((try victim.read(1)) == "R")
+  try victim.signalGroup(15)
+  assert((try victim.wait()).signal == 15)
+  const fg = try shell("printf R; exec sleep 20")
+  assert((try fg.read(1)) == "R")
+  try fg.signalForeground(2)
+  assert((try fg.wait()).signal == 2)
+  const bulk = try shell("dd if=/dev/zero bs=65536 count=32 2>/dev/null")
+  let bytes = 0
+  while (true) {
+    const chunk = try bulk.readCancellable(16384, 5000, cancellationToken())
+    if (chunk == null) break
+    bytes += chunk.length
+  }
+  assert(bytes == 2097152 && (try bulk.wait()).code == 0)
+}

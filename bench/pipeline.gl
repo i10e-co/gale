@@ -1,0 +1,12 @@
+// Closures with map, filter and reduce.
+import { print } from "std/io"
+
+export function main(): void {
+  const xs = range(0, 100000)
+  let total = 0
+  for (let r = 0; r < 100; r++) {
+    const ys = xs.map((x) => x * 3 + r).filter((x) => x % 2 == 0)
+    total += ys.reduce(0, (acc, y) => (acc + y) % 1000000007)
+  }
+  print(total)
+}

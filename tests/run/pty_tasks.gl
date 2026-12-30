@@ -1,0 +1,100 @@
+import { Pty, PtyError, spawnPty, ptyOptions } from "std/pty"
+import { spawn, sleep, cancellationToken, cancel, CancellationToken, Channel } from "std/task"
+import { fromByte } from "std/bytes"
+
+function reader(p: Pty, token: CancellationToken): string throws PtyError {
+  return (try p.readCancellable(100, 3000, token)) ?? "EOF"
+}
+function writer(p: Pty, token: CancellationToken): int throws PtyError {
+  try p.writeAllCancellable("x".repeat(4194304), 3000, token)
+  return -1
+}
+function waiter(p: Pty, token: CancellationToken, ms: int): string throws PtyError {
+  const status = try p.waitCancellable(ms, token)
+  return `${status.signal ?? 0}`
+}
+function until(p: Pty, marker: string): void throws PtyError {
+  let text = ""
+  while (!text.includes(marker)) {
+    const bytes = try p.readCancellable(4096, 3000, cancellationToken())
+    if (bytes == null) panic(text)
+    text += bytes
+  }
+}
+function machine(): Pty throws PtyError {
+  const p = try spawnPty(ptyOptions("/bin/sh", ["-c", "stty raw -echo; printf R; exec sleep 20"]))
+  try until(p, "R")
+  return p
+}
+function deadline(p: Pty, write: bool): bool throws PtyError {
+  if (write) try p.writeAllCancellable("x".repeat(1048576), 40, cancellationToken())
+  else try p.readCancellable(10, 40, cancellationToken())
+  return false
+}
+function jobControl(): void throws PtyError {
+  let options = ptyOptions("/bin/sh", ["-i"])
+  options.env = ["PS1=PROMPT>", "ENV"]
+  const p = try spawnPty(options)
+  try until(p, "PROMPT>")
+  try p.writeAll("stty -echo\r")
+  try until(p, "PROMPT>")
+  try p.writeAll("sh -c 'printf READY; exec sleep 10'\r")
+  try until(p, "READY")
+  try p.interrupt()
+  try until(p, "PROMPT>")
+  try p.writeAll("sh -c 'printf RUNNING; exec sleep 10'\r")
+  try until(p, "RUNNING")
+  try p.writeAll(fromByte(26))
+  try until(p, "PROMPT>")
+  try p.writeAll("kill -KILL %1; printf ALIVE\r")
+  try until(p, "ALIVE")
+  assert((try p.poll()) == null)
+  p.close()
+}
+export function main(): void throws PtyError {
+  try jobControl()
+  const a = try machine()
+  const b = try machine()
+  assert(catch (deadline(b, false)) { e => e.kind == "timeout" })
+  assert(catch (deadline(b, true)) { e => e.kind == "timeout" && e.written > 0 })
+  const reads = new Channel<string>()
+  const writes = new Channel<int>()
+  const waits = new Channel<string>()
+  const stop = cancellationToken()
+  const fresh = cancellationToken()
+  spawn(() => { reads.send(catch (reader(a, stop)) { e => e.kind }) })
+  spawn(() => { waits.send(catch (waiter(a, stop, 3000)) { e => e.kind }) })
+  spawn(() => { writes.send(catch (writer(a, stop)) { e => e.kind == "cancelled" ? e.written : -1 }) })
+  sleep(100)
+  try a.resize(110, 33)
+  assert((try a.size()).cols == 110 && (try b.size()).cols == 80)
+  assert((catch (waiter(b, fresh, 20)) { e => e.kind }) == "timeout")
+  cancel(stop)
+  assert(reads.receive() == "cancelled" && waits.receive() == "cancelled" && writes.receive() > 0)
+  assert((try a.poll()) == null)
+  spawn(() => { reads.send(catch (reader(a, fresh)) { e => e.kind }) })
+  spawn(() => { waits.send(catch (waiter(a, fresh, 3000)) { e => e.kind }) })
+  spawn(() => { writes.send(catch (writer(a, fresh)) { e => e.kind == "closed" ? 1 : -1 }) })
+  sleep(50)
+  a.close()
+  assert(reads.receive() == "closed" && writes.receive() == 1 && waits.receive() == "9")
+  assert((try a.wait()).signal == 9)
+  assert((catch (reader(a, fresh)) { e => e.kind }) == "closed")
+  try b.signal(15)
+  assert((try b.wait()).signal == 15)
+  b.close()
+  const graceful = try machine()
+  assert((try graceful.closeGracefully(500)).signal == 15)
+  const stubborn = try spawnPty(ptyOptions("/bin/sh", ["-c", "trap '' TERM; printf R; exec sleep 10"]))
+  try until(stubborn, "R")
+  assert((try stubborn.closeGracefully(50)).signal == 9)
+  const parallel = new Channel<bool>()
+  for (let i = 0; i < 4; i++) {
+    spawn(() => {
+      const child = catch (machine()) { e => panic(e.message) }
+      child.close()
+      parallel.send(true)
+    })
+  }
+  for (let i = 0; i < 4; i++) assert(parallel.receive())
+}

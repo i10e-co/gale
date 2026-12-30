@@ -1,0 +1,10 @@
+[workspace]
+resolver = "3"
+# Keep the LLVM crate out of Gust-only builds on Apple silicon.
+exclude = ["toolchain/llvm"]
+members = ["toolchain/syntax", "toolchain/check", "toolchain/native", "toolchain/galec", "toolchain/language-server"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"

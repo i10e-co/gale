@@ -1,0 +1,81 @@
+import { disconnected, listen, localAddress, connect, accept, read, readCancellable, writeAll, writeAllCancellable, writeAllTimeout, finish, NetError, TcpListener, TcpStream } from "std/net"
+import { spawn, Channel, cancellationToken, cancel } from "std/task"
+
+function invalid(addr: string): bool throws NetError {
+  try listen(addr)
+  return false
+}
+
+function waitForData(peer: TcpStream): bool throws NetError {
+  try read(peer, 1)
+  return false
+}
+
+function cancelledRead(peer: TcpStream): bool throws NetError {
+  const stop = cancellationToken()
+  cancel(stop)
+  try readCancellable(peer, 1, 5000, stop)
+  return false
+}
+
+function cancelled(peer: TcpStream): bool throws NetError {
+  const stop = cancellationToken()
+  cancel(stop)
+  try writeAllCancellable(peer, "must not arrive", 5000, stop)
+  return false
+}
+
+function writeAfterFinish(peer: TcpStream): bool throws NetError {
+  try writeAll(peer, "x")
+  return false
+}
+
+function serve(listener: TcpListener): int throws NetError {
+  const peer = try accept(listener, 100)
+  try writeAll(peer, "!")
+  // No finish: the client should see EOF when the last reference is released.
+  return 1
+}
+
+export function main(): void throws NetError {
+  for (const addr of ["localhost:0", "127.1:0", "127.00.0.1:0", "127.0.0.1\0:0", "127.0.0.1:65536",
+    "127.0.0.1:+0", "::1:0", "[::00001]:0", "[::1%eth0]:0", "[::1%4294967296]:0"]) {
+    assert(catch (invalid(addr)) { e =>
+        e.operation == "listen" && !e.timedOut && e.message == "expected IP:port or [IPv6]:port"
+    })
+  }
+
+  const listener = try listen("127.0.0.1:0")
+  const addr = try localAddress(listener)
+  assert(catch (invalid(addr)) { e => e.operation == "listen" && !e.timedOut && e.message != "" })
+  const client = try connect(addr, 3000)
+  const peer = try accept(listener, 50)
+  assert(catch (waitForData(peer)) { e => e.operation == "read" && e.timedOut && e.message != "" })
+  assert(!disconnected(client))
+  assert(catch (cancelled(peer)) { e => e.operation == "write" && !e.timedOut && e.message == "cancelled" })
+  try writeAllTimeout(peer, "!", 1000)
+  assert(catch (cancelledRead(client)) { e => e.operation == "read" && !e.timedOut && e.message == "cancelled" })
+  assert((try readCancellable(client, 1, 5000, cancellationToken())) == "!")
+  const copy = peer
+  try writeAll(copy, "")
+  try finish(copy)
+  assert(catch (writeAfterFinish(peer)) { e => e.operation == "write" && !e.timedOut })
+  assert((try read(client, 1)) == null)
+  assert(disconnected(client))
+  try writeAll(client, "x")
+  assert(!disconnected(peer))
+  assert((try read(peer, 1)) == "x")
+
+  // Two tasks race to accept one connection. The loser must not block if
+  // the winner takes the queued connection after both polls became ready.
+  const second = try connect(addr, 3000)
+  const results = new Channel<int>()
+  for (let i = 0; i < 2; i++) {
+    spawn(() => {
+      results.send(catch (serve(listener)) { e => e.operation == "accept" && e.timedOut ? 0 : -1 })
+    })
+  }
+  assert(results.receive() + results.receive() == 1)
+  assert((try read(second, 1)) == "!")
+  assert((try read(second, 1)) == null)
+}

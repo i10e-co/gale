@@ -1,0 +1,41 @@
+import { run, CommandError } from "std/command"
+import { print } from "std/io"
+import { env } from "std/process"
+
+function attempt(argv: string[], entry: string): string throws CommandError {
+  try run(argv, 10, entry)
+  return ""
+}
+
+function error(argv: string[], entry: string): string {
+  return catch (attempt(argv, entry)) { e => e.message }
+}
+
+export function main(): void throws CommandError {
+  for (const bad of ["missing", "=value", "BAD=one\0two"]) {
+    assert(error(["/bin/echo"], bad) == "[invalid command or environment]")
+  }
+  const before = env("PATH") ?? ""
+  const script = "printf '%s' \"$PATH\"; printf '\\000err' >&2; if read line; then exit 1; fi; exit 124"
+  const merged = try run(["/bin/sh", "-c", script], 5, "PATH=one space=two")
+  assert(merged.output == "one space=two\0err" && merged.code == 124 && !merged.timedOut)
+  assert((env("PATH") ?? "") == before)
+
+  // Wrap the suffix ring more than once, ending partway through a chunk.
+  const text = "prefix-" + "0123456789abcdef".repeat(4063) + "-tail"
+  const all = text + "\n"
+  const clipped = try run(["/bin/echo", text], 5, "")
+  assert(clipped.output == all.slice(0, 15000) + all.slice(-15000, all.length))
+  assert(clipped.omitted == all.length - 30000)
+  assert(error(["/usr/bin/head", "-c", "67108865", "/dev/zero"], "") == "\n[output limit exceeded]")
+
+  const killed = try run(["/bin/sh", "-c", "kill -TERM $$"], 5, "")
+  assert(killed.code == 143 && !killed.interrupted && !killed.timedOut)
+  // Neither an inherited writer nor early EOF should keep the monitor stuck.
+  const leader = try run(["/bin/sh", "-c", "/bin/sleep 5 & printf done"], 2, "")
+  assert(leader.code == 0 && leader.output == "done" && !leader.timedOut)
+  const early = try run(["/bin/sh", "-c", "printf start; exec 1>&- 2>&-; exec /bin/sleep 5"], 1, "")
+  assert(early.timedOut && early.code == 124 && early.output == "start")
+  print("ok")
+}
+// out: ok

@@ -1,0 +1,56 @@
+// Run from a trusted local terminal. Ctrl+] detaches and closes the child.
+import { Pty, PtyError, ptyOptions, spawnPty } from "std/pty"
+import { isInteractive, beginSession, rawMode, endSession, columns, rows, readByte, escape, writeRaw } from "std/terminal"
+import { fromByte } from "std/bytes"
+import { Channel, spawn, cancellationToken } from "std/task"
+import { eprint } from "std/io"
+
+function output(child: Pty): void throws PtyError {
+  while (true) {
+    const chunk = try child.read(8192)
+    if (chunk == null) return
+    writeRaw(chunk)
+  }
+}
+
+function input(child: Pty, done: Channel<bool>): void throws PtyError {
+  let width = 0
+  let height = 0
+  const stop = cancellationToken()
+  while (done.tryReceive() == null) {
+    const w = columns()
+    const h = rows()
+    if (w > 0 && h > 0 && (width != w || height != h)) {
+      try child.resize(w, h)
+      width = w
+      height = h
+    }
+    const byte = readByte(40)
+    if (byte == -1 || byte == 29) return
+    // Including Ctrl+C, Ctrl+D, Ctrl+Z and the bytes of escape sequences.
+    if (byte >= 0) try child.writeAllCancellable(fromByte(byte), 2000, stop)
+  }
+}
+
+function relay(): void throws PtyError {
+  let options = ptyOptions("/bin/sh", ["-i"])
+  if (columns() > 0) options.cols = columns()
+  if (rows() > 0) options.rows = rows()
+  const child = try spawnPty(options)
+  const done = new Channel<bool>()
+  const joined = new Channel<bool>()
+  spawn(() => {
+    catch (output(child)) { e => { if (e.kind != "closed") eprint(e.message) } }
+    done.send(true)
+    joined.send(true)
+  })
+  catch (input(child, done)) { e => eprint(e.message) }
+  child.close()
+  joined.receive()
+}
+
+export function main(): void {
+  if (!isInteractive() || !beginSession(escape() + "[0m" + escape() + "[?25h")) return
+  if (rawMode(true)) catch (relay()) { e => eprint(e.message) }
+  endSession()
+}

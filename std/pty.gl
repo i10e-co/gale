@@ -1,0 +1,246 @@
+// Unix process terminals
+import { CancellationToken, cancellationToken, isCancelled } from "std/task"
+import { fromByte, toBytes } from "std/bytes"
+import { millis, sleepMs } from "std/time"
+import { address, bytesAddress } from "std/memory"
+
+export extern "C" { type Pty }
+export type PtyOptions = {
+  executable: string, args: string[], cwd: string, env: string[], clean: bool,
+  term: string, cols: int, rows: int
+}
+export type PtySize = { cols: int, rows: int }
+export type PtyExit = { code: int | null, signal: int | null }
+export type PtyError = { operation: string, kind: string, message: string, errno: int, written: int }
+
+extern "C" {
+  function gale_pty_start(args: string[], cwd: string, changes: string[], clean: int, size: int): Pty
+  function gale_pty_pid(p: Pty): int
+  function gale_pty_status(p: Pty): int
+  function gale_pty_control(p: Pty, op: int, value: int): int
+  function gale_pty_close(p: Pty): void
+  function gale_pty_io(p: Pty, data: int, count: int, writing: int, ms: int, token: CancellationToken): int
+  function gale_alloc(n: int): int
+  function gale_free(p: int): void
+  function gale_str_new(data: int, length: int): string
+}
+
+export function ptyOptions(executable: string, args: string[]): PtyOptions {
+  return { executable, args, cwd: "", env: [], clean: false, term: "xterm-256color", cols: 80, rows: 24 }
+}
+
+function failure(operation: string, result: int, written: int): PtyError {
+  const errno = result <= -1000 ? -1000 - result : 0
+  let kind = "os"
+  if (result == -1) kind = "closed"
+  if (result == -2) kind = "timeout"
+  if (result == -3) kind = "cancelled"
+  if (result == -4) kind = "busy"
+  if (result == -5) kind = "exited"
+  if (result == -6) kind = "invalid"
+  const why = errno == 0 ? kind : `OS error ${errno}`
+  return { operation, kind, message: `${operation}: ${why}`, errno, written }
+}
+function invalid(operation: string, message: string): PtyError {
+  return { operation, kind: "invalid", message, errno: 0, written: 0 }
+}
+function dimensions(cols: int, rows: int): int throws PtyError {
+  if (cols < 1 || rows < 1 || cols > 65535 || rows > 65535) throw invalid("size", "expected 1..65535 columns and rows")
+  return cols * 65536 + rows
+}
+function validate(text: string): void throws PtyError {
+  if (text.length > 131071 || text.indexOf(fromByte(0)) >= 0) throw invalid("spawn", "oversized or NUL-containing value")
+}
+function timeout(ms: int): void throws PtyError {
+  if (ms < 0 || ms > 2147483647) throw invalid("timeout", "expected 0..2147483647 milliseconds")
+}
+
+export function spawnPty(options: PtyOptions): Pty throws PtyError {
+  const size = try dimensions(options.cols, options.rows)
+  return try start(options, size)
+}
+
+// Shared launch validation and process ownership for std/command.
+export function spawnDuplex(executable: string, args: string[], cwd: string, env: string[], clean: bool): Pty throws PtyError {
+  return try start({ executable, args, cwd, env, clean, term: "", cols: 0, rows: 0 }, 0)
+}
+
+export function finishInput(p: Pty): void throws PtyError {
+  try command(p, "closeInput", 5, 0)
+}
+
+function start(options: PtyOptions, size: int): Pty throws PtyError {
+  if (!options.executable.startsWith("/") || options.executable.length > 4095 ||
+      (options.cwd != "" && !options.cwd.startsWith("/")) || options.cwd.length > 4095) {
+    throw invalid("spawn", "expected absolute paths of at most 4095 bytes")
+  }
+  try validate(options.executable)
+  try validate(options.cwd)
+  try validate(options.term)
+  if (options.args.length > 4095 || options.env.length > 1024 || (size != 0 && options.term.length < 1) || options.term.length > 255) {
+    throw invalid("spawn", "invalid argument count, environment count or TERM length")
+  }
+  let argv = [options.executable]
+  let total = options.executable.length + options.term.length + 7
+  for (const arg of options.args) {
+    try validate(arg)
+    total += arg.length + 1
+    argv.push(arg)
+  }
+  let changes: string[] = []
+  let names: string[] = []
+  if (size != 0) {
+    changes.push("TERM=" + options.term)
+    names.push("TERM")
+  }
+  for (const entry of options.env) {
+    try validate(entry)
+    const split = entry.indexOf("=")
+    const name = split < 0 ? entry : entry.slice(0, split)
+    if (name == "" || names.includes(name)) throw invalid("spawn", "empty, duplicate or reserved environment name")
+    names.push(name)
+    changes.push(entry)
+    total += entry.length + 1
+  }
+  if (total > 1048576) throw invalid("spawn", "arguments and environment exceed 1 MiB")
+  unsafe {
+    const p = gale_pty_start(argv, options.cwd, changes, options.clean ? 1 : 0, size)
+    const result = gale_pty_pid(p)
+    if (result < 0) throw failure("spawn", result, 0)
+    return p
+  }
+}
+
+function command(p: Pty, operation: string, op: int, value: int): int throws PtyError {
+  unsafe {
+    const result = gale_pty_control(p, op, value)
+    if (result < 0) throw failure(operation, result, 0)
+    return result
+  }
+}
+function send(p: Pty, op: int, sig: int): void throws PtyError {
+  if (sig < 1 || sig > 64) throw invalid("signal", "invalid signal number")
+  try command(p, "signal", op, sig)
+}
+
+impl Pty {
+  function pid(self): int { unsafe { return gale_pty_pid(self) } }
+  function close(self): void { unsafe { gale_pty_close(self) } }
+  // Allow an orderly shutdown before force-closing. Keep a reader active
+  // during the grace period if output matters. A timeout is not an error.
+  function closeGracefully(self, graceMs: int): PtyExit throws PtyError {
+    try timeout(graceMs)
+    const end = millis() + graceMs
+    if ((try self.poll()) == null && graceMs > 0) {
+      catch (self.signalGroup(15)) { e => {
+        if (e.kind != "exited" && e.kind != "closed" && e.errno != 3) throw e
+      } }
+      while ((try self.poll()) == null && millis() < end) sleepMs(5)
+    }
+    self.close()
+    return try self.wait()
+  }
+  function size(self): PtySize throws PtyError {
+    const size = try command(self, "size", 0, 0)
+    return { cols: size / 65536, rows: size % 65536 }
+  }
+  function resize(self, cols: int, rows: int): void throws PtyError {
+    try command(self, "resize", 1, try dimensions(cols, rows))
+  }
+  function signal(self, sig: int): void throws PtyError { try send(self, 2, sig) }
+  function signalGroup(self, sig: int): void throws PtyError { try send(self, 3, sig) }
+  function signalForeground(self, sig: int): void throws PtyError { try send(self, 4, sig) }
+  function interrupt(self): void throws PtyError { try self.writeAll(fromByte(3)) }
+  function poll(self): PtyExit | null throws PtyError {
+    let raw = 0
+    unsafe { raw = gale_pty_status(self) }
+    if (raw < 0) throw failure("wait", raw, 0)
+    if (raw == 0) return null
+    const sig = (raw - 1) & 127
+    if (sig == 0) return { code: ((raw - 1) & 65280) / 256, signal: null }
+    return { code: null, signal: sig }
+  }
+  function wait(self): PtyExit throws PtyError {
+    return try self.waitCancellable(0, cancellationToken())
+  }
+  function waitCancellable(self, timeoutMs: int, stop: CancellationToken): PtyExit throws PtyError {
+    try timeout(timeoutMs)
+    const end = millis() + timeoutMs
+    while (true) {
+      if (isCancelled(stop)) throw failure("wait", -3, 0)
+      const result = try self.poll()
+      if (result != null) return result
+      const left = end - millis()
+      if (timeoutMs > 0 && left <= 0) throw failure("wait", -2, 0)
+      sleepMs(timeoutMs > 0 && left < 10 ? left : 10)
+    }
+  }
+  function read(self, limit: int): string | null throws PtyError {
+    return try self.readCancellable(limit, 0, cancellationToken())
+  }
+  function readCancellable(self, limit: int, timeoutMs: int, stop: CancellationToken): string | null throws PtyError {
+    try timeout(timeoutMs)
+    if (limit < 1 || limit > 1048576) throw invalid("read", "expected 1..1048576 bytes")
+    unsafe {
+      const buf = gale_alloc(limit)
+      const n = gale_pty_io(self, buf, limit, 0, timeoutMs, stop)
+      if (n <= 0) {
+        gale_free(buf)
+        if (n < 0) throw failure("read", n, 0)
+        return null
+      }
+      const data = gale_str_new(buf, n)
+      gale_free(buf)
+      return data
+    }
+  }
+  function readBytes(self, limit: int): u8[] | null throws PtyError {
+    return try self.readBytesCancellable(limit, 0, cancellationToken())
+  }
+  function readBytesCancellable(self, limit: int, timeoutMs: int, stop: CancellationToken): u8[] | null throws PtyError {
+    const data = try self.readCancellable(limit, timeoutMs, stop)
+    return data == null ? null : toBytes(data)
+  }
+  function write(self, data: string): int throws PtyError {
+    return try self.writeCancellable(data, 0, cancellationToken())
+  }
+  function writeBytes(self, data: u8[]): int throws PtyError {
+    return try self.writeBytesCancellable(data, 0, cancellationToken())
+  }
+  function writeBytesCancellable(self, data: u8[], timeoutMs: int, stop: CancellationToken): int throws PtyError {
+    try timeout(timeoutMs)
+    if (data.length == 0) return 0
+    unsafe {
+      const n = gale_pty_io(self, address(data.ptr()), min(65536, data.length), 1, timeoutMs, stop)
+      if (n <= 0) throw failure("write", n == 0 ? -1 : n, 0)
+      return n
+    }
+  }
+  function writeCancellable(self, data: string, timeoutMs: int, stop: CancellationToken): int throws PtyError {
+    try timeout(timeoutMs)
+    return try writePart(self, data, 0, timeoutMs, stop)
+  }
+  function writeAll(self, data: string): void throws PtyError {
+    try self.writeAllCancellable(data, 0, cancellationToken())
+  }
+  function writeAllCancellable(self, data: string, timeoutMs: int, stop: CancellationToken): void throws PtyError {
+    try timeout(timeoutMs)
+    const end = millis() + timeoutMs
+    let sent = 0
+    while (sent < data.length) {
+      const left = end - millis()
+      if (timeoutMs > 0 && left <= 0) throw failure("write", -2, sent)
+      sent += try writePart(self, data, sent, timeoutMs == 0 ? 0 : left, stop)
+    }
+  }
+}
+
+function writePart(p: Pty, data: string, offset: int, ms: int, stop: CancellationToken): int throws PtyError {
+  if (offset == data.length) return 0
+  unsafe {
+    const left = data.length - offset
+    const n = gale_pty_io(p, bytesAddress(data) + offset, left < 65536 ? left : 65536, 1, ms, stop)
+    if (n <= 0) throw failure("write", n == 0 ? -1 : n, offset)
+    return n
+  }
+}

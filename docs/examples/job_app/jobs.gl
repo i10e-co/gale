@@ -1,0 +1,158 @@
+import { Mutex, spawn, sleep } from "std/task"
+import { Board, Job, Decision, Session, Agent } from "./models"
+
+// Each owner gets a separate store. Append-only so IDs are stable, even
+// across disconnects. Limit history (and total workers) for this small demo.
+export function store(): Mutex<Board> {
+  const initial: Board = { revision: 0, jobs: [], sessions: [] }
+  return new Mutex(initial)
+}
+
+export function snapshot(db: Mutex<Board>): Board {
+  return db.lock((inout board) => board)
+}
+
+// The coordinator runs its page agents sequentially. Derive the tree and
+// permission from the same state as the worker, never from client input.
+function describe(inout job: Job): void {
+  let agents: Agent[] = [{ id: 0, parentId: -1, role: "coordinator", phase: job.phase }]
+  for (let page = 1; page <= 3; page++) {
+    let phase = "queued"
+    if (page <= job.published) phase = "done"
+    else if (page == job.published + 1) phase = job.phase
+    else if (job.phase == "denied" || job.phase == "cancelled") phase = "cancelled"
+    agents.push({ id: page, parentId: 0, role: "page", phase })
+  }
+  job.agents = agents
+  job.pending = null
+  if (job.phase == "waiting") {
+    job.pending = { action: "publish", agentId: job.published + 1, revision: job.revision }
+  }
+}
+
+function save(inout board: Board, inout job: Job): void {
+  job.revision++
+  describe(&job)
+  board.jobs[job.id - 1] = job
+  board.revision++
+}
+
+export function create(db: Mutex<Board>, title: string): Job | null {
+  return insert(db, 0, title)
+}
+
+export function openSession(db: Mutex<Board>, name: string): Session | null {
+  return db.lock<Session | null>((inout board) => {
+    if (board.sessions.length >= 32 || name.trim() == "" || name.length > 80) return null
+    const session: Session = { id: board.sessions.length + 1, name, closed: false }
+    board.sessions.push(session)
+    board.revision++
+    return session
+  })
+}
+
+export function runReport(db: Mutex<Board>, sessionId: int, title: string): Job | null {
+  if (sessionId < 1) return null
+  return insert(db, sessionId, title)
+}
+
+function insert(db: Mutex<Board>, sessionId: int, title: string): Job | null {
+  return db.lock<Job | null>((inout board) => {
+    if (sessionId > board.sessions.length) return null
+    if (sessionId > 0 && board.sessions[sessionId - 1].closed) return null
+    if (board.jobs.length >= 32 || title.trim() == "" || title.length > 80) return null
+    let job: Job = {
+      id: board.jobs.length + 1, title, revision: 1, phase: "preparing",
+      published: 0, trusted: false, sessionId, agents: [], pending: null
+    }
+    describe(&job)
+    board.jobs.push(job)
+    board.revision++
+    return job
+  })
+}
+
+// Compare-and-set on *this job*, not the whole board. A late click cannot
+// authorize the next page; another job advancing doesn't invalidate a click.
+export function decide(db: Mutex<Board>, input: Decision): Job | null {
+  return db.lock<Job | null>((inout board) => {
+    if (input.id < 1 || input.id > board.jobs.length) return null
+    let job = board.jobs[input.id - 1]
+    if (job.phase != "waiting" || job.revision != input.revision) return null
+    if (input.choice == "deny") job.phase = "denied"
+    else if (input.choice == "once" || input.choice == "trust") {
+      job.trusted = input.choice == "trust"
+      job.phase = "publishing"
+    } else return null
+    save(&board, &job)
+    return job
+  })
+}
+
+function active(job: Job): bool {
+  return job.phase == "preparing" || job.phase == "waiting" || job.phase == "publishing"
+}
+
+// The same lock protects admission and cancellation. A worker waking after
+// close will see a different revision, even if its page had been approved.
+export function closeSession(db: Mutex<Board>, sessionId: int): Session | null {
+  return db.lock<Session | null>((inout board) => {
+    if (sessionId < 1 || sessionId > board.sessions.length) return null
+    let session = board.sessions[sessionId - 1]
+    if (session.closed) return null
+    session.closed = true
+    board.sessions[sessionId - 1] = session
+    board.revision++
+    for (let i = 0; i < board.jobs.length; i++) {
+      let job = board.jobs[i]
+      if (job.sessionId == sessionId && active(job)) {
+        job.phase = "cancelled"
+        save(&board, &job)
+      }
+    }
+    return session
+  })
+}
+
+export function stop(db: Mutex<Board>, id: int): Job | null {
+  return db.lock<Job | null>((inout board) => {
+    if (id < 1 || id > board.jobs.length) return null
+    let job = board.jobs[id - 1]
+    if (!active(job)) return null
+    job.phase = "cancelled"
+    save(&board, &job)
+    return job
+  })
+}
+
+// Simulate a three-page report. Only the publishing transition has an
+// effect (incrementing published); no user-provided text is ever executed.
+export function step(db: Mutex<Board>, current: Job): Job | null {
+  return db.lock<Job | null>((inout board) => {
+    if (current.id < 1 || current.id > board.jobs.length) return null
+    let job = board.jobs[current.id - 1]
+    if (job.revision != current.revision) return null
+    if (job.phase == "preparing") {
+      job.phase = job.trusted ? "publishing" : "waiting"
+    } else if (job.phase == "publishing") {
+      job.published++
+      job.phase = job.published == 3 ? "done" : "preparing"
+    } else return null
+    save(&board, &job)
+    return job
+  })
+}
+
+// Do not capture an RPC Context or Feed. A paused job occupies no thread;
+// only an accepted decision starts its continuation.
+export function launch(db: Mutex<Board>, start: Job): void {
+  spawn(() => {
+    let current = start
+    while (current.phase == "preparing" || current.phase == "publishing") {
+      sleep(750)
+      const next = step(db, current)
+      if (next == null) return
+      current = next
+    }
+  })
+}

@@ -1,0 +1,24 @@
+// Lexical POSIX paths only. Do not collapse .. or resolve symlinks: neither
+// operation is safe to infer from a string. An absolute name replaces dir.
+export function join(dir: string, name: string): string {
+  if (dir == "" || name.startsWith("/")) return name
+  return dir.endsWith("/") ? dir + name : dir + "/" + name
+}
+
+function separator(path: string): int {
+  for (let i = path.length - 1; i >= 0; i--) {
+    if (path.byteAt(i) == 47) return i
+  }
+  return -1
+}
+
+export function parent(path: string): string {
+  const i = separator(path)
+  if (i < 0) return "."
+  return i == 0 ? "/" : path.slice(0, i)
+}
+
+// A trailing separator has an empty final component.
+export function basename(path: string): string {
+  return path.slice(separator(path) + 1, path.length)
+}

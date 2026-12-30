@@ -1,0 +1,87 @@
+import { Document, JsonError } from "std/json"
+
+// A successful decode always has an empty error. Check error rather than value for nullable types.
+export type Decoded<T> = { value: T | null, error: string }
+export type Codec<T> = { encode: (T) => string, decode: (string) => Decoded<T>, schema: string }
+
+// Keep generic option injection here: a union-valued T is one payload in
+// Decoded<T>, not a flattened union of all its alternatives.
+export function decodedValue<T>(value: T): Decoded<T> { return { value, error: "" } }
+
+// Shared helpers for derived codecs. Keep knowledge of std/json's Document
+// representation here, rather than in generated bindings.
+export function codecField(doc: Document, name: string, path: string): Document throws JsonError {
+  const field = doc.get("/" + name)
+  if (field == null) throw { offset: 0, message: path + "." + name + ": missing field" }
+  return field
+}
+
+export function codecObject(doc: Document, count: int, path: string): void throws JsonError {
+  if (doc.kind != 3) throw { offset: 0, message: path + ": expected object" }
+  if (doc.members.length > count) throw { offset: 0, message: path + ": unexpected or duplicate field" }
+}
+
+export function codecArray(doc: Document, path: string): int throws JsonError {
+  if (doc.kind != 2) throw { offset: 0, message: path + ": expected array" }
+  return doc.members.length
+}
+
+export function codecItem(doc: Document, index: int): Document {
+  return doc.members[index].value
+}
+
+export function codecNull(doc: Document): bool {
+  return doc.kind == 0 && doc.text == "null"
+}
+
+// Distinguish JSON token classes without parsing or coercing their values.
+export function codecKind(doc: Document): string {
+  if (doc.kind == 1) return "string"
+  if (doc.kind == 2) return "array"
+  if (doc.kind == 3) return "object"
+  if (codecNull(doc)) return "null"
+  if (doc.text == "true" || doc.text == "false") return "boolean"
+  return "number"
+}
+
+export function codecString(doc: Document, path: string): string throws JsonError {
+  if (doc.kind != 1) throw { offset: 0, message: path + ": expected string" }
+  return doc.text
+}
+
+export function codecBool(doc: Document, path: string): bool throws JsonError {
+  if (doc.kind != 0 || (doc.text != "true" && doc.text != "false")) throw { offset: 0, message: path + ": expected boolean" }
+  return doc.text == "true"
+}
+
+export function codecInt(doc: Document, path: string): int throws JsonError {
+  const n = parseInt(doc.text)
+  if (doc.kind != 0 || n == null) throw { offset: 0, message: path + ": expected integer" }
+  return n
+}
+
+export function codecFloat(doc: Document, path: string): float throws JsonError {
+  const n = parseFloat(doc.text)
+  if (doc.kind != 0 || n == null) throw { offset: 0, message: path + ": expected number" }
+  return n
+}
+
+// Additional application checks run only after decoding. The wire schema and
+// encoder are unchanged. Return an empty string to accept the value.
+export function refine<T>(codec: Codec<T>, validate: (T) => string): Codec<T> {
+  const decode = (text: string) => {
+    const result = codec.decode(text)
+    const value = result.value
+    if (value == null) return result
+    const error = validate(value)
+    if (error == "") return result
+    const failed: Decoded<T> = { value: null, error }
+    return failed
+  }
+  return { encode: codec.encode, decode, schema: codec.schema }
+}
+
+// Specialised by the checker for each concrete instantiation.
+export extern "intrinsic" {
+  function codec<T>(): Codec<T>
+}

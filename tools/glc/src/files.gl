@@ -1,0 +1,101 @@
+// Publish formatted files without losing their existing permission bits.
+import { cwd, linkMode, readDir, readOptional } from "std/fs"
+import { join, parent } from "std/path"
+import { canonical, createNew, discard, publish, symlink, tempDir } from "./os"
+import { glFile, Project } from "./project"
+
+extern "C" {
+  function chmod(path: *u8, mode: i32): i32
+}
+
+function mode(path: string): int throws string {
+  const flags = linkMode(path)
+  if (flags == null) throw "cannot inspect " + path
+  return flags
+}
+
+// Explicit paths (including custom manifest entries) must not traverse
+// symlinks either. Inspect components before resolving '..' or the leaf.
+export function sourcePath(path: string): string throws string {
+  if (!glFile(path) || path.includes("\0")) throw path + ": expected a .gl file"
+  let dir = path.startsWith("/") ? "/" : cwd()
+  if (dir == "") throw "cannot locate the current directory"
+  for (const part of path.split("/")) {
+    if (part == "" || part == ".") continue
+    dir = join(dir, part)
+    if (symlink(dir)) throw "refusing to follow symlink " + dir
+  }
+  return try canonical(dir)
+}
+
+function collect(dir: string, depth: int, inout files: Map<string, bool>): void throws string {
+  if (depth > 128) throw dir + ": too many nested directories"
+  if (symlink(dir)) return
+  const listing = readDir(dir)
+  if (listing.error != "") throw dir + ": " + listing.error
+  if (listing.missing || listing.names.includes("gale.toml")) return
+  for (const name of listing.names) {
+    if (name.startsWith(".") || ["target", "node_modules", "vendor"].includes(name)) continue
+    const path = join(dir, name)
+    const kind = (try mode(path)) & 0xf000
+    if (kind == 0x4000) try collect(path, depth + 1, &files)
+    else if (kind == 0x8000 && glFile(name)) files.set(path, true)
+  }
+}
+
+// Don't sweep a whole checkout just because it contains a gale.toml. Include
+// the entry's source tree even when a package doesn't use the src layout.
+export function projectFiles(project: Project, programs: bool): string[] throws string {
+  const entry = try sourcePath(project.entry)
+  let files = new Map<string, bool>()
+  files.set(entry, true)
+  let roots = [join(project.root, "src")]
+  if (programs) {
+    for (const name of ["tests", "benches", "examples"]) roots.push(join(project.root, name))
+  }
+  const base = parent(entry)
+  if (base == project.root) {
+    // A top-level entry can have sibling modules. Never recursively walk
+    // the root: it can contain other projects, caches and build outputs.
+    const listing = readDir(base)
+    if (listing.error != "") throw base + ": " + listing.error
+    for (const name of listing.names) {
+      if (name.startsWith(".") || !glFile(name)) continue
+      const path = join(base, name)
+      if (((try mode(path)) & 0xf000) == 0x8000) files.set(path, true)
+    }
+  } else if (!roots.some(dir => base == dir || base.startsWith(dir + "/"))) roots.push(base)
+  for (const dir of roots) try collect(dir, 0, &files)
+  let result = files.keys()
+  result.sort()
+  return result
+}
+
+export function readSource(path: string): string throws string {
+  const file = readOptional(path)
+  if (file.missing) throw "missing source: " + path
+  if (file.error != "") throw path + ": " + file.error
+  return file.data
+}
+
+function stage(path: string, file: string, old: string | null, data: string): void throws string {
+  try createNew(file, data)
+  if (old != null) {
+    // Avoid replacing an editor's newer save with a stale formatted copy.
+    const flags = try mode(path)
+    if ((flags & 0xf000) != 0x8000 || (try readSource(path)) != old) throw path + ": changed on disk"
+    if ((flags & 0x92) == 0) throw path + ": read-only file"
+    const name = file + "\0"
+    unsafe { if (chmod(name.ptr(), i32(flags & 0x1ff)) != 0) throw path + ": cannot preserve permissions" }
+  }
+  if (!publish(file, path, old != null)) throw path + ": cannot publish file"
+}
+
+export function save(path: string, old: string | null, data: string): void throws string {
+  if (old == data) return
+  const folder = parent(path)
+  if (symlink(path) || (try canonical(folder)) != folder) throw "refusing to write through symlink " + path
+  const dir = try tempDir(folder)
+  catch (stage(path, join(dir, "new"), old, data)) { e => { discard(dir); throw e } }
+  discard(dir)
+}

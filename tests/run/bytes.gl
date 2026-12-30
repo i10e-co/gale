@@ -1,0 +1,26 @@
+import { fromByte, fromBytes, toBytes } from "std/bytes"
+import { decodeAt, encode } from "std/utf8"
+import { print } from "std/io"
+
+export function main(): void {
+  let bytes: u8[] = []
+  assert(fromBytes(bytes) == "")
+  for (let i = 0; i < 256; i++) bytes.push(u8(i))
+  const data = fromBytes(bytes)
+  assert(data.length == 256 && toBytes(data) == bytes)
+  bytes[0] = 23
+  assert(data.byteAt(0) == 0)
+  for (const cp of [0, 1, 127, 128, 2047, 2048, 0xd7ff, 0xe000, 65535, 65536, 0x10ffff]) {
+    const raw = encode(cp) ?? ""
+    const scalar = decodeAt("." + raw, 1)
+    assert(scalar != null && scalar.value == cp && scalar.size == raw.length)
+  }
+  assert(encode(-1) == null && encode(0xd800) == null && encode(0x110000) == null)
+  assert(decodeAt("é", 1) == null && decodeAt("é", 2) == null && decodeAt("", -1) == null)
+  assert(decodeAt(fromByte(224) + fromByte(128) + fromByte(128), 0) == null)
+  assert(decodeAt(fromByte(237) + fromByte(160) + fromByte(128), 0) == null)
+  assert(decodeAt(fromByte(244) + fromByte(144) + fromByte(128) + fromByte(128), 0) == null)
+  assert(decodeAt(fromByte(240) + "a", 0) == null)
+  print("ok")
+}
+// out: ok

@@ -1,0 +1,507 @@
+import { disconnected, listen, localEndpoint, acceptWithTimeout, readCancellable, writeAllCancellable, finish, TcpListener, TcpStream, NetError } from "std/net"
+import { Mutex, spawn, Channel, CancellationToken, cancellationToken, cancel, isCancelled } from "std/task"
+import { millis, sleepMs } from "std/time"
+import { fromBytes } from "std/bytes"
+
+export type Request = {
+  method: string, path: string, query: string, headers: string[], body: string,
+  token: CancellationToken, disconnected: () => bool
+}
+export type Sink = { send: (string) => bool }
+export type Response = {
+  status: int, mime: string, body: string, headers: string[], streaming: bool, run: (Sink) => void
+}
+
+export function response(status: int, mime: string, body: string): Response {
+  return { status, mime, body, headers: [], streaming: false, run: (sink) => {} }
+}
+
+export function sse(run: (Sink) => void): Response {
+  return { status: 200, mime: "text/event-stream", body: "", headers: ["Cache-Control: no-cache"], streaming: true, run }
+}
+
+export function heartbeat(sink: Sink): bool { return sink.send(": keep-alive\n\n") }
+
+export function event(sink: Sink, id: string, data: string): bool {
+  if (id.includes("\r") || id.includes("\n") || id.includes("\0")) return false
+  const lines = data.replaceAll("\r\n", "\n").replaceAll("\r", "\n").replaceAll("\n", "\ndata: ")
+  return sink.send(`id: ${id}\ndata: ${lines}\n\n`)
+}
+
+export function header(req: Request, name: string): string {
+  const key = name.toLowerCase() + ":"
+  for (const line of req.headers) {
+    if (line.toLowerCase().startsWith(key)) return line.slice(key.length, line.length).trim()
+  }
+  return ""
+}
+
+function hex(c: int): int {
+  if (c >= 48 && c <= 57) return c - 48
+  if (c >= 65 && c <= 70) return c - 55
+  if (c >= 97 && c <= 102) return c - 87
+  return -1
+}
+
+// Split first, then unescape exactly once. Never introduce a new segment.
+function decode(text: string, form: bool): string | null {
+  let bytes: u8[] = []
+  for (let i = 0; i < text.length; i++) {
+    let n = int(text.byteAt(i))
+    if (n == 37) {
+      if (i + 2 >= text.length) return null
+      const a = hex(int(text.byteAt(i + 1)))
+      const b = hex(int(text.byteAt(i + 2)))
+      if (a < 0 || b < 0) return null
+      n = a * 16 + b
+      i += 2
+    } else if (form && n == 43) n = 32
+    if (!form && (n < 32 || n == 47 || n == 92 || n == 127)) return null
+    bytes.push(u8(n))
+  }
+  return fromBytes(bytes)
+}
+
+export function param(query: string, name: string): string {
+  for (const field of query.split("&")) {
+    const eq = field.indexOf("=")
+    if (eq >= 0 && decode(field.slice(0, eq), true) == name) {
+      return decode(field.slice(eq + 1, field.length), true) ?? ""
+    }
+  }
+  return ""
+}
+
+function capture(pattern: string, path: string, name: string): string | null {
+  if (!pattern.startsWith("/") || !path.startsWith("/")) return null
+  const wanted = pattern.split("/")
+  const parts = path.split("/")
+  if (wanted.length != parts.length) return null
+  let result = ""
+  for (let i = 1; i < parts.length; i++) {
+    const value = decode(parts[i], false)
+    if (value == null || value == "." || value == "..") return null
+    const key = wanted[i]
+    if (key.startsWith(":")) {
+      if (key.length == 1 || value == "") return null
+      if (key == ":" + name) result = value
+    } else if (key != value) return null
+  }
+  return result
+}
+
+export function matchPath(pattern: string, path: string): bool {
+  return capture(pattern, path, "") != null
+}
+
+export function pathParam(pattern: string, path: string, name: string): string {
+  return capture(pattern, path, name) ?? ""
+}
+
+const HEAD_LIMIT = 16384
+export type ServerOptions = {
+  hosts: string[], origins: string[], cors: bool, workers: int, bodyLimit: int, timeoutMs: int, handlerTimeoutMs: int
+}
+
+export function serverOptions(): ServerOptions {
+  return { hosts: [], origins: [], cors: false, workers: 16, bodyLimit: 1048576, timeoutMs: 10000, handlerTimeoutMs: 0 }
+}
+
+function listed(names: string[], value: string): bool {
+  for (const name of names) if (name.toLowerCase() == value) return true
+  return false
+}
+
+// Only accept the destination the client actually connected to. In particular,
+// never derive a trusted origin from an unchecked Host or forwarded header.
+function allowedHost(host: string, local: string, options: ServerOptions): bool {
+  if (options.hosts.length > 0) return listed(options.hosts, host)
+  const authority = local.endsWith(":80") ? local.slice(0, local.length - 3) : local
+  if (host == local || host == authority) return true
+  if (authority == "127.0.0.1" || authority.startsWith("127.0.0.1:")) return host == "localhost" + authority.slice(9, authority.length)
+  if (authority.startsWith("[::1]")) return host == "localhost" + authority.slice(5, authority.length)
+  return false
+}
+
+function allowedOrigin(origin: string, host: string, options: ServerOptions): bool {
+  if (options.origins.length > 0) return listed(options.origins, origin)
+  return origin == "http://" + host
+}
+
+function token(name: string): bool {
+  for (let i = 0; i < name.length; i++) {
+    const c = int(name.byteAt(i))
+    if ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) continue
+    if (!"!#$%&'*+-.^_`|~".includes(name.slice(i, i + 1))) return false
+  }
+  return name.length > 0
+}
+
+function printable(value: string, tab: bool): bool {
+  for (let i = 0; i < value.length; i++) {
+    const c = int(value.byteAt(i))
+    if ((c < 32 && !(tab && c == 9)) || c > 126) return false
+  }
+  return true
+}
+
+function fieldName(line: string): string {
+  const colon = line.indexOf(":")
+  if (colon <= 0 || !printable(line, true)) return ""
+  const name = line.slice(0, colon)
+  return token(name) ? name.toLowerCase() : ""
+}
+
+function lengthOf(value: string): int {
+  if (value == "") return -1
+  let n = 0
+  for (let i = 0; i < value.length; i++) {
+    const d = int(value.byteAt(i)) - 48
+    if (d < 0 || d > 9) return -1
+    n = n * 10 + d
+    if (n > 16777216) return n
+  }
+  return n
+}
+
+function errorResponse(status: int): Response {
+  return response(status, "text/plain", `${status}\n`)
+}
+
+// Bound the whole request, not just the gap between consecutive reads.
+function next(stream: TcpStream, limit: int, until: int, stop: CancellationToken): string | null throws NetError {
+  const left = until - millis()
+  if (left <= 0) throw { operation: "read", message: "request timed out", timedOut: true }
+  return try readCancellable(stream, limit, left, stop)
+}
+
+// Strict chunk-size CRLF data CRLF, ending in zero CRLF CRLF. Work on
+// incoming pieces rather than rescanning or copying the accumulated body.
+function chunked(stream: TcpStream, initial: string, inout req: Request, limit: int,
+  until: int, stop: CancellationToken): int throws NetError {
+  let parts: string[] = []
+  let input = initial
+  let left = limit
+  let digits = 0
+  let size = 0
+  let state = "size"
+  while (true) {
+    if (isCancelled(stop)) return 400
+    let i = 0
+    while (i < input.length) {
+      if (state == "data") {
+        if (parts.length >= 65536) return 413
+        const n = min(size, input.length - i)
+        parts.push(input.slice(i, i + n))
+        i += n
+        size -= n
+        if (size == 0) state = "dataCR"
+        continue
+      }
+      const c = int(input.byteAt(i))
+      i++
+      if (state == "size") {
+        if (c == 13 && digits > 0) state = "sizeLF"
+        else {
+          const d = hex(c)
+          if (d < 0 || digits >= 16) return 400
+          digits++
+          size = size * 16 + d
+          if (size > left) return 413
+        }
+      } else if (state == "sizeLF") {
+        if (c != 10) return 400
+        digits = 0
+        left -= size
+        state = size == 0 ? "endCR" : "data"
+      } else if (state == "dataCR" || state == "endCR") {
+        if (c != 13) return 400
+        state = state == "dataCR" ? "dataLF" : "endLF"
+      } else {
+        if (c != 10) return 400
+        if (state == "endLF") {
+          if (i != input.length) return 400
+          req.body = parts.join("")
+          return 0
+        }
+        state = "size"
+      }
+    }
+    const piece = try next(stream, 16384, until, stop)
+    if (piece == null) return 400
+    input = piece
+  }
+}
+
+// Return an error status rather than dispatching any partial message.
+function receive(stream: TcpStream, inout req: Request, options: ServerOptions, stop: CancellationToken): int throws NetError {
+  const until = millis() + options.timeoutMs
+  let input = ""
+  let end = -1
+  while (end == -1) {
+    if (input.length >= HEAD_LIMIT) return 431
+    const piece = try next(stream, 4096, until, stop)
+    if (piece == null) return 400
+    // Only the last three old bytes could start a split delimiter.
+    const offset = input.length > 3 ? input.length - 3 : 0
+    input += piece
+    end = input.slice(offset, input.length).indexOf("\r\n\r\n")
+    if (end >= 0) end += offset
+  }
+  if (end + 4 > HEAD_LIMIT) return 431
+  const lines = input.slice(0, end).split("\r\n")
+  if (lines.length > 101) return 431
+  const first = lines[0].split(" ")
+  if (first.length != 3 || first[2] != "HTTP/1.1" || !token(first[0])) return 400
+  const target = first[1]
+  if (!target.startsWith("/") || !printable(target, false) || target.includes("#") || target.includes("\\")) return 400
+  req.method = first[0]
+  const q = target.indexOf("?")
+  req.path = q < 0 ? target : target.slice(0, q)
+  if (q >= 0) req.query = target.slice(q + 1, target.length)
+  let seen = new Map<string, bool>()
+  let size = 0
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i]
+    const name = fieldName(line)
+    if (name == "" || seen.has(name)) return 400
+    seen.set(name, true)
+    const value = line.slice(name.length + 1, line.length).trim()
+    if (name == "host" && (value == "" || value.includes(" ") || value.includes("\t") || value.includes(","))) return 400
+    if (name == "transfer-encoding" && value.toLowerCase() != "chunked") return 400
+    if (name == "trailer" || name == "upgrade") return 400
+    if (name == "expect" && value.toLowerCase() != "100-continue") return 417
+    if (name == "content-length") {
+      size = lengthOf(value)
+      if (size < 0) return 400
+    }
+    req.headers.push(line)
+  }
+  if (!seen.has("host") || (seen.has("transfer-encoding") && seen.has("content-length"))) return 400
+  if (size > options.bodyLimit) return 413
+  const host = header(req, "host").toLowerCase()
+  if (!allowedHost(host, try localEndpoint(stream), options)) return 403
+  if (seen.has("origin") && !allowedOrigin(header(req, "origin").toLowerCase(), host, options)) return 403
+  if (req.method == "CONNECT" || req.method == "TRACE") return 405
+  const start = end + 4
+  // Only invite the upload after validating framing, host and origin. If
+  // body bytes are already here the client isn't waiting for permission.
+  if (seen.has("expect") && start == input.length && (size > 0 || seen.has("transfer-encoding"))) {
+    const left = until - millis()
+    if (left <= 0) return 408
+    try writeAllCancellable(stream, "HTTP/1.1 100 Continue\r\n\r\n", left, stop)
+  }
+  if (seen.has("transfer-encoding")) return try chunked(stream, input.slice(start, input.length), &req, options.bodyLimit, until, stop)
+  let remaining = size - (input.length - start)
+  if (remaining < 0) return 400
+  let chunks = [input.slice(start, input.length)]
+  while (remaining > 0) {
+    const piece = try next(stream, remaining < 16384 ? remaining : 16384, until, stop)
+    if (piece == null) return 400
+    if (chunks.length >= 65536) return 413
+    chunks.push(piece)
+    remaining -= piece.length
+  }
+  req.body = chunks.join("")
+  return 0
+}
+
+function validResponse(res: Response): bool {
+  if (res.status < 200 || res.status > 599 || (res.streaming && res.status != 200)) return false
+  if (res.mime.length == 0 || res.mime.length > 1024 || !printable(res.mime, false)) return false
+  if (res.headers.length > 100) return false
+  let left = HEAD_LIMIT
+  for (const line of res.headers) {
+    if (line.length > left) return false
+    left -= line.length + 2
+    const name = fieldName(line)
+    if (name == "" || name == "content-length" || name == "transfer-encoding" || name == "content-type" ||
+        name == "connection" || name == "trailer" || name == "upgrade" || name == "keep-alive") return false
+  }
+  return true
+}
+
+// A retained callback must not pin its socket (or probe a later transaction).
+function lease(stream: TcpStream): Mutex<TcpStream | null> {
+  const socket: TcpStream | null = stream
+  return new Mutex(socket)
+}
+
+function expire(active: Mutex<TcpStream | null>): void {
+  active.lock((inout socket) => { socket = null })
+}
+
+function send(stream: TcpStream, bytes: string, ms: int, stop: CancellationToken): bool throws NetError {
+  try writeAllCancellable(stream, bytes, ms, stop)
+  return true
+}
+
+function reply(stream: TcpStream, head: bool, res: Response, stop: CancellationToken, ms: int,
+  token: CancellationToken, deadline: int): void throws NetError {
+  const empty = res.status == 204 || res.status == 304
+  let fields = `HTTP/1.1 ${res.status} \r\nConnection: close\r\nContent-Type: ${res.mime}\r\n`
+  for (const line of res.headers) fields += line + "\r\n"
+  if (!empty && !res.streaming) fields += `Content-Length: ${res.status == 205 ? 0 : res.body.length}\r\n`
+  try writeAllCancellable(stream, fields + "\r\n", ms, stop)
+  if (head || empty || res.status == 205) return
+  if (!res.streaming) {
+    try writeAllCancellable(stream, res.body, ms, stop)
+    return
+  }
+  const active = lease(stream)
+  res.run({ send: (bytes) => active.lock((inout socket) => {
+    const peer = socket
+    if (peer == null) return false
+    const left = deadline == 0 ? ms : min(ms, deadline - millis())
+    const ok = left > 0 && (catch (send(peer, bytes, left, stop)) { e => false })
+    if (!ok) {
+      cancel(token)
+      socket = null
+    }
+    return ok
+  }) })
+  expire(active)
+}
+
+function handle(req: Request, handler: (Request) => Response, options: ServerOptions): Response {
+  const origin = header(req, "origin")
+  if (!options.cors || origin == "") return handler(req)
+  const preflight = req.method == "OPTIONS" && header(req, "access-control-request-method") != ""
+  let res = preflight ? response(204, "text/plain", "") : handler(req)
+  res.headers.push("Access-Control-Allow-Origin: " + origin)
+  res.headers.push("Vary: Origin")
+  if (preflight) {
+    res.headers.push("Access-Control-Allow-Methods: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS")
+    res.headers.push("Access-Control-Allow-Headers: Content-Type, Authorization, Last-Event-ID")
+  }
+  return res
+}
+
+// Each worker publishes at most one probe. A single pool-wide monitor
+// signals request tokens even while application code is blocked in another
+// cancellable operation. Never hold this lock across a handler or a write.
+type Slot = Mutex<(() => bool) | null>
+
+function slot(): Slot {
+  const empty: (() => bool) | null = null
+  return new Mutex(empty)
+}
+
+function monitor(slots: Slot[], stop: CancellationToken): void {
+  while (true) {
+    const stopping = isCancelled(stop)
+    for (const current of slots) current.lock((inout probe) => {
+      const check = probe
+      if (check != null && check()) probe = null
+    })
+    if (stopping) return
+    sleepMs(50)
+  }
+}
+
+function complete(token: CancellationToken, current: Slot, active: Mutex<TcpStream | null>): void {
+  cancel(token)
+  current.lock((inout probe) => { probe = null })
+  expire(active)
+}
+
+function exchange(stream: TcpStream, handler: (Request) => Response, stop: CancellationToken,
+  options: ServerOptions, current: Slot): void throws NetError {
+  const active = lease(stream)
+  const token = cancellationToken()
+  let req: Request = { method: "", path: "", query: "", headers: [], body: "", token,
+    disconnected: () => false }
+  const status = catch (receive(stream, &req, options, stop)) { e => e.timedOut ? 408 : 400 }
+  if (isCancelled(stop)) return
+  const deadline = options.handlerTimeoutMs == 0 ? 0 : millis() + options.handlerTimeoutMs
+  const check = () => {
+    if (isCancelled(token)) return true
+    if (isCancelled(stop) || (deadline != 0 && millis() >= deadline) || active.lock((inout socket) => {
+      const peer = socket
+      return peer == null || disconnected(peer)
+    })) cancel(token)
+    return isCancelled(token)
+  }
+  req.disconnected = check
+  if (status == 0) current.lock((inout probe) => { probe = check })
+  // Recheck after publishing: shutdown's final scan may have just passed.
+  if (isCancelled(stop)) {
+    complete(token, current, active)
+    return
+  }
+  const res = status == 0 ? handle(req, handler, options) : errorResponse(status)
+  const expired = deadline != 0 && millis() >= deadline
+  const result = expired ? errorResponse(503) : validResponse(res) ? res : errorResponse(500)
+  // EOF can mean a write half-close. It signals the handler but must not
+  // prevent the peer reading a reply; server shutdown cancels writes directly.
+  catch (reply(stream, req.method == "HEAD", result, stop, options.timeoutMs, token, deadline)) { e => {
+    complete(token, current, active)
+    throw e
+  } }
+  complete(token, current, active)
+  try finish(stream)
+}
+
+export function serveOne(stream: TcpStream, handler: (Request) => Response): void throws NetError {
+  try exchange(stream, handler, cancellationToken(), serverOptions(), slot())
+}
+
+function transaction(listener: TcpListener, handler: (Request) => Response, stop: CancellationToken,
+  options: ServerOptions, current: Slot): bool throws NetError {
+  const stream = try acceptWithTimeout(listener, 100, options.timeoutMs)
+  try exchange(stream, handler, stop, options, current)
+  return true
+}
+
+function worker(listener: TcpListener, handler: (Request) => Response, stop: CancellationToken,
+  options: ServerOptions, current: Slot): void {
+  while (!isCancelled(stop)) {
+    const ok = catch (transaction(listener, handler, stop, options, current)) { e => e.timedOut }
+    if (!ok) sleepMs(10)
+  }
+}
+
+function invalidOptions(): never throws NetError {
+  throw { operation: "serve", message: "invalid server options", timedOut: false }
+}
+
+// Fixed pool: no unbounded queues or new tasks per connection. Wait for all
+// workers so callers can safely tear down application state after cancellation.
+export function serveWith(listener: TcpListener, handler: (Request) => Response, stop: CancellationToken,
+  options: ServerOptions): void throws NetError {
+  if (options.workers < 1 || options.workers > 128 || options.timeoutMs < 1 || options.timeoutMs > 2147483647 ||
+      options.handlerTimeoutMs < 0 || options.handlerTimeoutMs > 2147483647 ||
+      options.bodyLimit < 0 || options.bodyLimit > 16777216) try invalidOptions()
+  for (const host of options.hosts) {
+    if (host == "" || !printable(host, false) || host.includes("*") || host.includes(" ")) try invalidOptions()
+  }
+  for (const origin of options.origins) {
+    if ((!origin.startsWith("http://") && !origin.startsWith("https://")) || !printable(origin, false) ||
+        origin.includes("*") || origin.includes(" ")) try invalidOptions()
+  }
+  if (isCancelled(stop)) return
+  const done = new Channel<bool>()
+  let slots: Slot[] = []
+  for (let i = 0; i < options.workers; i++) slots.push(slot())
+  spawn(() => {
+    monitor(slots, stop)
+    done.send(true)
+  })
+  for (let i = 1; i < options.workers; i++) {
+    const current = slots[i]
+    spawn(() => {
+      worker(listener, handler, stop, options, current)
+      done.send(true)
+    })
+  }
+  worker(listener, handler, stop, options, slots[0])
+  for (let i = 0; i < options.workers; i++) done.receive()
+}
+
+export function serveUntil(listener: TcpListener, handler: (Request) => Response, stop: CancellationToken): void throws NetError {
+  try serveWith(listener, handler, stop, serverOptions())
+}
+
+export function serve(address: string, handler: (Request) => Response): void throws NetError {
+  try serveUntil(try listen(address), handler, cancellationToken())
+}

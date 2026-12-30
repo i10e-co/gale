@@ -1,0 +1,60 @@
+import { atomicAdd, atomicCAS, atomicLoad, atomicStore, staticWord, address, addressOf } from "std/memory"
+import { Channel, spawn } from "std/task"
+
+function counter(): int {
+  unsafe { return staticWord() }
+}
+
+function generic<T>(unused: T): int {
+  unsafe { return staticWord() }
+}
+
+function bump(p: int): void {
+  unsafe {
+    let old = atomicLoad(p)
+    while (true) {
+      const previous = atomicCAS(p, old, old + 1)
+      if (previous == old) return
+      old = previous
+    }
+  }
+}
+
+export function main(): void {
+  unsafe {
+    let local = 10
+    const lp = address(addressOf(&local))
+    assert(atomicAdd(lp, -3) == 10)
+    assert(local == 7)
+    local = 2
+    assert(atomicCAS(lp, 8, 0) == 2)
+    assert(atomicCAS(lp, 2, 123) == 2)
+    assert(local == 123)
+    atomicStore(lp, 1)
+    assert(local == 1)
+
+    const a = counter()
+    const b = staticWord()
+    assert(a == counter() && a != b)
+    assert(generic(0) == generic(true) && generic(0) != a)
+    assert(a % 8 == 0 && b % 8 == 0)
+    assert(atomicLoad(a) == 0 && atomicLoad(b) == 0)
+    atomicStore(b, 91)
+    const done = new Channel<bool>()
+    for (let i = 0; i < 4; i++) {
+      const d = done.sender()
+      spawn(() => {
+        unsafe {
+          for (let j = 0; j < 2500; j++) {
+            atomicAdd(counter(), 1)
+            bump(counter())
+          }
+        }
+        d.send(true)
+      })
+    }
+    for (let i = 0; i < 4; i++) done.receive()
+    assert(atomicLoad(counter()) == 20000)
+    assert(atomicLoad(b) == 91)
+  }
+}

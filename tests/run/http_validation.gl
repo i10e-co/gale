@@ -1,0 +1,31 @@
+import { send, postTimeout, HttpError } from "std/http"
+import { print } from "std/io"
+
+const local = "http://127.0.0.1:1/"
+
+function invalid(method: string, body: string): bool throws HttpError {
+  try send({ method, body, url: local, headers: [], timeoutSeconds: 1 })
+  return false
+}
+
+export function main(): void {
+  assert(catch (invalid("GET", "a")) { e => e.message == "GET and HEAD cannot have a request body" })
+  assert(catch (invalid("HEAD", "b")) { e => e.message == "GET and HEAD cannot have a request body" })
+  assert(catch (invalid("CONNECT", "")) { e => e.message == "unsupported HTTP method" })
+  assert(postTimeout(local, "", [], 0).body == "invalid timeout")
+  assert(postTimeout(local, "", [], 9223372036854775807).body == "invalid timeout")
+  for (const url of ["file:///dev/null", "http://", "http:///a", "http://@127.0.0.1/", "http://[broken]/",
+    "http://127.0.0.1:0/", "http://127.0.0.1:65536/", "http://127.0.0.1:1z/", local + "a b",
+    local + "\r\nHost: bad", local + "a\0b", local + "a\\b"]) {
+    const res = postTimeout(url, "", [], 1)
+    assert(res.status == 0 && res.body == "invalid URL")
+  }
+  for (const header of ["missing", ": bad", "X-Name : bad", "X: a\0b", "X: a\nb: b", "X: a\rb",
+    "HOST: other", "Content-Length: 0", "transfer-ENCODING: chunked", "Connection: keep-alive",
+    "Upgrade: other", "Expect: 100-continue", "Trailer: X", "X: " + "a".repeat(65536)]) {
+    const res = postTimeout(local, "", [header], 1)
+    assert(res.status == 0 && res.body == "invalid HTTP header")
+  }
+  print("ok")
+}
+// out: ok

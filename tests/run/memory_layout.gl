@@ -1,0 +1,69 @@
+import { sizeOf, alignOf, bitCast, pointer, address, offset, load, store, addressOf, loadByte } from "std/memory"
+
+extern "C" {
+  function malloc(n: int): int
+  function free(addr: int): void
+}
+
+type Arena = { base: int, next: int, capacity: int }
+
+function reserve(inout pool: Arena, size: int, alignment: int): int {
+  const start = (pool.next + alignment - 1) / alignment * alignment
+  if (start + size > pool.capacity) return 0
+  pool.next = start + size
+  return pool.base + start
+}
+
+type Header = { tag: u8, length: u32, id: int, flags: u16 }
+type Pair<T> = { left: T, right: T }
+
+function stride<T>(item: T): int { return sizeOf<T>() }
+
+export function main(): void {
+  assert(sizeOf<Header>() == 24 && alignOf<Header>() == 8)
+  assert(sizeOf<Pair<Header>>() == 48 && alignOf<Pair<u16>>() == 2)
+  assert(sizeOf<int[]>() == 8 && alignOf<string>() == 8)
+  assert(sizeOf<int | null>() == 16 && sizeOf<void>() == 0)
+  assert(stride(u32(8)) == 4)
+  assert(`size=${sizeOf<int>()}` == "size=8")
+  assert(bitCast<float, int>(1.0) == 4607182418800017408)
+  assert(bitCast<int, float>(4607182418800017408) == 1.0)
+  const nan = bitCast<u32, f32>(2143289345)
+  assert(bitCast<f32, u32>(nan) == u32(2143289345))
+  assert(bitCast<u8, i8>(255) == i8(-1))
+  assert(bitCast<i16, u16>(-1) == u16(65535))
+  const bits: int = bitCast(1.0)
+  assert(bits == 4607182418800017408)
+  unsafe {
+    // A never argument has no pointer representation, even on a dead path.
+    if (false) load<int>(panic("unreachable"))
+    let fraction = 0.0
+    const fp = addressOf(&fraction)
+    store(fp, -3.25)
+    assert(fraction == -3.25 && load(fp) == -3.25)
+    assert(address(offset(pointer<int>(1), -1)) == -7)
+    const base = malloc(56)
+    assert(base != 0)
+    let pool: Arena = { base, next: 0, capacity: 56 }
+    assert(reserve(&pool, 1, 1) == base)
+    const start = reserve(&pool, sizeOf<Header>() * 2, alignOf<Header>())
+    assert(start == base + 8 && reserve(&pool, 1, 1) == 0)
+    const first = pointer<Header>(start)
+    const second = offset<Header>(first, 1)
+    assert(address(second) == start + 24)
+    let h: Header = { tag: 9, length: 258, id: -73, flags: 27 }
+    const object = address(addressOf(&h))
+    assert(address(addressOf(&h.length)) == object + 4)
+    assert(address(addressOf(&h.id)) == object + 8)
+    assert(address(addressOf(&h.flags)) == object + 16)
+    store(first, h)
+    const snapshot = load(first)
+    h.id = 42
+    store<Header>(second, h)
+    store(pointer<int>(start + 8), 77)
+    assert(snapshot.id == -73 && load(first).id == 77)
+    assert(load<Header>(second).id == 42)
+    assert(loadByte(start) == 9 && loadByte(start + 4) == 2 && loadByte(start + 5) == 1)
+    free(pool.base)
+  }
+}

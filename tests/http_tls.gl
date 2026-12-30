@@ -1,0 +1,19 @@
+// Client for the offline Secure Transport / OpenSSL fixture in http_tls.py.
+import { postTimeout } from "std/http"
+import { args } from "std/process"
+import { print } from "std/io"
+
+export function main(): void {
+  const input = args()
+  const res = postTimeout(input[0], "a\0b".repeat(65536), [], 5)
+  if (input.length == 2) {
+    // A rejected peer must fail during setup, not when sending the request.
+    assert(input[1] == "reject" && res.status == 0)
+    assert(res.body == "TLS handshake or certificate verification failed")
+    print("rejected")
+  } else if (res.status == 0) print(res.body)
+  else {
+    assert(res.status == 202 && res.body == "x\0y")
+    print("ok")
+  }
+}

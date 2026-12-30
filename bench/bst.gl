@@ -1,0 +1,56 @@
+// A binary search tree in a pool.
+import { print } from "std/io"
+import { Pool, Handle } from "std/pool"
+
+type Node = { key: int, left: Handle<Node> | null, right: Handle<Node> | null }
+
+function insert(inout pool: Pool<Node>, root: Handle<Node>, key: int): void {
+  let cur = root
+  while (true) {
+    const node = pool[cur]
+    if (key < node.key) {
+      const l = node.left
+      if (l == null) {
+        const h = pool.add({ key, left: null, right: null })
+        pool[cur].left = h
+        return
+      }
+      cur = l
+    } else {
+      const r = node.right
+      if (r == null) {
+        const h = pool.add({ key, left: null, right: null })
+        pool[cur].right = h
+        return
+      }
+      cur = r
+    }
+  }
+}
+
+function contains(pool: Pool<Node>, root: Handle<Node>, key: int): bool {
+  let cur = root
+  while (true) {
+    const node = pool[cur]
+    if (key == node.key) return true
+    const next = key < node.key ? node.left : node.right
+    if (next == null) return false
+    cur = next
+  }
+}
+
+export function main(): void {
+  let pool = new Pool<Node>()
+  const root = pool.add({ key: 500000, left: null, right: null })
+  let seed = 7
+  for (let i = 0; i < 300000; i++) {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    insert(&pool, root, seed % 1000000)
+  }
+  let found = 0
+  for (let i = 0; i < 300000; i++) {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    if (contains(pool, root, seed % 1000000)) found++
+  }
+  print(found)
+}

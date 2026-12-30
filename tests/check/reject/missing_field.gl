@@ -1,0 +1,5 @@
+// error: missing field(s) `y` of `Point`
+type Point = { x: float, y: float }
+function f(): Point {
+  return { x: 1 }
+}

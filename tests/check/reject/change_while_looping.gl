@@ -1,0 +1,5 @@
+// error: `xs` cannot change while the `for` loop on line 4 reads it
+function f(): void {
+  let xs = [1, 2]
+  for (const x of xs) xs.push(x)
+}

@@ -1,0 +1,16 @@
+// Only these records cross the wire. Identity comes from the server, never JSON.
+export type Start = { title: string }
+export type Decision = { id: int, revision: int, choice: string }
+export type Stop = { id: int }
+export type Watch = {}
+export type Open = { name: string }
+export type Run = { sessionId: int, title: string }
+export type Close = { sessionId: int }
+export type Session = { id: int, name: string, closed: bool }
+export type Agent = { id: int, parentId: int, role: string, phase: string }
+export type Permission = { action: string, agentId: int, revision: int }
+export type Job = {
+  id: int, title: string, revision: int, phase: string,
+  published: int, trusted: bool, sessionId: int, agents: Agent[], pending: Permission | null
+}
+export type Board = { revision: int, jobs: Job[], sessions: Session[] }

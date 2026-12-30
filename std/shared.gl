@@ -1,0 +1,18 @@
+// Reference counting.
+
+export extern "intrinsic" {
+  // A value with many owners. The value cannot change. To share a value
+  // that changes, put a `Mutex` inside.
+  type Shared<T>
+
+  impl<T> Shared<T> {
+    of(value: T): Shared<T>
+    // A copy of the value.
+    get(self): T
+  }
+}
+
+impl<T> Shared<T> {
+  // Returning the handle uses the ordinary shared-owner copy semantics.
+  function clone(self): Shared<T> { return self }
+}

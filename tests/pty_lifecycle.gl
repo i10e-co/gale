@@ -1,0 +1,47 @@
+import { PtyError, ptyOptions, spawnPty } from "std/pty"
+import { cancellationToken } from "std/task"
+import { env } from "std/process"
+import { address, addressOf } from "std/memory"
+
+extern "C" {
+  function waitpid(pid: i32, status: int, options: i32): i32
+  function fcntl(fd: i32, operation: i32): i32
+}
+function count(): int {
+  let n = 0
+  unsafe {
+    for (let i = 0; i < 256; i++) {
+      if (fcntl(i32(i), 1) >= 0) n++
+    }
+  }
+  return n
+}
+function abandon(): int throws PtyError {
+  const p = try spawnPty(ptyOptions("/bin/sleep", ["10"]))
+  return p.pid()
+}
+function missing(): bool throws PtyError {
+  try spawnPty(ptyOptions("/does/not/exist", []))
+  return false
+}
+export function main(): void throws PtyError {
+  const fd = env("PTY_TEST_FD") ?? "0"
+  const n = count()
+  for (let i = 0; i < 12; i++) {
+    const pid = try abandon()
+    unsafe {
+      let status: i32 = 0
+      assert(waitpid(i32(pid), address(addressOf(&status)), 1) == -1)
+    }
+    assert(catch (missing()) { e => e.errno == 2 })
+    const p = try spawnPty(ptyOptions("/bin/sh", ["-c", "test ! -e /dev/fd/$1 && printf ok", "sh", fd]))
+    assert((try p.readCancellable(2, 2000, cancellationToken())) == "ok")
+    assert((try p.waitCancellable(2000, cancellationToken())).code == 0)
+    p.close()
+    assert(count() == n)
+  }
+  unsafe {
+    let status: i32 = 0
+    assert(waitpid(-1, address(addressOf(&status)), 1) == -1)
+  }
+}

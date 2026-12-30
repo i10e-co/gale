@@ -1,0 +1,14 @@
+{
+  "name": "tree-sitter-gale",
+  "version": "0.1.0",
+  "description": "Tree-sitter grammar for the Gale language",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "generate": "tree-sitter generate --abi 14",
+    "test": "tree-sitter test && node test/parse-examples.mjs"
+  },
+  "devDependencies": {
+    "tree-sitter-cli": "^0.25.0"
+  }
+}

@@ -1,0 +1,80 @@
+import { Codec, Decoded, refine } from "std/codec"
+import { Context, Result, Fault, route, contract, procedure, subscription, router, mount, use, bearer, context, invoke, dispatch, ok, fail } from "std/rpc"
+import { Request } from "std/server"
+import { cancel, Channel, cancellationToken } from "std/task"
+import { getString, quote } from "std/json"
+
+type Name = { text: string }
+function decode(src: string): Decoded<Name> {
+  const text = getString(src, "/text")
+  if (text == null) return { value: null, error: "$.text" }
+  return { value: { text }, error: "" }
+}
+
+function greet(ctx: Context, input: Name): Result<Name> {
+  if (input.text == "deny") return fail<Name>({ status: 400, code: "DENIED", message: "sensitive" })
+  if (input.text == "bug") return fail<Name>({ status: 500, code: "SECRET", message: "sensitive" })
+  const output: Name = { text: ctx.principal + input.text }
+  return ok(output)
+}
+
+export function main(): void {
+  const codec: Codec<Name> = { schema: `{"properties":{"text":{"type":"string"}}}`, encode: n => `{"text":${quote(n.text)}}`, decode }
+  let r = route("greet")
+  r.method = "GET"
+  r.path = "/hello/:name"
+  r.mappings = [{ field: "text", source: "path", key: "name" }]
+  r.errors = [{ code: "DENIED", status: 403, message: "Denied" }]
+  const input = refine(codec, n => n.text == "" ? "empty" : "")
+  const spec = contract(r, input, codec)
+  const trace = new Channel<string>()
+  const sub = subscription(contract(route("watch"), input, codec), (ctx, value, feed) => {
+    assert(ctx.lastEventId == "1")
+    assert(feed.heartbeat())
+    assert(feed.send("2", value))
+  })
+  const inner = use(router([procedure(spec, greet), sub]), (ctx, meta, next) => {
+    trace.send("in:" + ctx.principal)
+    const result = next(ctx)
+    trace.send("out")
+    return result
+  })
+  const api = bearer(mount(router([]), "people", inner), "token", "Ada")
+  let req: Request = { method: "GET", path: "/hello/Ann", body: "", query: "", headers: [], token: cancellationToken(), disconnected: () => false }
+  assert(dispatch(api, req).status == 401)
+  assert(trace.tryReceive() == null)
+  req.headers = ["Authorization: Bearer token", "Content-Type: application/json", "Last-Event-ID: 1"]
+  assert(dispatch(api, req).body == `{"text":"AdaAnn"}`)
+  assert(trace.receive() == "in:Ada" && trace.receive() == "out")
+  req.method = "POST"
+  req.path = "/rpc/people.greet"
+  req.body = `{"text":"deny"}`
+  const denied = dispatch(api, req)
+  assert(denied.status == 403 && !denied.body.includes("sensitive"))
+  req.body = `{"text":"bug"}`
+  assert(dispatch(api, req).status == 500)
+  req.body = "not json"
+  assert(dispatch(api, req).status == 400)
+  req.body = `{"text":""}`
+  assert(dispatch(api, req).status == 400)
+  req.body = `{"text":"Hi"}`
+  req.path = "/rpc/people.watch"
+  const stream = dispatch(api, req)
+  assert(stream.streaming)
+  const events = new Channel<string>()
+  stream.run({ send: text => { events.send(text); return true } })
+  assert(events.receive().startsWith(":"))
+  assert(events.receive() == `id: 2\ndata: {"text":"Hi"}\n\n`)
+  cancel(req.token)
+  assert(dispatch(api, req).status == 408)
+  let ctx = context()
+  ctx.headers = req.headers
+  let full = spec
+  full.route.name = "people.greet"
+  const n: Name = { text: "!" }
+  const value = invoke(api, full, ctx, n).value
+  assert(value != null && value.text == "Ada!")
+  cancel(ctx.token)
+  const error = invoke(api, full, ctx, n).error
+  assert(error != null && error.status == 408)
+}

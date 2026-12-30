@@ -1,0 +1,4 @@
+// error: Gale has no `undefined`
+function f(): void {
+  const x = undefined
+}

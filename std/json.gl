@@ -1,0 +1,441 @@
+import { codecField } from "std/codec"
+import { decodeAt, encode } from "std/utf8"
+
+// Byte offset in the original input, or input.length for unexpected EOF.
+export type JsonError = { offset: int, message: string }
+
+// Scalars hold either decoded text or their canonical JSON spelling. Children
+// are stored inline in copy-on-write arrays; a subtree can outlive its parent.
+const scalar = 0
+const quoted = 1
+const array = 2
+const object = 3
+type Member = { key: string, value: Document }
+export type Document = { kind: int, text: string, members: Member[] }
+
+export function parse(source: string): Document throws JsonError {
+  let pos = 0
+  const empty: Member[] = []
+  const root = try readValue(source, &pos, 0, empty)
+  skipSpace(source, &pos)
+  if (pos != source.length) throw { offset: pos, message: "trailing characters" }
+  return root
+}
+
+impl Document {
+  // JSON Pointer. The empty pointer selects this value. JSON null is a
+  // Document; only a missing target returns Gale null.
+  function get(self, pointer: string): Document | null {
+    let current = self
+    let pos = 0
+    while (pos < pointer.length) {
+      if (pointer.byteAt(pos) != 47) return null
+      pos++
+      const start = pos
+      while (pos < pointer.length && pointer.byteAt(pos) != 47) pos++
+      const members = current.members
+      let index = -1
+      if (current.kind == array) {
+        if (pos == start || (pos - start > 1 && pointer.byteAt(start) == 48)) return null
+        index = 0
+        for (let i = start; i < pos; i++) {
+          const digit = int(pointer.byteAt(i)) - 48
+          if (digit < 0 || digit > 9 || index > 922337203685477579) return null
+          index = index * 10 + digit
+          if (index >= members.length) return null
+        }
+      } else if (current.kind == object) {
+        // Unknown escapes stay literal, as in the original pointer API.
+        let key = pointer.slice(start, pos)
+        if (key.includes("~")) key = key.replaceAll("~1", "/").replaceAll("~0", "~")
+        // Upper bound in stable key order: the last duplicate wins.
+        let lo = 0
+        let hi = members.length
+        while (lo < hi) {
+          const mid = (lo + hi) / 2
+          if (members[mid].key <= key) lo = mid + 1
+          else hi = mid
+        }
+        if (lo == 0 || members[lo - 1].key != key) return null
+        index = lo - 1
+      } else return null
+      current = members[index].value
+    }
+    return current
+  }
+
+  function string(self, pointer: string): string | null {
+    const value = self.get(pointer)
+    if (value == null || value.kind != quoted) return null
+    return value.text
+  }
+
+  function raw(self, pointer: string): string {
+    const value = self.get(pointer)
+    if (value == null) return ""
+    if (value.kind == scalar) return value.text
+    let out = ""
+    write(value, &out)
+    return out
+  }
+}
+
+// Compatibility helpers validate the entire document before looking up a path.
+export function getString(document: string, pointer: string): string | null {
+  const root: Document | null = catch (parse(document)) { e => null }
+  if (root == null) return null
+  return root.string(pointer)
+}
+
+export function getRaw(document: string, pointer: string): string {
+  const root: Document | null = catch (parse(document)) { e => null }
+  if (root == null) return ""
+  return root.raw(pointer)
+}
+
+function write(value: Document, inout out: string): void {
+  if (value.kind == quoted) {
+    const text = quote(value.text)
+    out += text
+  } else if (value.kind == scalar) out += value.text
+  else {
+    const keyed = value.kind == object
+    if (keyed) out += "{"
+    else out += "["
+    const members = value.members
+    let first = true
+    for (let i = 0; i < members.length; i++) {
+      if (keyed && i + 1 < members.length && members[i].key == members[i + 1].key) continue
+      if (!first) out += ","
+      first = false
+      if (keyed) {
+        const key = quote(members[i].key)
+        out += key
+        out += ":"
+      }
+      write(members[i].value, &out)
+    }
+    if (keyed) out += "}"
+    else out += "]"
+  }
+}
+
+// Consume the valid prefix of a malformed UTF-8 sequence. For example a
+// truncated three-byte sequence can need one replacement, not two.
+function invalidWidth(s: string, i: int): int {
+  const first = int(s.byteAt(i))
+  if (first < 194 || first > 244 || i + 1 == s.length) return 1
+  const second = int(s.byteAt(i + 1))
+  if (second < 128 || second > 191 || (first == 224 && second < 160) ||
+      (first == 237 && second >= 160) || (first == 240 && second < 144) ||
+      (first == 244 && second >= 144)) return 1
+  if (first >= 240 && i + 2 < s.length && s.byteAt(i + 2) >= 128 && s.byteAt(i + 2) <= 191) return 3
+  return 2
+}
+
+// Keep the appended value local. Both backends can grow a unique string in
+// place this way, even across many small escaped spans.
+function appendSpan(inout out: string, s: string, start: int, end: int): void {
+  if (end > start) {
+    const span = s.slice(start, end)
+    out += span
+  }
+}
+
+// Gale strings may contain arbitrary bytes. As before, quoting is lossy
+// for invalid UTF-8; parsing an invalid byte sequence is an error instead.
+export function quote(value: string): string {
+  let out = "\""
+  let start = 0
+  let i = 0
+  while (i < value.length) {
+    const c = int(value.byteAt(i))
+    if (c >= 32 && c < 128 && c != 34 && c != 92) {
+      i++
+      continue
+    }
+    if (c >= 128) {
+      const ch = decodeAt(value, i)
+      if (ch != null) {
+        i += ch.size
+        continue
+      }
+    }
+    appendSpan(&out, value, start, i)
+    if (c == 34) out += "\\\""
+    else if (c == 92) out += "\\\\"
+    else if (c == 8) out += "\\b"
+    else if (c == 9) out += "\\t"
+    else if (c == 10) out += "\\n"
+    else if (c == 12) out += "\\f"
+    else if (c == 13) out += "\\r"
+    else if (c < 32) {
+      const hex = "0123456789abcdef"
+      const escaped = "\\u00" + hex.charAt(c / 16) + hex.charAt(c % 16)
+      out += escaped
+    } else {
+      out += "�"
+      i += invalidWidth(value, i) - 1
+    }
+    i++
+    start = i
+  }
+  if (start == 0) out += value
+  else appendSpan(&out, value, start, i)
+  out += "\""
+  return out
+}
+
+function peek(s: string, pos: int): int {
+  return pos < s.length ? int(s.byteAt(pos)) : -1
+}
+
+function skipSpace(s: string, inout pos: int): void {
+  while (pos < s.length) {
+    const c = s.byteAt(pos)
+    if (c != 32 && c != 9 && c != 10 && c != 13) break
+    pos++
+  }
+}
+
+function readValue(s: string, inout pos: int, depth: int, empty: Member[]): Document throws JsonError {
+  skipSpace(s, &pos)
+  const c = peek(s, pos)
+  if (c == 34) {
+    const text = try readString(s, &pos)
+    return { kind: quoted, text, members: empty }
+  }
+  if (c == 123 || c == 91) {
+    // The old decoder started with a budget of 128 and rejected depth 128.
+    if (depth >= 127) throw { offset: pos, message: "nesting limit exceeded" }
+    const keyed = c == 123
+    const close = keyed ? 125 : 93
+    // Insert small objects in order without a merge buffer. For larger ones
+    // switch to one stable sort so reverse-sorted input stays O(n log n).
+    const small = 8
+    let members: Member[] = []
+    pos++
+    skipSpace(s, &pos)
+    if (peek(s, pos) != close) {
+      while (true) {
+        let key = ""
+        if (keyed) {
+          if (peek(s, pos) != 34) throw { offset: pos, message: "expected object key" }
+          key = try readString(s, &pos)
+          skipSpace(s, &pos)
+          if (peek(s, pos) != 58) throw { offset: pos, message: "expected colon" }
+          pos++
+        }
+        const value = try readValue(s, &pos, depth + 1, empty)
+        if (keyed && members.length < small) {
+          let i = members.length
+          while (i > 0 && members[i - 1].key > key) i--
+          members.insert(i, { key, value })
+        } else members.push({ key, value })
+        skipSpace(s, &pos)
+        if (peek(s, pos) == close) break
+        if (peek(s, pos) != 44) throw { offset: pos, message: "expected comma or closing delimiter" }
+        pos++
+        skipSpace(s, &pos)
+      }
+    }
+    pos++
+    if (keyed && members.length > small) members.sortBy((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
+    return { kind: keyed ? object : array, text: "", members }
+  }
+  if (c == 45 || isDigit(c)) {
+    const text = try readNumber(s, &pos)
+    return { kind: scalar, text, members: empty }
+  }
+  const literal = c == 116 ? "true" : c == 102 ? "false" : "null"
+  for (let i = 0; i < literal.length; i++) {
+    if (peek(s, pos) != int(literal.byteAt(i))) throw { offset: pos, message: "expected JSON value" }
+    pos++
+  }
+  return { kind: scalar, text: literal, members: empty }
+}
+
+function hexQuad(s: string, inout pos: int): int throws JsonError {
+  let value = 0
+  for (let i = 0; i < 4; i++) {
+    const c = peek(s, pos)
+    value *= 16
+    if (isDigit(c)) value += c - 48
+    else if (c >= 65 && c <= 70) value += c - 55
+    else if (c >= 97 && c <= 102) value += c - 87
+    else throw { offset: pos, message: "expected hexadecimal digit" }
+    pos++
+  }
+  return value
+}
+
+function readEscape(s: string, inout pos: int): string throws JsonError {
+  const c = peek(s, pos)
+  if (c < 0) throw { offset: pos, message: "incomplete escape" }
+  pos++
+  if (c == 34) return "\""
+  if (c == 92) return "\\"
+  if (c == 47) return "/"
+  if (c == 110) return "\n"
+  if (c == 114) return "\r"
+  if (c == 116) return "\t"
+  if (c == 98) return encode(8) ?? ""
+  if (c == 102) return encode(12) ?? ""
+  if (c != 117) throw { offset: pos - 1, message: "invalid escape" }
+  let code = try hexQuad(s, &pos)
+  if (code >= 0xd800 && code <= 0xdbff) {
+    if (peek(s, pos) != 92 || peek(s, pos + 1) != 117) throw { offset: pos, message: "expected low surrogate" }
+    pos += 2
+    const low = try hexQuad(s, &pos)
+    if (low < 0xdc00 || low > 0xdfff) throw { offset: pos - 4, message: "invalid low surrogate" }
+    code = 0x10000 + (code - 0xd800) * 1024 + low - 0xdc00
+  }
+  const decoded = encode(code)
+  if (decoded == null) throw { offset: pos - 4, message: "unpaired surrogate" }
+  return decoded
+}
+
+function readString(s: string, inout pos: int): string throws JsonError {
+  pos++
+  let start = pos
+  let out = ""
+  while (pos < s.length) {
+    const c = s.byteAt(pos)
+    if (c == 34 || c == 92) {
+      pos++
+      if (c == 34 && out.length == 0) return s.slice(start, pos - 1)
+      appendSpan(&out, s, start, pos - 1)
+      if (c == 34) return out
+      const part = try readEscape(s, &pos)
+      out += part
+      start = pos
+    } else if (c < 32) throw { offset: pos, message: "control character in string" }
+    else if (c >= 128) {
+      const ch = decodeAt(s, pos)
+      if (ch == null) throw { offset: pos, message: "invalid UTF-8" }
+      pos += ch.size
+    } else pos++
+  }
+  throw { offset: pos, message: "unterminated string" }
+}
+
+function isDigit(c: int): bool {
+  return c >= 48 && c <= 57
+}
+
+function fits(n: u64, digit: u64): bool {
+  return n < 1844674407370955161 || (n == 1844674407370955161 && digit <= 5)
+}
+
+// Preserve exact integers in the signed/unsigned 64-bit range. The reference
+// decimal parser keeps the longest significand fitting u64, then scales its
+// binary64 conversion by a power of ten (not a single strtod of the token).
+function readNumber(s: string, inout pos: int): string throws JsonError {
+  const start = pos
+  const negative = s.byteAt(pos) == 45
+  if (negative) pos++
+  if (!isDigit(peek(s, pos))) throw { offset: pos, message: "expected digit" }
+  const zero = s.byteAt(pos) == 48
+  let n: u64 = 0
+  let power = 0
+  while (isDigit(peek(s, pos))) {
+    const digit = u64(s.byteAt(pos)) - 48
+    if (power == 0 && fits(n, digit)) n = n * 10 + digit
+    else power++
+    pos++
+    if (zero) break
+  }
+  let decimal = power != 0
+  if (peek(s, pos) == 46) {
+    decimal = true
+    pos++
+    if (!isDigit(peek(s, pos))) throw { offset: pos, message: "expected fractional digit" }
+    let full = false
+    while (isDigit(peek(s, pos))) {
+      const digit = u64(s.byteAt(pos)) - 48
+      if (full || !fits(n, digit)) full = true
+      else {
+        n = n * 10 + digit
+        power--
+      }
+      pos++
+    }
+  }
+  if (peek(s, pos) == 101 || peek(s, pos) == 69) {
+    decimal = true
+    pos++
+    const minus = peek(s, pos) == 45
+    if (minus || peek(s, pos) == 43) pos++
+    if (!isDigit(peek(s, pos))) throw { offset: pos, message: "expected exponent digit" }
+    let exponent = 0
+    while (isDigit(peek(s, pos))) {
+      if (exponent < 2147483648) exponent = exponent * 10 + int(s.byteAt(pos)) - 48
+      pos++
+    }
+    power += minus ? -exponent : exponent
+  }
+  const minMagnitude = u64(9223372036854775807) + 1
+  if (!decimal && (!negative || (n > 0 && n <= minMagnitude))) return s.slice(start, pos)
+  const sign = negative ? "-" : ""
+  if (n == 0 || power < -343) return sign + "0.0"
+  if (power > 308) throw { offset: start, message: "number out of range" }
+  let value = float(n)
+  if (power < -308) {
+    value /= 1e308
+    power += 308
+  }
+  if (power < 0) value /= parseFloat("1e" + string(-power)) ?? 1.0
+  if (power > 0) value *= parseFloat("1e" + string(power)) ?? 1.0
+  if (value > 1.7976931348623157e308) throw { offset: start, message: "number out of range" }
+  return sign + decimalText(value)
+}
+
+// Gale prints fixed notation for exponents -6..20, JSON for -5..15. In the
+// large fixed range string(float) contains the exact integer. Round that to
+// the shortest significand that parses back to this same float.
+function decimalText(value: float): string {
+  const text = string(value)
+  const e = text.indexOf("e")
+  if (e >= 0) {
+    if (e != 18) return text
+    return scientific(value, text.slice(0, e).replaceAll(".", ""), text.slice(e + 1, text.length))
+  }
+  if (text.startsWith("0.00000")) return scientific(value, text.slice(7, text.length), "-6")
+  if (text.includes(".")) return text
+  if (text.length <= 16) return text + ".0"
+  let digits = ""
+  const exp = text.length - 1
+  for (let len = 17; len > 0; len--) {
+    let prefix = parseInt(text.slice(0, len)) ?? 0
+    const next = peek(text, len)
+    if (next > 53 || (next == 53 && (prefix % 2 != 0 || text.slice(len + 1, text.length) != "0".repeat(exp - len)))) prefix++
+    const trial = string(prefix)
+    if (parseFloat(trial + "e" + string(text.length - len)) != value) break
+    digits = trial
+    if (trial.length > len) return "1e+" + string(exp + 1)
+  }
+  return scientific(value, digits, "+" + string(exp))
+}
+
+function scientific(value: float, digits: string, exponent: string): string {
+  if (digits.length < 2) return digits + "e" + exponent
+  // At a power of two the gap to the next float is twice the gap to the
+  // previous one. The nearest 16-digit decimal may not round-trip even
+  // though its upper neighbor does. Gale then prints a 17th digit.
+  if (digits.length == 17) {
+    const upper = (parseInt(digits.slice(0, 16)) ?? 0) + 1
+    const power = (parseInt(exponent) ?? 0) - 15
+    if (parseFloat(string(upper) + "e" + string(power)) == value) {
+      const shorter = string(upper)
+      return shorter.slice(0, 1) + "." + shorter.slice(1, 16) + "e" + exponent
+    }
+  }
+  return digits.slice(0, 1) + "." + digits.slice(1, digits.length) + "e" + exponent
+}
+
+// The compiler builds these from the resolved type, not a copy of its declaration.
+export extern "intrinsic" {
+  function stringify<T>(value: T): string
+  function decode<T>(source: string): T throws JsonError
+  function schema<T>(): string
+}

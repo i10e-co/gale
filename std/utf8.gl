@@ -1,0 +1,33 @@
+import { fromByte } from "std/bytes"
+
+// Offsets and sizes are in bytes. A Unicode scalar need not be a whole
+// grapheme or occupy one display column.
+export type Scalar = { value: int, size: int }
+
+export function decodeAt(data: string, offset: int): Scalar | null {
+  if (offset < 0 || offset >= data.length) return null
+  const first = int(data.byteAt(offset))
+  if (first < 128) return { value: first, size: 1 }
+  if (first < 194 || first > 244) return null
+  const size = first < 224 ? 2 : first < 240 ? 3 : 4
+  if (size > data.length - offset) return null
+  let value = first & (size == 2 ? 31 : size == 3 ? 15 : 7)
+  for (let i = 1; i < size; i++) {
+    const byte = int(data.byteAt(offset + i))
+    if (byte < 128 || byte > 191) return null
+    value = value * 64 + byte % 64
+  }
+  if ((size == 3 && value < 2048) || (size == 4 && value < 65536) ||
+      (value >= 0xd800 && value <= 0xdfff) || value > 0x10ffff) return null
+  return { value, size }
+}
+
+export function encode(value: int): string | null {
+  if (value < 0 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) return null
+  if (value < 128) return fromByte(value)
+  const last = fromByte(128 + value % 64)
+  if (value < 2048) return fromByte(192 + value / 64) + last
+  const tail = fromByte(128 + value / 64 % 64) + last
+  if (value < 65536) return fromByte(224 + value / 4096) + tail
+  return fromByte(240 + value / 262144) + fromByte(128 + value / 4096 % 64) + tail
+}

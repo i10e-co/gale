@@ -1,0 +1,413 @@
+// Unix PTYs and nonterminal subprocesses. No child-side runtime allocation, reference counting, logging
+// or locks: prepare all data (including signal masks) on the calling thread.
+import {
+  address, addressOf, atomicCAS, atomicStore, bytesAddress, functionAddress,
+  loadInt, storeInt, load, pointer
+} from "std/memory"
+
+extern "C" {
+  function gale_alloc(n: int): int
+  function gale_free(p: int): void
+  function gale_obj_new(size: int, drop: int): int
+  function gale_cancel_requested(token: int): int
+  function gale_clock(): int
+  function gale_sleep(ms: int): void
+  function gale_errno(): int
+  function gale_darwin(): bool
+  function gale_fork_lock(): void
+  function gale_fork_unlock(): void
+  function gale_fd_ceiling(): int
+  function gale_close_extra(limit: int): bool
+  function dlsym(handle: int, name: int): int
+  function memchr(src: int, value: i32, n: int): int
+  function memcmp(a: int, b: int, n: int): i32
+  function strlen(text: int): int
+  function memset(dst: int, value: i32, n: int): int
+  function sigaction(sig: i32, action: int, saved: int): i32
+  function sigemptyset(mask: int): i32
+  function sigfillset(mask: int): i32
+  function pthread_sigmask(how: i32, mask: int, old: int): i32
+  function sigprocmask(how: i32, mask: int, old: int): i32
+  function openpty(master: int, slave: int, name: int, termios: int, size: int): i32
+  function socketpair(domain: i32, kind: i32, protocol: i32, pair: int): i32
+  function send(fd: i32, data: int, n: int, flags: i32): int
+  function pipe(pair: int): i32
+  function ioctl(fd: i32, request: int, reg: int, x3: int, x4: int, x5: int, x6: int, x7: int, stack: int): i32
+  function fcntl(fd: i32, op: i32, reg: int, x3: int, x4: int, x5: int, x6: int, x7: int, stack: int): i32
+  function close(fd: i32): i32
+  function dup2(fd: i32, target: i32): i32
+  function read(fd: i32, buf: int, n: int): int
+  function write(fd: i32, buf: int, n: int): int
+  function poll(fds: int, count: int, delay: i32): i32
+  function fork(): i32
+  function setsid(): i32
+  function chdir(path: int): i32
+  function execve(path: int, argv: int, envp: int): i32
+  function _exit(status: i32): never
+  function waitpid(pid: i32, status: int, options: i32): i32
+  function kill(pid: i32, sig: i32): i32
+}
+
+// Shared opaque object layout. The short state lock serializes waitpid,
+// signal, close, ioctl and nonblocking syscalls. Never sleep holding it.
+const LOCK = 16
+const FD = 24
+const PID = 32
+const STATUS = 40 // 0 running, >0 raw status + 1, negative: lost ownership
+const READER = 48
+const WRITER = 56
+const ERROR = 64
+const EOF = 72
+const INPUT = 80 // Separate stdin socket for subprocesses; zero for PTYs.
+const CLOSED = -1
+const TIMEOUT = -2
+const CANCELLED = -3
+const BUSY = -4
+const EXITED = -5
+const TOO_BIG = -6
+const OS = -1000 // subtract errno
+const EINTR = 4
+
+type Pair = extern "C" { first: i32, second: i32 }
+type PollFd = extern "C" { fd: i32, events: i16, revents: i16 }
+
+function lock(p: int): void {
+  unsafe { while (atomicCAS(p + LOCK, 0, 1) != 0) gale_sleep(1) }
+}
+function unlock(p: int): void { unsafe { atomicStore(p + LOCK, 0) } }
+
+// Darwin arm64 variadics go on the stack, Linux and Intel use registers.
+function control(fd: i32, op: int, value: int): i32 {
+  unsafe { return ioctl(fd, op, value, 0, 0, 0, 0, 0, value) }
+}
+function flag(fd: i32, op: i32, value: int): bool {
+  unsafe { return fcntl(fd, op, value, 0, 0, 0, 0, 0, value) >= 0 }
+}
+
+function child(slave: i32, input: i32, output: i32, argv: int, env: int, cwd: int, masks: int, limit: int, mac: bool): never {
+  unsafe {
+    let report = output
+    let ok = true
+    // Reset even ignored dispositions. Linux libc reserves signals 32/33.
+    for (let n = 1; n <= (mac ? 31 : 64); n++) {
+      if (n == 9 || n == (mac ? 17 : 19) || (!mac && (n == 32 || n == 33))) continue
+      if (sigaction(i32(n), masks, 0) != 0) {
+        ok = false
+        break
+      }
+    }
+    // setsid + TIOCSCTTY also installs our group as foreground. Move the
+    // error pipe only after all three slave dup2 calls (slave may be fd 3).
+    if (ok && setsid() >= 0 && (input >= 0 || control(slave, mac ? 0x20007461 : 0x540e, 0) >= 0) &&
+        dup2(input >= 0 ? input : slave, 0) >= 0 && dup2(slave, 1) >= 0 &&
+        (input >= 0 || dup2(slave, 2) >= 0) && dup2(report, 3) >= 0) {
+      report = 3
+      if (flag(report, 2, 1) && gale_close_extra(limit) && (cwd == 0 || chdir(cwd) == 0) &&
+          sigprocmask(mac ? 3 : 2, masks + 8, 0) == 0) execve(loadInt(argv), argv, env)
+    }
+    let error = gale_errno()
+    const info = address(addressOf(&error))
+    while (write(report, info, 8) < 0 && gale_errno() == EINTR) {}
+    _exit(127)
+  }
+}
+
+function reap(pid: i32, block: bool): int {
+  unsafe {
+    let status: i32 = 0
+    const data = address(addressOf(&status))
+    while (true) {
+      const result = waitpid(pid, data, block ? 0 : 1)
+      if (result == 0) return 0
+      if (result == pid) return int(status) + 1
+      if (gale_errno() != EINTR) return OS - gale_errno()
+    }
+  }
+}
+
+function launch(p: int, argv: int, env: int, cwd: int, size: int, masks: int, mac: bool): int {
+  unsafe {
+    const limit = gale_fd_ceiling()
+    let window = size
+    if (limit < 0) return OS - gale_errno()
+    let tty: Pair = { first: -1, second: -1 }
+    let input: Pair = { first: -1, second: -1 }
+    let report: Pair = { first: -1, second: -1 }
+    const reset: i32 = mac ? 3 : 2
+    memset(masks, 0, 512)
+    // Never rely on a PID being reserved when the host auto-reaps. Require
+    // ordinary SIGCHLD ownership; don't replace a host signal handler.
+    if (sigaction(mac ? 20 : 17, 0, masks) != 0) return OS - gale_errno()
+    const flags = int(load(pointer<i32>(masks + (mac ? 12 : 136))))
+    if (loadInt(masks) != 0 || (flags & (mac ? 32 : 2)) != 0) return OS - 10
+    memset(masks, 0, 256)
+    if (sigemptyset(masks + 8) != 0 || sigfillset(masks + 256) != 0) return OS - gale_errno()
+    gale_fork_lock()
+    // A socket for stdin permits MSG_NOSIGNAL without changing host signal
+    // policy. Use a distinct pipe for stdout so EOF is independent of stdin.
+    const opened = size == 0 ? pipe(address(addressOf(&tty))) : openpty(address(addressOf(&tty.first)), address(addressOf(&tty.second)), 0, 0, address(addressOf(&window)))
+    if (opened != 0) {
+      const failure = OS - gale_errno()
+      gale_fork_unlock()
+      return failure
+    }
+    let pid: i32 = -1
+    let error = 0
+    if (tty.first < 3 || tty.second < 3) error = OS - 9
+    else if (size == 0 && (socketpair(1, 1, 0, address(addressOf(&input))) != 0 ||
+        !flag(input.first, 2, 1) || !flag(input.second, 2, 1) || !flag(input.first, 4, mac ? 4 : 2048))) error = OS - gale_errno()
+    else if (!flag(tty.first, 2, 1) || !flag(tty.second, 2, 1) || !flag(tty.first, 4, mac ? 4 : 2048) ||
+        pipe(address(addressOf(&report))) != 0 || !flag(report.second, 2, 1) || !flag(report.first, 2, 1)) {
+      error = OS - gale_errno()
+    } else {
+      error = int(pthread_sigmask(reset, masks + 256, masks + 384))
+      if (error == 0) {
+        pid = fork()
+        if (pid == 0) child(tty.second, input.second, report.second, argv, env, cwd, masks, limit, mac)
+        if (pid < 0) error = OS - gale_errno()
+        pthread_sigmask(reset, masks + 384, 0)
+      } else error = OS - error
+    }
+    close(tty.second)
+    if (input.second >= 0) close(input.second)
+    if (report.second >= 0) close(report.second)
+    gale_fork_unlock()
+    if (pid > 0) {
+      let code = 0
+      const data = address(addressOf(&code))
+      let n = read(report.first, data, 8)
+      while (n < 0 && gale_errno() == EINTR) n = read(report.first, data, 8)
+      if (n != 0) {
+        error = OS - (n == 8 ? code : 5)
+        if (n != 8 && reap(pid, false) == 0) kill(pid, 9)
+        reap(pid, true)
+      }
+    }
+    if (report.first >= 0) close(report.first)
+    if (error != 0) {
+      close(tty.first)
+      if (input.first >= 0) close(input.first)
+    } else {
+      if (input.first >= 0) storeInt(p + INPUT, int(input.first))
+      storeInt(p + FD, int(tty.first))
+      storeInt(p + PID, int(pid))
+    }
+    return error
+  }
+}
+
+// The calling wrapper owns validated, NUL-terminated strings throughout
+// launch. Build fresh pointer vectors, never mutate the process environment.
+function item(array: int, i: int): int {
+  unsafe { return loadInt(array + 48 + i * 8) + 16 }
+}
+function overridden(entry: int, changes: int): bool {
+  unsafe {
+    const split = memchr(entry, 61, strlen(entry))
+    if (split == 0) return true
+    const n = split - entry
+    for (let i = 0; i < loadInt(changes + 8); i++) {
+      const value = item(changes, i)
+      const len = loadInt(value - 8)
+      if (len >= n && (len == n || load(pointer<u8>(value + n)) == 61) && memcmp(entry, value, n) == 0) return true
+    }
+    return false
+  }
+}
+function prepare(p: int, args: int, cwd: int, changes: int, clean: int, size: int, buf: int): int {
+  unsafe {
+    const mac = gale_darwin()
+    const argv = buf + 512
+    const argc = loadInt(args + 8)
+    const env = argv + 8 * (argc + 1)
+    for (let i = 0; i < argc; i++) storeInt(argv + 8 * i, item(args, i))
+    storeInt(argv + 8 * argc, 0)
+    let count = 0
+    let bytes = 0
+    if (clean == 0) {
+      const symbol = dlsym(mac ? -2 : 0, bytesAddress("environ"))
+      if (symbol == 0) return OS - 2
+      const base = loadInt(symbol)
+      for (let at = base; at != 0 && loadInt(at) != 0; at += 8) {
+        const entry = loadInt(at)
+        bytes += strlen(entry) + 1
+        if (bytes > 1048576 || count >= 8192) return TOO_BIG
+        if (!overridden(entry, changes)) {
+          storeInt(env + 8 * count, entry)
+          count++
+        }
+      }
+    }
+    for (let i = 0; i < loadInt(changes + 8); i++) {
+      const entry = item(changes, i)
+      if (memchr(entry, 61, loadInt(entry - 8)) != 0) {
+        if (count >= 8192) return TOO_BIG
+        storeInt(env + 8 * count, entry)
+        count++
+      }
+    }
+    storeInt(env + 8 * count, 0)
+    return launch(p, argv, env, loadInt(cwd + 8) == 0 ? 0 : cwd + 16, size, buf, mac)
+  }
+}
+
+// Only under LOCK. The session leader's unreaped PID pins the group ID.
+function refresh(p: int): int {
+  unsafe {
+    let result = loadInt(p + STATUS)
+    if (result == 0) {
+      result = reap(i32(loadInt(p + PID)), false)
+      storeInt(p + STATUS, result)
+    }
+    return result
+  }
+}
+
+// Close marks the master negative. A poller may still have its number on
+// the stack; the last lease physically closes it before allowing reuse.
+function retire(p: int): void {
+  unsafe {
+    const input = loadInt(p + INPUT)
+    if (input < -1 && loadInt(p + WRITER) == 0) {
+      close(i32(-input))
+      storeInt(p + INPUT, -1)
+    }
+    const fd = loadInt(p + FD)
+    if (fd < 0 && loadInt(p + READER) == 0 && loadInt(p + WRITER) == 0) {
+      close(i32(-fd))
+      storeInt(p + FD, 0)
+    }
+  }
+}
+
+export function gale_pty_close(p: int): void {
+  unsafe {
+    lock(p)
+    const fd = loadInt(p + FD)
+    if (fd > 0) {
+      storeInt(p + FD, -fd)
+      if (loadInt(p + INPUT) > 0) storeInt(p + INPUT, -loadInt(p + INPUT))
+      if (refresh(p) == 0) {
+        const pid = i32(loadInt(p + PID))
+        if (kill(-pid, 9) != 0) kill(pid, 9)
+      }
+      retire(p)
+    }
+    unlock(p)
+    while (loadInt(p + PID) > 0) {
+      lock(p)
+      const done = refresh(p) != 0
+      unlock(p)
+      if (done) break
+      gale_sleep(2)
+    }
+  }
+}
+
+export function gale_pty_start(args: int, cwd: int, changes: int, clean: int, size: int): int {
+  unsafe {
+    const p = gale_obj_new(88, functionAddress(gale_pty_close))
+    const buf = gale_alloc(512 + 8 * (loadInt(args + 8) + 8194))
+    storeInt(p + ERROR, prepare(p, args, cwd, changes, clean, size, buf))
+    gale_free(buf)
+    return p
+  }
+}
+
+export function gale_pty_pid(p: int): int {
+  unsafe { return loadInt(p + PID) == 0 ? loadInt(p + ERROR) : loadInt(p + PID) }
+}
+
+export function gale_pty_status(p: int): int {
+  lock(p)
+  const status = refresh(p)
+  unlock(p)
+  return status
+}
+
+export function gale_pty_control(p: int, op: int, value: int): int {
+  unsafe {
+    const mac = gale_darwin()
+    lock(p)
+    const fd = i32(loadInt(p + FD))
+    let result = 0
+    if (fd <= 0) result = CLOSED
+    else if (op == 5) {
+      const input = loadInt(p + INPUT)
+      if (input > 0) storeInt(p + INPUT, -input)
+      retire(p)
+    } else if (op <= 1) {
+      let size = value
+      const get = mac ? 0x40087468 : 0x5413
+      const set = mac ? 0x80087467 : 0x5414
+      if (control(fd, op == 0 ? get : set, address(addressOf(&size))) < 0) result = OS - gale_errno()
+      else result = size & 0xffffffff
+    } else {
+      const status = refresh(p)
+      const pid = loadInt(p + PID)
+      if (status != 0) result = status < 0 ? status : EXITED
+      else if (op == 4) {
+        // TIOCSIG targets the kernel's foreground group without looking up
+        // and then racing a reusable numeric pgid. Linux accepts INT/QUIT/TSTP.
+        if (control(fd, mac ? 0x2000745f : 0x40045436, value) < 0) result = OS - gale_errno()
+      } else if (kill(i32(op == 2 ? pid : -pid), i32(value)) < 0) result = OS - gale_errno()
+    }
+    unlock(p)
+    return result
+  }
+}
+
+function transfer(p: int, fd: i32, data: int, count: int, writing: bool, ms: int, token: int): int {
+  unsafe {
+    const mac = gale_darwin()
+    const end = gale_clock() + ms
+    let event: PollFd = { fd, events: writing ? 4 : 1, revents: 0 }
+    const events = address(addressOf(&event))
+    while (true) {
+      if (gale_cancel_requested(token) != 0) return CANCELLED
+      const left = end - gale_clock()
+      if (ms > 0 && left <= 0) return TIMEOUT
+      lock(p)
+      if (loadInt(p + FD) <= 0 || (writing && loadInt(p + INPUT) < 0)) {
+        unlock(p)
+        return CLOSED
+      }
+      let n = 0
+      if (writing && loadInt(p + INPUT) > 0) n = send(fd, data, count, mac ? 0x80000 : 0x4000)
+      else if (writing) n = write(fd, data, count)
+      else if (loadInt(p + EOF) == 0) n = read(fd, data, count)
+      const error = n < 0 ? gale_errno() : 0
+      // Never infer EOF from POLLHUP: bytes may still be queued.
+      if (!writing && (n == 0 || (!mac && error == 5 && loadInt(p + INPUT) == 0))) {
+        storeInt(p + EOF, 1)
+        n = 0
+      }
+      unlock(p)
+      if (n >= 0) return n
+      if (error == EINTR) continue
+      if (error != (mac ? 35 : 11)) return OS - error
+      if (poll(events, 1, i32(ms > 0 && left < 20 ? left : 20)) < 0 && gale_errno() != EINTR) return OS - gale_errno()
+    }
+  }
+}
+
+// A negative result is an error. The caller owns data for the duration.
+export function gale_pty_io(p: int, data: int, count: int, writing: int, ms: int, token: int): int {
+  unsafe {
+    const lease = p + (writing == 0 ? READER : WRITER)
+    lock(p)
+    const fd = i32(loadInt(p + (writing != 0 && loadInt(p + INPUT) != 0 ? INPUT : FD)))
+    if (fd <= 0 || loadInt(lease) != 0) {
+      unlock(p)
+      return fd <= 0 ? CLOSED : BUSY
+    }
+    storeInt(lease, 1)
+    unlock(p)
+    const n = transfer(p, fd, data, count, writing != 0, ms, token)
+    lock(p)
+    storeInt(lease, 0)
+    retire(p)
+    unlock(p)
+    return n
+  }
+}

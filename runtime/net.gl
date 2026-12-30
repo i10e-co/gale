@@ -1,0 +1,408 @@
+// Numeric TCP for std/net. The caller borrows Str and object pointers across
+// the ABI; every returned pointer owns one reference.
+import { address, addressOf, bytesAddress, functionAddress, load, loadInt, pointer, sizeOf, store, storeByte } from "std/memory"
+
+extern "C" {
+  function gale_obj_new(size: int, drop: int): int
+  function gale_alloc(n: int): int
+  function gale_free(p: int): void
+  function gale_str_new(bytes: int, len: int): int
+  function gale_cancel_requested(token: int): int
+  function gale_clock(): int
+  function gale_errno(): int
+  function gale_darwin(): bool
+
+  function socket(family: i32, kind: i32, protocol: i32): i32
+  function bind(fd: i32, addr: int, len: i32): i32
+  function listen(fd: i32, backlog: i32): i32
+  function getsockname(fd: i32, addr: int, len: int): i32
+  function connect(fd: i32, addr: int, len: i32): i32
+  function accept(fd: i32, addr: int, len: int): i32
+  function shutdown(fd: i32, how: i32): i32
+  function close(fd: i32): i32
+  function poll(fds: int, count: int, timeout: i32): i32
+  function getsockopt(fd: i32, level: i32, option: i32, value: int, len: int): i32
+  function setsockopt(fd: i32, level: i32, option: i32, value: int, len: i32): i32
+  // fcntl is variadic. Darwin arm64 reads its first vararg at SP, Linux
+  // reads it in the third argument register. Supply the word in both places.
+  function fcntl(fd: i32, cmd: i32, arg: int, a: int, b: int, c: int, d: int, e: int, stackArg: int): i32
+  function recv(fd: i32, data: int, size: int, flags: i32): int
+  function send(fd: i32, data: int, size: int, flags: i32): int
+  function inet_pton(family: i32, text: int, addr: int): i32
+  function inet_ntop(family: i32, addr: int, text: int, size: i32): int
+  function strerror(code: i32): int
+  function strlen(text: int): int
+  function memcpy(dst: int, src: int, n: int): int
+}
+
+// Never publish a bare fd. The payload after (rc, drop) is immutable: the
+// last release, not a reader, writer or call to finish, closes the descriptor.
+const OBJ_DATA = 16
+type Socket = { fd: i32, error: int, timeout: int }
+
+function value(p: int): Socket {
+  unsafe { return load(pointer<Socket>(p + OBJ_DATA)) }
+}
+
+function destroy(p: int): void {
+  const fd = value(p).fd
+  unsafe { if (fd >= 0) close(fd) }
+}
+
+function handle(fd: i32, error: int): int { return socketHandle(fd, error, 0) }
+
+function socketHandle(fd: i32, error: int, timeout: int): int {
+  unsafe {
+    const p = gale_obj_new(OBJ_DATA + sizeOf<Socket>(), functionAddress(destroy))
+    store(pointer<Socket>(p + OBJ_DATA), { fd, error, timeout })
+    return p
+  }
+}
+
+function text(s: string): int {
+  unsafe { return gale_str_new(bytesAddress(s), s.length) }
+}
+
+function tagged(prefix: string, cstr: int, suffix: string): int {
+  unsafe {
+    const n = strlen(cstr)
+    const len = prefix.length + n + suffix.length
+    const buf = gale_alloc(len)
+    memcpy(buf, bytesAddress(prefix), prefix.length)
+    memcpy(buf + prefix.length, cstr, n)
+    memcpy(buf + prefix.length + n, bytesAddress(suffix), suffix.length)
+    const result = gale_str_new(buf, len)
+    gale_free(buf)
+    return result
+  }
+}
+
+// Positive codes are saved errno values. The wrapper checks the result before
+// publishing a handle. Empty is success/EOF, '+' is data, 'T' is a timeout.
+const INVALID_ADDRESS = -1
+const TIMED_OUT = -2
+const CONNECT_TIMEOUT = -3
+const CANCELLED = -4
+
+function status(code: int): int {
+  if (code == 0) return text("")
+  if (code == INVALID_ADDRESS) return text("-expected IP:port or [IPv6]:port")
+  if (code == CANCELLED) return text("-cancelled")
+  if (code == TIMED_OUT) return text("Ttimed out")
+  if (code == CONNECT_TIMEOUT) return text("Tconnection timed out")
+  unsafe {
+    // EAGAIN/EWOULDBLOCK and ETIMEDOUT, respectively.
+    const timeout = gale_darwin() ? code == 35 || code == 60 : code == 11 || code == 110
+    return tagged(timeout ? "T" : "-", strerror(i32(code)), ` (os error ${code})`)
+  }
+}
+
+// sockaddr_in and sockaddr_in6 overlap through the port. The IPv4 address
+// occupies the flowinfo slot in sockaddr_in6; the IPv6 address starts at +8.
+type SockAddr = extern "C" { family: u16, port: u16, ipv4: u32, hi: int, lo: int, scope: u32 }
+
+function emptyAddr(): SockAddr {
+  return { family: 0, port: 0, ipv4: 0, hi: 0, lo: 0, scope: 0 }
+}
+
+function family(ipv6: bool): i32 {
+  if (!ipv6) return 2
+  unsafe { return gale_darwin() ? 30 : 10 }
+}
+
+function swapPort(port: int): int {
+  return (port & 255) * 256 + port / 256
+}
+
+function decimal(s: string, start: int, end: int, limit: int): int {
+  if (start >= end) return -1
+  let n = 0
+  for (let i = start; i < end; i++) {
+    const digit = int(s.byteAt(i)) - 48
+    if (digit < 0 || digit > 9) return -1
+    n = n * 10 + digit
+    if (n > limit) return -1
+  }
+  return n
+}
+
+// Darwin's inet_pton permits oversized hex groups and leading zeroes in
+// IPv4 octets. Also reject embedded NULs before passing a C string to libc.
+function validGroups(host: string): bool {
+  let start = 0
+  let dotted = false
+  for (let i = 0; i <= host.length; i++) {
+    const c = i == host.length ? -1 : int(host.byteAt(i))
+    if (c == 46) dotted = true
+    if (c == 46 || c == 58 || c == -1) {
+      if (i - start > 4 || (dotted && i - start > 1 && host.byteAt(start) == 48)) return false
+      start = i + 1
+    } else if (c == 0) return false
+  }
+  return true
+}
+
+function parseAddress(s: string, inout addr: SockAddr): i32 {
+  const v6 = s.startsWith("[")
+  const sep = s.indexOf(v6 ? "]:" : ":")
+  if (sep < 1) return 0
+  const port = decimal(s, sep + (v6 ? 2 : 1), s.length, 65535)
+  if (port < 0) return 0
+  const zone = s.indexOf("%")
+  if (zone >= 0) {
+    if (!v6) return 0
+    const scope = decimal(s, zone + 1, sep, 0xffffffff)
+    if (scope < 0) return 0
+    addr.scope = u32(scope)
+  }
+  const start = v6 ? 1 : 0
+  const end = zone >= 0 ? zone : sep
+  if (end <= start || end - start > 45) return 0
+  const host = s.slice(start, end)
+  if (!validGroups(host)) return 0
+  const af = family(v6)
+  unsafe {
+    // On little-endian Darwin the first two bytes are length, family.
+    // Linux starts with a native-endian sa_family_t instead.
+    addr.family = u16(gale_darwin() ? int(af) * 256 + (v6 ? 28 : 16) : int(af))
+    addr.port = u16(swapPort(port))
+    const dst = address(addressOf(&addr)) + (v6 ? 8 : 4)
+    if (inet_pton(af, bytesAddress(host), dst) != 1) return 0
+  }
+  return af
+}
+
+export function gale_tcp_local(listener: int): int {
+  const s = value(listener)
+  if (s.error != 0) return status(s.error)
+  let addr = emptyAddr()
+  let len: i32 = 28
+  unsafe {
+    const p = address(addressOf(&addr))
+    if (getsockname(s.fd, p, address(addressOf(&len))) < 0) return status(gale_errno())
+    const v6 = len == 28
+    const host = gale_alloc(46)
+    if (inet_ntop(family(v6), p + (v6 ? 8 : 4), host, 46) == 0) {
+      const err = gale_errno()
+      gale_free(host)
+      return status(err)
+    }
+    const port = swapPort(int(addr.port))
+    const scope = addr.scope == 0 ? "" : `%${addr.scope}`
+    const result = tagged(v6 ? "+[" : "+", host, v6 ? `${scope}]:${port}` : `:${port}`)
+    gale_free(host)
+    return result
+  }
+}
+
+function control(fd: i32, cmd: i32, arg: int): i32 {
+  unsafe { return fcntl(fd, cmd, arg, 0, 0, 0, 0, 0, arg) }
+}
+
+// Each wait has one budget, including interrupted polls.
+type PollFd = extern "C" { fd: i32, events: i16, revents: i16 }
+
+function waitReady(fd: i32, events: i16, ms: int): int {
+  unsafe { return waitUntil(fd, events, gale_clock() + ms, 0) }
+}
+
+// Do not change shared socket settings or close a borrowed descriptor. Keep
+// one absolute budget across cancellation checks, EINTR and readiness races.
+function waitUntil(fd: i32, events: i16, deadline: int, token: int): int {
+  let item: PollFd = { fd, events, revents: 0 }
+  unsafe {
+    while (true) {
+      if (token != 0 && gale_cancel_requested(token) != 0) return CANCELLED
+      const left = deadline - gale_clock()
+      if (left <= 0) return TIMED_OUT
+      const ms = token != 0 && left > 100 ? 100 : left
+      const n = poll(address(addressOf(&item)), 1, i32(ms))
+      if (n > 0) {
+        if (token != 0 && gale_cancel_requested(token) != 0) return CANCELLED
+        return 0
+      }
+      if (n < 0) {
+        const err = gale_errno()
+        if (err != 4) return err
+      }
+    }
+  }
+}
+
+function startListening(fd: i32, addr: int, len: i32): int {
+  let yes: i32 = 1
+  unsafe {
+    const mac = gale_darwin()
+    // SOL_SOCKET / SO_REUSEADDR
+    if (setsockopt(fd, mac ? 0xffff : 1, mac ? 4 : 2, address(addressOf(&yes)), 4) < 0 ||
+        bind(fd, addr, len) < 0 || listen(fd, 128) < 0) return gale_errno()
+  }
+  return 0
+}
+
+// Keep streams nonblocking too. On Darwin a large send on a blocking
+// descriptor may sleep in the kernel despite MSG_DONTWAIT. Poll owns the
+// timeout, so cancellation remains observable even under backpressure.
+function dial(fd: i32, addr: int, len: i32, ms: int): int {
+  unsafe {
+    const mac = gale_darwin()
+    if (connect(fd, addr, len) < 0) {
+      const err = gale_errno()
+      if (err != (mac ? 36 : 115)) return err // EINPROGRESS
+      const ready = waitReady(fd, 4, ms) // POLLOUT
+      if (ready == TIMED_OUT) return CONNECT_TIMEOUT
+      if (ready != 0) return ready
+      // Writability also signals failed connects. Read SO_ERROR before use.
+      let pending: i32 = 0
+      let size: i32 = 4
+      if (getsockopt(fd, mac ? 0xffff : 1, mac ? 0x1007 : 4,
+        address(addressOf(&pending)), address(addressOf(&size))) < 0) return gale_errno()
+      if (pending != 0) return int(pending)
+    }
+  }
+  return 0
+}
+
+// std/net validates positive timeouts before calling connect; zero means bind.
+function endpoint(raw: int, ms: int): int {
+  let addr = emptyAddr()
+  unsafe {
+    let word = raw
+    const s = load(pointer<string>(address(addressOf(&word))))
+    const af = parseAddress(s, &addr)
+    if (af == 0) return handle(-1, INVALID_ADDRESS)
+    // Keep listeners nonblocking: another task can take the connection
+    // between poll and accept. Linux can set both flags atomically at open.
+    const mac = gale_darwin()
+    const kind: i32 = mac ? 1 : (1 | 0x800 | 0x80000) // SOCK_STREAM | NONBLOCK | CLOEXEC
+    const fd = socket(af, kind, 0)
+    if (fd < 0) return handle(-1, gale_errno())
+    // Darwin: F_SETFD(FD_CLOEXEC), F_SETFL(O_NONBLOCK).
+    if (mac && (control(fd, 2, 1) < 0 || control(fd, 4, 4) < 0)) return handle(fd, gale_errno())
+    const p = address(addressOf(&addr))
+    const len: i32 = af == 2 ? 16 : 28
+    return socketHandle(fd, ms == 0 ? startListening(fd, p, len) : dial(fd, p, len, ms), ms)
+  }
+}
+
+export function gale_tcp_bind(addr: int): int {
+  return endpoint(addr, 0)
+}
+
+export function gale_tcp_connect(addr: int, ms: int): int {
+  return endpoint(addr, ms)
+}
+
+export function gale_tcp_accept(listener: int, ms: int): int {
+  return gale_tcp_accept_with_timeout(listener, ms, ms)
+}
+
+export function gale_tcp_accept_with_timeout(listener: int, ms: int, ioMs: int): int {
+  const fd = value(listener).fd
+  const ready = waitReady(fd, 1, ms) // POLLIN
+  if (ready != 0) return handle(-1, ready)
+  unsafe {
+    const client = accept(fd, 0, 0)
+    if (client < 0) return handle(-1, gale_errno())
+    if (control(client, 2, 1) < 0) return handle(client, gale_errno())
+    return socketHandle(client, control(client, 4, gale_darwin() ? 4 : 0x800) < 0 ? gale_errno() : 0, ioMs)
+  }
+}
+
+export function gale_tcp_status(stream: int): int {
+  return status(value(stream).error)
+}
+
+export function gale_tcp_read(stream: int, limit: int): int {
+  return gale_tcp_read_timeout(stream, limit, 0)
+}
+
+export function gale_tcp_read_timeout(stream: int, limit: int, ms: int): int {
+  return gale_tcp_read_cancellable(stream, limit, ms, 0)
+}
+
+export function gale_tcp_read_cancellable(stream: int, limit: int, ms: int, token: int): int {
+  unsafe {
+    const socket = value(stream)
+    const deadline = gale_clock() + (ms > 0 ? ms : socket.timeout)
+    while (true) {
+      const ready = waitUntil(socket.fd, 1, deadline, token)
+      if (ready != 0) return status(ready)
+      const buf = gale_alloc(limit + 1)
+      storeByte(buf, 43) // '+' precedes arbitrary binary data
+      const n = recv(socket.fd, buf + 1, limit, 0)
+      if (n < 0) {
+        const err = gale_errno()
+        gale_free(buf)
+        if (err == 4 || err == (gale_darwin() ? 35 : 11)) continue
+        return status(err)
+      }
+      const result = gale_str_new(buf, n == 0 ? 0 : n + 1)
+      gale_free(buf)
+      return result
+    }
+  }
+}
+
+export function gale_tcp_write(stream: int, data: int, finish: int): int {
+  return gale_tcp_write_timeout(stream, data, finish, 0)
+}
+
+export function gale_tcp_write_timeout(stream: int, data: int, finish: int, ms: int): int {
+  return writeBytes(stream, data, finish, ms, 0)
+}
+
+export function gale_tcp_write_cancellable(stream: int, data: int, ms: int, token: int): int {
+  return writeBytes(stream, data, 0, ms, token)
+}
+
+function writeBytes(stream: int, data: int, finish: int, ms: int, token: int): int {
+  const fd = value(stream).fd
+  unsafe {
+    if (finish != 0) {
+      if (shutdown(fd, 1) < 0) return status(gale_errno()) // SHUT_WR
+      return text("")
+    }
+    const len = loadInt(data + 8)
+    const mac = gale_darwin()
+    const flags: i32 = mac ? 0x80000 : 0x4000 // MSG_NOSIGNAL
+    const timeout = ms > 0 ? ms : value(stream).timeout
+    let deadline = gale_clock() + timeout
+    let sent = 0
+    while (true) {
+      if (token != 0 && gale_cancel_requested(token) != 0) return text("-cancelled")
+      if (sent == len) return text("")
+      if (timeout > 0) {
+        const ready = waitUntil(fd, 4, deadline, token)
+        if (ready != 0) return status(ready)
+      }
+      const n = send(fd, data + 16 + sent, len - sent, flags)
+      if (n < 0) {
+        const err = gale_errno()
+        if (err == (mac ? 35 : 11)) continue
+        if (err != 4) return status(err) // writeAll retries EINTR
+      } else if (n == 0) return text("-failed to write whole buffer")
+      else {
+        sent += n
+        if (ms == 0) deadline = gale_clock() + timeout // writeAll: per operation
+      }
+    }
+  }
+}
+
+// A non-consuming best-effort EOF probe. POLLIN alone can also mean data.
+export function gale_tcp_disconnected(stream: int): int {
+  unsafe {
+    let scratch = 0
+    const mac = gale_darwin()
+    const flags: i32 = mac ? 0x82 : 0x42 // MSG_DONTWAIT | MSG_PEEK
+    const n = recv(value(stream).fd, address(addressOf(&scratch)), 1, flags)
+    if (n >= 0) return n == 0 ? 1 : 0
+    const err = gale_errno()
+    return err == 4 || err == (mac ? 35 : 11) ? 0 : 1
+  }
+}
+
+export function gale_tcp_local_stream(stream: int): int {
+  return gale_tcp_local(stream)
+}

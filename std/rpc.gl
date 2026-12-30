@@ -1,0 +1,254 @@
+import { Codec } from "std/codec"
+import { CancellationToken, cancellationToken, isCancelled } from "std/task"
+import { millis } from "std/time"
+import { getRaw, getString, quote } from "std/json"
+import { Request, Response, response, header, param, matchPath, pathParam, sse, event, heartbeat } from "std/server"
+
+export type Fault = { status: int, code: string, message: string }
+export type Result<T> = { value: T | null, error: Fault | null }
+export type Context = { principal: string, headers: string[], lastEventId: string, token: CancellationToken, deadline: int, disconnected: () => bool }
+export type Mapping = { field: string, source: string, key: string }
+export type Route = {
+  name: string, method: string, path: string, status: int, description: string,
+  tags: string[], mappings: Mapping[], errors: Fault[], timeoutMs: int
+}
+export type Contract<I, O> = { route: Route, input: Codec<I>, output: Codec<O> }
+export type Feed<T> = { send: (id: string, value: T) => bool, heartbeat: () => bool }
+export type Reply = { status: int, body: string, stream: ((feed: Feed<string>) => void) | null }
+export type Endpoint = {
+  route: Route, inputSchema: string, outputSchema: string, streaming: bool,
+  invoke: (ctx: Context, body: string) => Reply
+}
+export type Router = { endpoints: Endpoint[] }
+
+export function ok<T>(value: T): Result<T> { return { value, error: null } }
+export function fail<T>(error: Fault): Result<T> { return { value: null, error } }
+
+export function route(name: string): Route {
+  return { name, method: "", path: "", status: 200, description: "", tags: [], mappings: [], errors: [], timeoutMs: 0 }
+}
+
+export function contract<I, O>(r: Route, input: Codec<I>, output: Codec<O>): Contract<I, O> {
+  return { route: r, input, output }
+}
+
+export function context(): Context {
+  return { principal: "", headers: [], lastEventId: "", token: cancellationToken(), deadline: 0, disconnected: () => false }
+}
+
+export function cancelled(ctx: Context): bool {
+  return isCancelled(ctx.token) || (ctx.deadline > 0 && millis() >= ctx.deadline) || ctx.disconnected()
+}
+
+export function reject(error: Fault): Reply {
+  const body = `{"status":${error.status},"code":${quote(error.code)},"message":${quote(error.message)}}`
+  return { status: error.status, body, stream: null }
+}
+
+function invalid(message: string): Reply {
+  return reject({ status: 400, code: "BAD_INPUT", message })
+}
+
+function internalError(): Reply {
+  return reject({ status: 500, code: "INTERNAL", message: "Internal error" })
+}
+
+// Public messages come only from the contract, never from handler internals.
+function reported(r: Route, error: Fault): Reply {
+  for (const allowed of r.errors) {
+    if (allowed.code == error.code && allowed.status >= 400 && allowed.status <= 599) return reject(allowed)
+  }
+  return internalError()
+}
+
+export function procedure<I, O>(spec: Contract<I, O>, handler: (Context, I) => Result<O>): Endpoint {
+  const invoke = (ctx: Context, body: string) => {
+    const decoded = spec.input.decode(body)
+    const input = decoded.value
+    if (input == null || decoded.error != "") return invalid(decoded.error)
+    const result = handler(ctx, input)
+    const error = result.error
+    if (error != null) return reported(spec.route, error)
+    const output = result.value
+    if (output == null) return internalError()
+    const encoded = spec.output.encode(output)
+    const checked = spec.output.decode(encoded)
+    if (checked.error != "" || checked.value == null) return internalError()
+    const reply: Reply = { status: spec.route.status, body: encoded, stream: null }
+    return reply
+  }
+  return { route: spec.route, inputSchema: spec.input.schema, outputSchema: spec.output.schema, streaming: false, invoke }
+}
+
+export function subscription<I, O>(spec: Contract<I, O>, handler: (Context, I, Feed<O>) => void): Endpoint {
+  const invoke = (ctx: Context, body: string) => {
+    const decoded = spec.input.decode(body)
+    const input = decoded.value
+    if (input == null || decoded.error != "") return invalid(decoded.error)
+    const run = (wire: Feed<string>) => {
+      const feed: Feed<O> = {
+        send: (id, value) => {
+          if (cancelled(ctx)) return false
+          const text = spec.output.encode(value)
+          const checked = spec.output.decode(text)
+          return checked.value != null && checked.error == "" && wire.send(id, text)
+        },
+        heartbeat: () => !cancelled(ctx) && wire.heartbeat()
+      }
+      handler(ctx, input, feed)
+    }
+    const reply: Reply = { status: spec.route.status, body: "", stream: run }
+    return reply
+  }
+  return { route: spec.route, inputSchema: spec.input.schema, outputSchema: spec.output.schema, streaming: true, invoke }
+}
+
+export function router(items: Endpoint[]): Router { return { endpoints: items } }
+
+export function mount(api: Router, prefix: string, child: Router): Router {
+  let items = api.endpoints
+  for (const endpoint of child.endpoints) {
+    let item = endpoint
+    if (prefix != "") item.route.name = prefix + "." + item.route.name
+    items.push(item)
+  }
+  return router(items)
+}
+
+// The outermost interceptor runs first. Interceptors can short-circuit or pass
+// an enriched request-local context, and inspect the reply on the way out.
+export function use(api: Router, intercept: (Context, Route, (Context) => Reply) => Reply): Router {
+  let items: Endpoint[] = []
+  for (const endpoint of api.endpoints) {
+    let item = endpoint
+    item.invoke = (ctx, body) => intercept(ctx, endpoint.route, (enriched) => endpoint.invoke(enriched, body))
+    items.push(item)
+  }
+  return router(items)
+}
+
+export function credential(ctx: Context): string {
+  let auth = ""
+  for (const line of ctx.headers) {
+    if (line.toLowerCase().startsWith("authorization:")) {
+      if (auth != "") return ""
+      auth = line.slice(14, line.length).trim()
+    }
+  }
+  if (!auth.startsWith("Bearer ")) return ""
+  return auth.slice(7, auth.length)
+}
+
+export function bearer(api: Router, token: string, principal: string): Router {
+  return use(api, (ctx, r, next) => {
+    if (token == "" || credential(ctx) != token) {
+      return reject({ status: 401, code: "UNAUTHORIZED", message: "Authentication required" })
+    }
+    let enriched = ctx
+    enriched.principal = principal
+    return next(enriched)
+  })
+}
+
+function expired(): Reply {
+  return reject({ status: 408, code: "CANCELLED", message: "Request cancelled or timed out" })
+}
+
+function execute(ep: Endpoint, ctx: Context, body: string): Reply {
+  const status = ep.route.status
+  if (status < 200 || status >= 300 || status == 204 || status == 205 || (ep.streaming && status != 200)) return internalError()
+  let scoped = ctx
+  if (ep.route.timeoutMs > 0) {
+    const now = millis()
+    const until = now + min(ep.route.timeoutMs, 9223372036854775807 - now)
+    if (ctx.deadline == 0 || until < ctx.deadline) scoped.deadline = until
+  }
+  if (cancelled(scoped)) return expired()
+  const result = ep.invoke(scoped, body)
+  if (cancelled(scoped)) return expired()
+  return result
+}
+
+// Direct, in-process calls share validation, cancellation and middleware.
+export function invoke<I, O>(api: Router, spec: Contract<I, O>, ctx: Context, input: I): Result<O> {
+  for (const ep of api.endpoints) {
+    if (ep.route.name != spec.route.name) continue
+    if (ep.streaming || spec.input.schema != ep.inputSchema || spec.output.schema != ep.outputSchema) break
+    const result = execute(ep, ctx, spec.input.encode(input))
+    if (result.status >= 400) {
+      const code = getString(result.body, "/code") ?? "INTERNAL"
+      const message = getString(result.body, "/message") ?? "Internal error"
+      return fail<O>({ status: result.status, code, message })
+    }
+    const value = spec.output.decode(result.body).value
+    if (value != null) return ok(value)
+    break
+  }
+  return fail<O>({ status: 500, code: "CONTRACT", message: "Missing or incompatible procedure" })
+}
+
+// Build one JSON object from REST sources. Never splice unchecked text into
+// JSON or allow body fields to shadow a path/header binding.
+function mapped(ep: Endpoint, req: Request): string {
+  const body = req.body == "" ? "{}" : getRaw(req.body, "")
+  if (!body.startsWith("{")) return ""
+  let text = body.slice(0, body.length - 1)
+  for (const binding of ep.route.mappings) {
+    const field = binding.field
+    if (getRaw(body, "/" + field) != "") return ""
+    let raw = ""
+    if (binding.source == "path") raw = pathParam(ep.route.path, req.path, binding.key)
+    else if (binding.source == "query") raw = param(req.query, binding.key)
+    else if (binding.source == "header") raw = header(req, binding.key)
+    else return ""
+    if (raw == "") return ""
+    const kind = getString(ep.inputSchema, "/properties/" + field + "/type") ?? "string"
+    const value = kind == "string" ? quote(raw) : getRaw(raw, "")
+    if (value == "") return ""
+    if (text.length > 1) text += ","
+    text += quote(field) + ":" + value
+  }
+  return text + "}"
+}
+
+function http(reply: Reply): Response {
+  const stream = reply.stream
+  if (stream == null) return response(reply.status, "application/json", reply.body)
+  return sse((sink) => {
+    const feed: Feed<string> = {
+      send: (id, data) => event(sink, id, data),
+      heartbeat: () => heartbeat(sink)
+    }
+    stream(feed)
+  })
+}
+
+export function dispatch(api: Router, req: Request): Response {
+  const rpc = req.path.startsWith("/rpc/")
+  let selected: Endpoint | null = null
+  for (const ep of api.endpoints) {
+    const r = ep.route
+    const matches = rpc ? req.method == "POST" && req.path == "/rpc/" + r.name :
+      r.path != "" && req.method == r.method && matchPath(r.path, req.path)
+    if (!matches) continue
+    if (selected != null) return http(internalError())
+    selected = ep
+  }
+  if (selected == null) return http(reject({ status: 404, code: "NOT_FOUND", message: "Not found" }))
+  if (req.body != "" && header(req, "content-type").split(";")[0].trim().toLowerCase() != "application/json") {
+    return http(reject({ status: 415, code: "CONTENT_TYPE", message: "Expected application/json" }))
+  }
+  let ctx = context()
+  ctx.lastEventId = header(req, "last-event-id")
+  ctx.token = req.token
+  ctx.disconnected = req.disconnected
+  ctx.headers = req.headers
+  const body = rpc ? req.body : mapped(selected, req)
+  if (body == "") return http(invalid("Missing or invalid request data"))
+  return http(execute(selected, ctx, body))
+}
+
+// Equivalent to contract(r, codec<I>(), codec<O>()).
+export extern "intrinsic" {
+  function typed<I, O>(r: Route): Contract<I, O>
+}

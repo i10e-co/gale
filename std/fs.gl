@@ -1,0 +1,88 @@
+// POSIX filesystem utilities. Mutations return an empty string on success
+// and a diagnostic on failure. No operation exits the caller's process.
+extern "C" {
+  function gale_fs_cwd(): string
+  function gale_fs_chdir(path: string): string
+  function gale_fs_uuid(): string
+  function gale_fs_mkdirs(path: string): string
+  function gale_fs_atomic(path: string, data: string): string
+  function gale_fs_remove(path: string): string
+  function gale_fs_lock(path: string): string
+  function gale_fs_read(path: string): string
+  function gale_fs_list(path: string): string
+  function gale_fs_modified(path: string): string
+  function gale_fs_link_mode(path: string): int
+}
+
+// POSIX st_mode (type and permissions) without following the final link.
+// Like modified(), this is a snapshot, not an authorization or lock.
+export function linkMode(path: string): int | null {
+  unsafe {
+    const mode = gale_fs_link_mode(path)
+    if (mode < 0) return null
+    return mode
+  }
+}
+
+// cwd, randomUUID and modified return an empty string on failure.
+export function cwd(): string {
+  unsafe { return gale_fs_cwd() }
+}
+
+export function chdir(path: string): string {
+  unsafe { return gale_fs_chdir(path) }
+}
+
+export function randomUUID(): string {
+  unsafe { return gale_fs_uuid() }
+}
+
+// Create missing directories with mode 0700.
+export function mkdirs(path: string): string {
+  unsafe { return gale_fs_mkdirs(path) }
+}
+
+// Publish a private file by rename, syncing the file and parent directory.
+export function writeAtomic(path: string, data: string): string {
+  unsafe { return gale_fs_atomic(path, data) }
+}
+
+// Missing files count as success. Never removes directories.
+export function removeFile(path: string): string {
+  unsafe { return gale_fs_remove(path) }
+}
+
+// Acquire once per process on a dedicated lock file. Returns "busy" on
+// contention. Do not otherwise open/close this inode while holding the lock.
+export function lockFile(path: string): string {
+  unsafe { return gale_fs_lock(path) }
+}
+
+export type FileRead = { data: string, missing: bool, error: string }
+
+function decodeRead(raw: string): FileRead {
+  if (raw == "") return { data: "", missing: true, error: "" }
+  const payload = raw.slice(1, raw.length)
+  if (raw.startsWith("-")) return { data: "", missing: false, error: payload }
+  return { data: payload, missing: false, error: "" }
+}
+
+export function readOptional(path: string): FileRead {
+  unsafe { return decodeRead(gale_fs_read(path)) }
+}
+
+export type DirectoryRead = { names: string[], missing: bool, error: string }
+
+export function readDir(path: string): DirectoryRead {
+  let raw = ""
+  unsafe { raw = gale_fs_list(path) }
+  const result = decodeRead(raw)
+  let names: string[] = []
+  if (result.data != "") names = result.data.split("/")
+  return { names, missing: result.missing, error: result.error }
+}
+
+// UTC ISO 8601 timestamp with millisecond precision.
+export function modified(path: string): string {
+  unsafe { return gale_fs_modified(path) }
+}

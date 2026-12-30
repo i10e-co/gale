@@ -1,0 +1,81 @@
+import { address, addressOf, alignOf, load, loadByte, offset, pointer, sizeOf, store, zeroed } from "std/memory"
+
+// Declaration order, interior padding, array stride and final record padding all matter.
+type Frame = extern "C" { tag: u8, channels: u16[3], count: u32, bytes: u8[5] }
+type Batch = extern "C" { prefix: u8, frames: Frame[2] }
+type Arena = { base: int, used: int, capacity: int }
+
+// A bump allocator over caller-owned, aligned storage. A failed allocation
+// leaves the cursor untouched; dropping the backing array releases the arena.
+function reserve<T>(inout arena: Arena, count: int): int {
+  const align = alignOf<T>()
+  const stride = sizeOf<T>()
+  const start = (arena.used + align - 1) / align * align
+  if (stride == 0 || count <= 0 || count > (arena.capacity - start) / stride) return 0
+  arena.used = start + stride * count
+  return arena.base + start
+}
+
+function getChannels(frame: Frame): u16[3] { return frame.channels }
+function increment(inout value: u16): void { value += 1 }
+function channel(frame: Frame, index: int): u16 { return frame.channels[index] }
+
+function adjust(index: int, inout frame: Frame): void {
+  const before = channel(frame, index)
+  increment(&frame.channels[index])
+  assert(channel(frame, index) == before + 1)
+}
+
+export function main(): void {
+  assert(sizeOf<u16[3]>() == 6 && alignOf<u16[3]>() == 2)
+  assert(sizeOf<Frame>() == 20 && alignOf<Frame>() == 4)
+  assert(sizeOf<Batch>() == 44 && alignOf<Batch>() == 4)
+  let frame: Frame = { bytes: [4, 5, 6, 7, 8], count: 5, channels: [7, 9, 11], tag: 3 }
+  const original = frame
+  adjust(1, &frame)
+  assert(frame != original && original.channels[1] == 9)
+  assert(getChannels(frame)[1] == 10 && getChannels(frame).length == 3)
+  if (false) {
+    frame.channels[panic("never")] = 0
+    assert(getChannels(frame)[panic("never")] == 0)
+  }
+  assert(`${frame.channels}` == "[7, 10, 11]")
+  let total = 0
+  for (const channel of frame.channels) total += int(channel)
+  assert(total == 28)
+  let heap = [frame]
+  const shared = heap
+  heap[0].bytes[2] = 22
+  assert(shared[0] == frame && heap[0].bytes[2] == 22)
+  let matrix: u8[3][2] = [[1, 2, 3], [4, 5, 6]]
+  matrix[1][2] += 1
+  assert(matrix[1][2] == 7 && sizeOf<u8[3][2]>() == 6)
+  unsafe {
+    let batch = zeroed<Batch>()
+    assert(batch.frames[1].bytes[4] == 0 && batch.frames[0].count == 0)
+    batch.frames[1] = frame
+    let bytes = 0
+    for (const item of batch.frames) bytes += int(item.count)
+    assert(bytes == 5)
+    const base = address(addressOf(&batch))
+    assert(address(addressOf(&batch.frames[0])) == base + 4)
+    assert(address(addressOf(&batch.frames[1])) == base + 24)
+    assert(address(addressOf(&batch.frames[1].channels[2])) == base + 30)
+    assert(address(addressOf(&batch.frames[1].count)) == base + 32)
+    assert(address(addressOf(&batch.frames[1].bytes[4])) == base + 40)
+    let storage = zeroed<u64[6]>()
+    let arena: Arena = { base: address(addressOf(&storage[0])), used: 0, capacity: sizeOf<u64[6]>() }
+    assert(reserve<u8>(&arena, 1) == arena.base)
+    const start = reserve<Frame>(&arena, 2)
+    assert(start == arena.base + 4 && reserve<Frame>(&arena, 1) == 0 && arena.used == 44)
+    const first = pointer<Frame>(start)
+    const next = offset(first, 1)
+    store(first, original)
+    store(next, frame)
+    const snapshot = load(next)
+    store(addressOf(&frame.channels[1]), 42)
+    assert(address(next) == start + 20 && loadByte(start + 20 + 16) == 8)
+    assert(load(first).channels[1] == 9 && snapshot.channels[1] == 10 && frame.channels[1] == 42)
+    assert(snapshot == load(next) && hashOf(snapshot) == hashOf(load(next)))
+  }
+}

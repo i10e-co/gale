@@ -1,0 +1,5 @@
+// error: a lambda gets a copy of `count`, so it cannot change `count`
+function f(): void {
+  let count = 0
+  const add = () => { count += 1 }
+}

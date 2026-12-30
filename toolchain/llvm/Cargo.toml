@@ -1,0 +1,17 @@
+[package]
+name = "llvm"
+description = "Gale typed program to executable, through LLVM"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[features]
+# Use the C API in the same LLVM distribution as the bundled linker. There
+# are no llvm-config, C headers or all-targets wrappers in that distribution.
+portable = ["inkwell/llvm23-1-no-llvm-linking", "inkwell/no-libffi-linking", "dep:llvm-sys"]
+
+[dependencies]
+llvm-sys = { version = "231", optional = true, features = ["disable-alltargets-init"] }
+syntax = { path = "../syntax" }
+check = { path = "../check" }
+inkwell = { version = "0.11", default-features = false, features = ["llvm23-1-prefer-dynamic", "target-aarch64", "target-x86"] }

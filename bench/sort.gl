@@ -1,0 +1,21 @@
+// Sorting with the built-in sort and a comparison function.
+import { print } from "std/io"
+
+type Item = { key: int, value: int }
+
+export function main(): void {
+  let seed = 42
+  let xs: int[] = []
+  let items: Item[] = []
+  for (let i = 0; i < 1000000; i++) {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    xs.push(seed % 1000000)
+    items.push({ key: seed % 1000, value: i })
+  }
+  xs.sort()
+  items.sortBy((a, b) => a.key - b.key)
+  let check = 0
+  for (let i = 0; i < xs.length; i += 1000) check += xs[i]
+  for (let i = 0; i < items.length; i += 1000) check += items[i].value
+  print(check)
+}

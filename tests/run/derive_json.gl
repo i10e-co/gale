@@ -1,0 +1,50 @@
+import { decode, stringify, schema, JsonError, getString } from "std/json"
+import { fieldNames, typeName } from "std/reflect"
+import { codec, refine } from "std/codec"
+import { typed, router, procedure, invoke, ok, route, context } from "std/rpc"
+import { typescript, openapi } from "std/rpcDocs"
+
+type Page<T> = { rows: T[], cursor: string | null }
+type Line = { sku: string, quantity: int, available: bool, price: float }
+type Basket = Page<Line>
+type State = "open" | "closed"
+type Change = { kind: "add", qty: int } | { kind: "stop", reason: string }
+type History = { state: State, entries: Change[] }
+
+export function main(): void throws JsonError {
+  const original: Basket = { rows: [{ sku: "雪\n\"", quantity: 2, available: true, price: 1.5 }], cursor: null }
+  const document = stringify(original)
+  const copy = try decode<Basket>(document)
+  assert(copy.rows[0].sku == original.rows[0].sku && copy.cursor == null)
+  assert(stringify(copy) == document)
+  assert(try decode<int>("42") == 42)
+  assert((try decode<string[]>(`["a","b"]`))[1] == "b")
+  const optional: int | null = null
+  assert(stringify(optional) == "null" && (try decode<int | null>("null")) == null)
+  const history = codec<History>()
+  const events = `{"state":"open","entries":[{"kind":"add","qty":1},{"kind":"stop","reason":"done"}]}`
+  const values = history.decode(events).value
+  assert(values != null && history.encode(values) == events)
+  assert(history.decode(events.replaceAll("add", "other")).error.includes("$.entries[0].kind"))
+  assert(history.decode(events.replaceAll("open", "other")).error.includes("$.state"))
+  const historyApi = router([procedure(typed<History, History>(route("history")), (ctx, data) => ok(data))])
+  assert(typescript(historyApi).includes(`"kind": "add"`))
+  const shape = schema<Basket>()
+  assert(getString(shape, "/properties/rows/items/properties/quantity/type") == "integer")
+  assert(fieldNames<Basket>().join(",") == "rows,cursor")
+  assert(typeName<Basket>() == "Page<Line>")
+  const c = codec<Page<Line>>()
+  assert(c.schema == shape && c.encode(original) == document)
+  assert(c.decode(document.replaceAll("2", "false")).error.includes("$.rows[0].quantity"))
+  assert(c.decode(document.replaceAll("2", "2,\"quantity\":2")).value == null)
+  assert(c.decode(document.replaceAll("2", "2,\"extra\":3")).value == null)
+  assert(c.decode("{bad}").value == null)
+  const limited = refine(c, input => input.rows.length > 0 ? "" : "empty")
+  assert(limited.decode(`{"rows":[],"cursor":null}`).error == "empty")
+  const spec = typed<Basket, Line>(route("first"))
+  const api = router([procedure(spec, (ctx, page) => ok(page.rows[0]))])
+  const value = invoke(api, spec, context(), original).value
+  assert(value != null && value.quantity == 2)
+  assert(typescript(api).includes(`"rows": Array<`))
+  assert(openapi(api).includes(`"quantity":{"type":"integer"`))
+}

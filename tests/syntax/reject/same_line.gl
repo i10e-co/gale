@@ -1,0 +1,4 @@
+// error: expected a new line or `;`
+function f(): void {
+  const a = 1 const b = 2
+}

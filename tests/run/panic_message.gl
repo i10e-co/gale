@@ -1,0 +1,4 @@
+// panic: custom failure 42
+export function main(): void {
+  panic(`custom failure ${42}`)
+}

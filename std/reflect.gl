@@ -1,0 +1,5 @@
+// Structural facts resolved at compile time. No runtime type registry.
+export extern "intrinsic" {
+  function typeName<T>(): string
+  function fieldNames<T>(): string[]
+}

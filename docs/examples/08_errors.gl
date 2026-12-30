@@ -1,0 +1,30 @@
+import { print, readFile, IoError } from "std/io"
+
+type Config = { port: int }
+type ParseError = { line: int, message: string }
+
+function defaultConfig(): Config {
+  return { port: 8080 }
+}
+
+function parseConfig(text: string): Config throws ParseError {
+  if (text.length == 0) throw { line: 0, message: "empty file" }
+  return { port: 80 }
+}
+
+// `try` passes an error to the caller. The signature lists every error.
+function load(path: string): Config throws IoError | ParseError {
+  const text = try readFile(path)
+  return try parseConfig(text)
+}
+
+export function main(): void {
+  const cfg = catch (load("app.json")) {
+    { line, message } as ParseError => {
+      print(`line ${line}: ${message}`)
+      defaultConfig()
+    },
+    e as IoError => panic(e),
+  }
+  print(`port ${cfg.port}`)
+}

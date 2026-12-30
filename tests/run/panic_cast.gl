@@ -1,0 +1,6 @@
+// panic: the value does not fit in `u8`
+import { print } from "std/io"
+export function main(): void {
+  const n = 300
+  print(u8(n))
+}

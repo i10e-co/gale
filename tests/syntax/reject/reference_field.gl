@@ -1,0 +1,4 @@
+// error: a type cannot contain a reference
+type Parser = {
+  source: &string
+}

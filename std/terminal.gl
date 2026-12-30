@@ -1,0 +1,57 @@
+// Foreground POSIX terminal primitives. Editing, layout and policy belong to clients.
+import { fromByte } from "std/bytes"
+
+extern "C" {
+  function gale_term_interactive(): int
+  function gale_term_discard_pending(): int
+  function gale_term_write(text: string, diagnostic: int): void
+  function gale_term_size(axis: int): int
+  function gale_term_session(reset: string): int
+  function gale_term_raw(enabled: int): int
+  function gale_term_read_byte(timeout: int): int
+  function gale_term_width(value: string): int
+  function gale_term_plain(value: string): string
+}
+
+// One foreground session at a time. Normal exit and termination signals
+// restore termios and write the caller's short, trusted reset sequence.
+export function beginSession(reset: string): bool {
+  if (reset.length == 0) return false
+  unsafe { return gale_term_session(reset) == 1 }
+}
+export function endSession(): void {
+  unsafe { gale_term_session("") }
+}
+export function rawMode(enabled: bool): bool {
+  unsafe { return gale_term_raw(enabled ? 1 : 0) == 1 }
+}
+export function columns(): int { unsafe { return gale_term_size(0) } }
+export function rows(): int { unsafe { return gale_term_size(1) } }
+// -1 means EOF, -2 timeout. A negative timeout waits indefinitely.
+export function readByte(timeoutMs: int): int { unsafe { return gale_term_read_byte(timeoutMs) } }
+export function escape(): string { return fromByte(27) }
+export function displayWidth(text: string): int { unsafe { return gale_term_width(text) } }
+export function plain(text: string): string { unsafe { return gale_term_plain(text) } }
+// Raw terminal output is for trusted escape sequences, not untrusted data.
+export function writeRaw(text: string): void { unsafe { gale_term_write(text, 2) } }
+
+export function isInteractive(): bool {
+  let tty = 0
+  unsafe { tty = gale_term_interactive() }
+  return tty != 0
+}
+
+// Only succeeds for a foreground, canonical terminal with a TTY diagnostic stream.
+export function discardPendingInput(): bool {
+  unsafe { return gale_term_discard_pending() == 1 }
+}
+
+// Write verbatim to a pipe, filtering terminal controls on a TTY.
+export function writeText(text: string): void {
+  unsafe { gale_term_write(text, 0) }
+}
+
+// Diagnostics are filtered even when redirected. Neither writer adds a newline.
+export function writeDiagnostic(text: string): void {
+  unsafe { gale_term_write(text, 1) }
+}

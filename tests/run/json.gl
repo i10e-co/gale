@@ -1,0 +1,74 @@
+import { getRaw, getString, quote } from "std/json"
+import { fromByte } from "std/bytes"
+import { print } from "std/io"
+
+function invalid(text: string): void {
+  assert(getRaw(text, "") == "")
+  assert(getString(text, "/ok") == null)
+}
+
+export function main(): void {
+  const text = "\0\t\n\r\"\\/" + fromByte(8) + fromByte(12) + fromByte(31) + "é水"
+  assert(quote(text) == "\"\\u0000\\t\\n\\r\\\"\\\\/\\b\\f\\u001fé水\"")
+  assert(getString(quote(text), "") == text)
+  const escaped = "\"\\u0041\\u0000\\u00e9\\u6C34\\uD834\\uDD1E\\/\""
+  assert(getString(escaped, "") == "A\0é水𝄞/")
+  assert(getRaw(escaped, "") == "\"A\\u0000é水𝄞/\"")
+  // Parsing is strict UTF-8. Quoting arbitrary bytes replaces each malformed subsequence.
+  const truncated = fromByte(226) + fromByte(130)
+  const surrogate = fromByte(237) + fromByte(160) + fromByte(128)
+  assert(quote(truncated + "a" + surrogate) == "\"�a���\"")
+  invalid("\"" + truncated + "\"")
+  invalid("{\"" + surrogate + "\":0}")
+  assert(getRaw("{\"�\":true}", "/" + truncated) == "")
+
+  const doc = " \t{\"z\": 0, \"a\": {\"b\": null, \"a\": [true, false, \"\"]}, \"\\u007a\": 2}\r\n"
+  assert(getRaw(doc, "") == `{"a":{"a":[true,false,""],"b":null},"z":2}`)
+  assert(getRaw(doc, "/z") == "2")
+  assert(getRaw(doc, "/a/b") == "null")
+  assert(getRaw(doc, "/a/missing") == "")
+  assert(getString(doc, "/a/b") == null)
+  assert(getString(doc, "/a/a/2") == "")
+  assert(getString(doc, "/a/a/1") == null)
+  assert(getRaw(doc, "a") == "")
+  assert(getRaw(doc, "/a/a/0/x") == "")
+  const keys = `{"":{"a/b":{"~1":"ok"}},"~z":1,"01":2,"~":3}`
+  assert(getString(keys, "//a~1b/~01") == "ok")
+  assert(getRaw(keys, "/~z") == "1")
+  assert(getRaw(keys, "/01") == "2")
+  assert(getRaw(keys, "/~0") == "3")
+  const invalidIndices = [
+    "/", "/-", "/+0", "/-0", "/ 0", "/0 ", "/0\0", "/01", "/18446744073709551616", "/" + "9".repeat(1000)
+  ]
+  for (const path of invalidIndices) assert(getRaw("[1,2]", path) == "")
+  assert(getRaw("{\"\\u0000\":1,\"é\":2}", "/\0") == "1")
+  assert(getRaw("{\"\\u0000\":1,\"é\":2}", "/é") == "2")
+
+  const decimal = "[-0,0.0,1.00,1E+3,1e-5,1e-6,1e15,1e16]"
+  assert(getRaw(decimal, "") == "[-0.0,0.0,1.0,1000.0,0.00001,1e-6,1000000000000000.0,1e+16]")
+  const integers = "[9223372036854775807,-9223372036854775808,18446744073709551615]"
+  assert(getRaw(integers, "") == integers)
+  const overflow = "[-9223372036854775809,18446744073709551616,99999999999999999999]"
+  assert(getRaw(overflow, "") == "[-9.223372036854776e+18,1.8446744073709552e+19,1e+20]")
+  const extremes = "[1.23456789012345678,1e-324,5e-324,-1e-9999,0e9999,1.7976931348623157e308]"
+  assert(getRaw(extremes, "") == "[1.2345678901234567,0.0,5e-324,-0.0,0.0,1.7976931348623157e+308]")
+  assert(getRaw("5.960464477539062e-08", "") == "5.960464477539063e-8")
+  assert(getRaw("1" + "0".repeat(500) + "e-500", "") == "1.0")
+  assert(getRaw("-1e-" + "9".repeat(500), "") == "-0.0")
+
+  const malformed = [
+    "", " ", "true false", "{}x", "null\0", "[", "[0,]", "[1 2]", "{", "{a:1}", `{"a" 1}`,
+    `{"a":1,}`, `{"a":1 "b":2}`, `{"ok":"yes","x":-}`, `{"ok":"yes"} []`, "trUe",
+    "nan", "NaN", "Infinity", "+1", "-.1", "-", "01", "-00", "1.", "1.e3", "1e", "1e-", "1e+",
+    "1e309", "1e" + "9".repeat(500), "9".repeat(1000), "\"", "\"x\\", "\"x\n\"", "\"\0\"", "\"\\x00\"",
+    "\"\\u0\"", "\"\\uabcd\\u00xz\"", "\"\\uD800\"", "\"\\uDC00\"", "\"\\uD800\\uD800\"", "\"\\uD800\\u0000\""
+  ]
+  for (const bad of malformed) invalid(bad)
+  const nested = "[".repeat(127) + "1" + "]".repeat(127)
+  assert(getRaw(nested, "") == nested)
+  assert(getRaw(nested, "/0".repeat(127)) == "1")
+  invalid("[" + nested + "]")
+  invalid("[".repeat(100000))
+  print("ok")
+}
+// out: ok

@@ -1,0 +1,65 @@
+import { Key, Note } from "./models"
+import { Mutex } from "std/task"
+import { refine, codec } from "std/codec"
+import { Fault, Route, Router, Result, route, contract, procedure, router, mount, ok, fail, dispatch, bearer } from "std/rpc"
+import { typescript, openapi } from "std/rpcDocs"
+import { serve } from "std/server"
+import { NetError } from "std/net"
+import { args, env } from "std/process"
+import { print } from "std/io"
+
+function notesRoute(name: string, method: string): Route {
+  let r = route(name)
+  r.method = method
+  r.path = "/v1/notes/:id"
+  r.tags = ["notes"]
+  r.description = name + " a note"
+  r.mappings = [{ field: "id", key: "id", source: "path" }]
+  return r
+}
+
+function notes(): Router {
+  const db = new Mutex(new Map<int, Note>())
+  const missing: Fault = { code: "MISSING", message: "Unknown note", status: 404 }
+  const exists: Fault = { code: "EXISTS", message: "Duplicate note", status: 409 }
+  const item = refine(codec<Note>(), note => note.text.length > 4096 ? "$.text: too long" : "")
+  let create = notesRoute("create", "POST")
+  create.status = 201
+  create.errors = [exists]
+  let update = notesRoute("update", "PUT")
+  update.errors = [missing]
+  let read = notesRoute("read", "GET")
+  read.errors = [missing]
+  let remove = notesRoute("remove", "DELETE")
+  remove.errors = [missing]
+  return router([
+    procedure(contract(create, item, item), (ctx, note) => db.lock<Result<Note>>((inout rows) => {
+      if (rows.has(note.id)) return fail<Note>(exists)
+      rows.set(note.id, note)
+      return ok(note)
+    })),
+    procedure(contract(update, item, item), (ctx, note) => db.lock<Result<Note>>((inout rows) => {
+      if (!rows.has(note.id)) return fail<Note>(missing)
+      rows.set(note.id, note)
+      return ok(note)
+    })),
+    procedure(contract(read, codec<Key>(), item), (ctx, key) => db.lock<Result<Note>>((inout rows) => {
+      const note = rows.get(key.id)
+      if (note == null) return fail<Note>(missing)
+      return ok(note)
+    })),
+    procedure(contract(remove, codec<Key>(), codec<Key>()), (ctx, key) => db.lock<Result<Key>>((inout rows) => {
+      if (!rows.remove(key.id)) return fail<Key>(missing)
+      return ok(key)
+    }))
+  ])
+}
+
+export function main(): void throws NetError {
+  const api = mount(router([]), "notes", notes())
+  const flags = args()
+  if (flags.length > 0 && flags[0] == "typescript") { print(typescript(api)); return }
+  if (flags.length > 0 && flags[0] == "openapi") { print(openapi(api)); return }
+  const secured = bearer(api, env("NOTES_TOKEN") ?? "", "editor")
+  try serve(env("NOTES_ADDRESS") ?? "127.0.0.1:8787", req => dispatch(secured, req))
+}

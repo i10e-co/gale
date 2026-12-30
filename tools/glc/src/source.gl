@@ -1,0 +1,131 @@
+// Lossless source tokens for glc. Keep comments and whole literals (including
+// template expressions) opaque. Gale uses newlines to end statements, so
+// the gap before a token matters even when we change horizontal whitespace.
+import { decodeAt } from "std/utf8"
+
+export type Token = {
+  text: string, start: int, line: int, breaks: int, depth: int, comment: bool
+}
+
+function digit(c: int): bool {
+  return c >= 48 && c <= 57
+}
+
+function identifier(c: int): bool {
+  return c == 95 || digit(c) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+function afterNumber(source: string, start: int): int {
+  let pos = start
+  while (pos < source.length && (digit(int(source.byteAt(pos))) || source.byteAt(pos) == 95)) pos++
+  if (pos + 1 < source.length && source.byteAt(pos) == 46 && digit(int(source.byteAt(pos + 1)))) {
+    pos++
+    while (pos < source.length && (digit(int(source.byteAt(pos))) || source.byteAt(pos) == 95)) pos++
+  }
+  if (pos + 2 < source.length && (source.byteAt(pos) == 101 || source.byteAt(pos) == 69) &&
+      (source.byteAt(pos + 1) == 43 || source.byteAt(pos + 1) == 45) && digit(int(source.byteAt(pos + 2)))) pos += 2
+  // Also consumes unsigned exponents and hexadecimal digits.
+  while (pos < source.length && identifier(int(source.byteAt(pos)))) pos++
+  return pos
+}
+
+function afterLiteral(source: string, start: int): int throws string {
+  const quote = source.byteAt(start)
+  let pos = start + 1
+  while (pos < source.length) {
+    const c = source.byteAt(pos)
+    pos++
+    if (c == quote) return pos
+    if (c == 10 && quote != 96) break
+    if (c == 92) pos++
+    else if (quote == 96 && c == 36 && pos < source.length && source.byteAt(pos) == 123) {
+      // The compiler delimits template expressions by balanced braces.
+      pos++
+      let depth = 1
+      while (pos < source.length && depth > 0) {
+        if (source.byteAt(pos) == 123) depth++
+        else if (source.byteAt(pos) == 125) depth--
+        pos++
+      }
+    }
+  }
+  throw "unterminated literal at byte " + string(start)
+}
+
+export function scan(source: string): Token[] throws string {
+  for (let i = 0; i < source.length; i++) {
+    const byte = source.byteAt(i)
+    if (byte == 0) throw "NUL in source at byte " + string(i)
+    if (byte < 128) continue
+    const scalar = decodeAt(source, i)
+    if (scalar == null) throw "invalid UTF-8 at byte " + string(i)
+    i += scalar.size - 1
+  }
+  return try tokenize(source)
+}
+
+function tokenize(source: string): Token[] throws string {
+  let tokens: Token[] = []
+  let closing: string[] = []
+  let pos = 0
+  let line = 1
+  let breaks = 0
+  while (pos < source.length) {
+    const c = int(source.byteAt(pos))
+    const start = pos
+    pos++
+    if (c == 32 || c == 9 || c == 13) continue
+    if (c == 10) {
+      breaks++
+      line++
+      continue
+    }
+    let comment = false
+    if (c == 47 && pos < source.length && source.byteAt(pos) == 47) {
+      comment = true
+      while (pos < source.length && source.byteAt(pos) != 10) pos++
+    } else if (c == 47 && pos < source.length && source.byteAt(pos) == 42) {
+      comment = true
+      pos++
+      while (pos + 1 < source.length && !(source.byteAt(pos) == 42 && source.byteAt(pos + 1) == 47)) pos++
+      if (pos + 1 >= source.length) throw "unterminated comment on line " + string(line)
+      pos += 2
+    } else if (c == 34 || c == 39 || c == 96) pos = try afterLiteral(source, start)
+    else if (digit(c)) pos = afterNumber(source, start)
+    else if (identifier(c)) {
+      while (pos < source.length && identifier(int(source.byteAt(pos)))) pos++
+    } else {
+      if (!"(){}[],.:;?+-*/%=<>!&|".includes(source.charAt(start))) throw "unexpected character on line " + string(line)
+      if (pos < source.length && ["=>", "==", "!=", "<=", ">=", "&&", "||", "?.", "??", "+=", "-=", "*=", "/=", "%=", "++", "--"].includes(source.slice(start, pos + 1))) pos++
+    }
+    const text = source.slice(start, pos)
+    if (text == ")" || text == "]" || text == "}") {
+      if (closing.pop() != text) throw "unmatched `" + text + "` on line " + string(line)
+    }
+    // Both delimiters have the depth of the surrounding scope.
+    tokens.push({ text, start, line, breaks, depth: closing.length, comment })
+    if (text == "(") closing.push(")")
+    if (text == "[") closing.push("]")
+    if (text == "{") closing.push("}")
+    if (closing.length > 1024) throw "source nesting exceeds 1024 levels"
+    for (let i = start; i < pos; i++) if (source.byteAt(i) == 10) line++
+    breaks = 0
+  }
+  if (closing.length != 0) throw "unclosed delimiter; expected `" + closing[closing.length - 1] + "`"
+  return tokens
+}
+
+// galec check accepts modules without an entry point. Count only declarations
+// at file scope, never imports, methods, comments or literals.
+export function declaresMain(source: string): bool {
+  // The compiler has already checked this input. Do not apply the file
+  // editing guard against embedded NULs to otherwise valid literals.
+  const tokens = catch (tokenize(source)) { error => { return false } }
+  let declaration = false
+  for (const token of tokens) {
+    if (token.comment || token.depth != 0) continue
+    if (declaration && token.text == "main") return true
+    declaration = token.text == "function"
+  }
+  return false
+}

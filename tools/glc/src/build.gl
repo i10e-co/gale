@@ -1,0 +1,155 @@
+import { print } from "std/io"
+import { readDir, readOptional } from "std/fs"
+import { env } from "std/process"
+import { nanos } from "std/time"
+import { basename, join, parent } from "std/path"
+import { Project, glFile } from "./project"
+import { canonical, discard, ensureDir, execute, exists, publish, symlink, tempDir } from "./os"
+import { declaresMain } from "./source"
+
+export type Compiler = { path: string, backend: string, release: bool }
+
+// The only compiler interface is the normal, single-file galec CLI. It
+// neither discovers tests nor decides where artifacts should be published.
+function compile(cc: Compiler, path: string, output: string): void throws string {
+  const action = output == "" ? "check" : "build"
+  let argv = [cc.path, action, path]
+  if (cc.backend != "") {
+    argv.push("--backend")
+    argv.push(cc.backend)
+  }
+  if (output != "") {
+    argv.push("-o")
+    argv.push(output)
+    if (cc.release) argv.push("--release")
+  }
+  const status = try execute(argv, "", false, true)
+  if (status != 0) throw action + " failed: " + path
+}
+
+function check(cc: Compiler, path: string, library: bool, test: bool): void throws string {
+  try compile(cc, path, "")
+  if (!library && !declaresMain(readOptional(path).data)) {
+    throw (test ? "test " : "") + path + " must define main"
+  }
+}
+
+function programs(dir: string): string[] throws string {
+  const listing = readDir(dir)
+  if (listing.error != "") throw dir + ": " + listing.error
+  let names: string[] = []
+  for (const name of listing.names) {
+    if (!glFile(name)) continue
+    const path = join(dir, name)
+    const file = readOptional(path)
+    if (file.missing) continue
+    if (file.error != "") {
+      if (readDir(path).error == "") continue
+      throw path + ": " + file.error
+    }
+    names.push(name)
+  }
+  names.sort()
+  return names
+}
+
+// The first execution is the test itself or a benchmark warm-up. Time
+// subsequent whole-process runs, not compilation. A failure invalidates a
+// sample rather than reporting a fast time for a program that crashed.
+function measure(cc: Compiler, root: string, path: string, dir: string, iterations: int): int throws string {
+  const exe = join(dir, "test")
+  try compile(cc, path, exe)
+  const status = try execute([exe], root, false, false)
+  if (status != 0) return -1
+  if (iterations == 0) return 0
+  let samples: int[] = []
+  for (let i = 0; i < iterations; i++) {
+    const start = nanos()
+    const result = try execute([exe], root, false, false)
+    if (result != 0) return -1
+    samples.push(nanos() - start)
+  }
+  samples.sort()
+  // Round only the final median; a millisecond clock often rounds a short
+  // launch to zero or rounds each of two middle samples differently.
+  const middle = samples[(iterations - 1) / 2] + samples[iterations / 2]
+  return (middle + 1000000) / 2000000
+}
+
+export function suite(cc: Compiler, project: Project, cmd: string, iterations: int): void throws string {
+  try check(cc, project.entry, project.library, false)
+  const folder = cmd == "bench" ? "benches" : "tests"
+  const tests = join(project.root, folder)
+  const names = try programs(tests)
+  let passed = 0
+  let failed = 0
+  for (const name of names) {
+    const path = join(tests, name)
+    if (cmd == "check") {
+      try check(cc, path, false, true)
+      continue
+    }
+    const base = try canonical(env("TMPDIR") ?? "/tmp")
+    const dir = try tempDir(base)
+    const millis = catch (measure(cc, project.root, path, dir, iterations)) { e => { discard(dir); throw e } }
+    discard(dir)
+    const relative = join(folder, name)
+    if (millis < 0) {
+      print("FAIL " + relative)
+      failed++
+    } else {
+      if (cmd == "bench") print(`BENCH ${relative}: median ${millis} ms (${iterations} runs)`)
+      else print("PASS " + relative)
+      passed++
+    }
+  }
+  if (cmd == "check") print("Checked " + project.name + " " + project.version)
+  else {
+    print(`${passed} passed, ${failed} failed`)
+    if (failed != 0) throw cmd == "bench" ? "benchmark failure" : "test failure"
+  }
+}
+
+function destination(cc: Compiler, project: Project, requested: string | null, install: bool): string throws string {
+  if (install) {
+    const home = env("HOME") ?? ""
+    const prefix = requested ?? (home == "" ? "" : join(home, ".local"))
+    if (prefix == "") throw "specify an installation directory with --prefix DIR"
+    const bin = join(prefix, "bin")
+    const path = join(bin, project.name)
+    if (symlink(bin)) throw "refusing to install through symlink " + bin
+    if (symlink(path) || exists(path)) throw "refusing to overwrite " + path
+    return path
+  }
+  if (requested != null) return requested
+  const dir = join(project.root, ".gale")
+  const profile = join(dir, cc.release ? "release" : "debug")
+  if (symlink(dir) || symlink(profile)) throw "refusing to publish through a symlink in .gale; choose -o explicitly"
+  return join(profile, project.name)
+}
+
+export function build(cc: Compiler, project: Project, cmd: string, output: string | null, forwarded: string[]): void throws string {
+  if (project.library) {
+    try check(cc, project.entry, true, false)
+    if (cmd != "build" || output != null) throw "a source library does not produce an executable; use glc test"
+    print("Built source library " + project.name + " " + project.version)
+    return
+  }
+  const path = try destination(cc, project, output, cmd == "install")
+  const leaf = basename(path).toLowerCase()
+  if (leaf.endsWith(".gl") || leaf.endsWith(".toml")) throw "refusing to overwrite source or manifest"
+  if (leaf == "" || leaf == "." || leaf == "..") throw path + ": expected a file name"
+  const folder = parent(path)
+  try ensureDir(folder)
+  // Build on the destination filesystem. Isolate .o/.s/.ll and atomically
+  // publish the executable only after a successful check, assembly and link.
+  const absolute = try canonical(folder)
+  const dir = try tempDir(absolute)
+  const exe = join(dir, project.name)
+  catch (compile(cc, project.entry, exe)) { e => { discard(dir); throw e } }
+  const ok = publish(exe, path, cmd != "install")
+  discard(dir)
+  if (!ok) throw path + ": cannot publish executable"
+  if (cmd == "run") try execute([path].concat(forwarded), "", true, false)
+  else print((cmd == "install" ? "Installed " : "Built ") + project.name + " " + project.version + " → " + path)
+}

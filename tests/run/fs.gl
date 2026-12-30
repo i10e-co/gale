@@ -1,0 +1,75 @@
+import { fromByte } from "std/bytes"
+import { chdir, cwd, linkMode, lockFile, mkdirs, modified, randomUUID, readDir, readOptional, removeFile, writeAtomic } from "std/fs"
+import { IoError, print, readFile, writeFile } from "std/io"
+
+extern "C" {
+  function symlink(target: *u8, path: *u8): i32
+  function mkfifo(path: *u8, mode: i32): i32
+  function rmdir(path: *u8): i32
+}
+
+function save(path: string, data: string): bool throws IoError {
+  try writeFile(path, data)
+  return true
+}
+
+export function main(): void {
+  const id = randomUUID()
+  assert(id.length == 36 && id != randomUUID())
+  assert(id.charAt(14) == "4" && "89ab".includes(id.charAt(19)))
+  for (let i = 0; i < id.length; i++) {
+    if (i == 8 || i == 13 || i == 18 || i == 23) assert(id.charAt(i) == "-")
+    else assert("0123456789abcdef".includes(id.charAt(i)))
+  }
+
+  const here = cwd()
+  const dir = "fs-" + id
+  assert(here != "" && mkdirs(dir + "//./nested/") == "")
+  assert(chdir(dir) == "" && cwd().endsWith("/" + dir))
+  assert(mkdirs("nested/../nested") == "" && readDir("nested").names.length == 0)
+  assert(readOptional("missing").missing && readDir("missing").missing && modified("missing") == "")
+  assert(readOptional("nested").error != "" && removeFile("nested") != "")
+  assert(writeAtomic("nested/.", "bad") != "" && readDir("nested").names.length == 0)
+
+  const path = "nested/.a\nb"
+  assert(writeAtomic(path, "") == "")
+  const blank = readOptional(path)
+  assert(!blank.missing && blank.error == "" && blank.data == "")
+  assert(mkdirs(path + "/child") != "" && readDir(path).error != "")
+  const payload = ("\0" + fromByte(255) + "+-").repeat(524289)
+  assert(writeAtomic(path, payload) == "")
+  const contents = catch (readFile(path)) { e => e.message }
+  assert(contents == payload && readDir("nested").names == [".a\nb"])
+  const stamp = modified(path)
+  assert(stamp.length == 24 && stamp.charAt(10) == "T" && stamp.charAt(19) == "." && stamp.endsWith("Z"))
+
+  const invalid = path + "\0suffix"
+  assert(readOptional("").error != "" && readOptional(invalid).error != "")
+  assert(writeAtomic(invalid, "bad") != "" && removeFile(invalid) != "" && modified(invalid) == "")
+  assert(readOptional(path).data == payload)
+  const malformed = "bad" + fromByte(226) + fromByte(130) + "\0tail"
+  const error = catch (readFile(malformed)) { e => e.message }
+  assert(error == "cannot read bad�\0tail: file name contained an unexpected NUL byte")
+  const saved = catch (save(path, "short\0text")) { e => false }
+  assert(saved && readOptional(path).data == "short\0text")
+
+  unsafe {
+    assert(symlink(path.ptr(), "alias".ptr()) == 0)
+    assert(((linkMode("alias") ?? 0) & 0xf000) == 0xa000)
+    assert(((linkMode(path) ?? 0) & 0xf000) == 0x8000)
+    assert(linkMode("alias\0bad") == null && linkMode("missing") == null)
+    assert(mkfifo("pipe".ptr(), 384) == 0)
+  }
+  assert(readOptional("pipe").error != "")
+  assert(readOptional("alias").data == "short\0text" && lockFile("alias") != "")
+  assert(writeAtomic("alias", "replacement") == "")
+  assert(readOptional("alias").data == "replacement" && readOptional(path).data == "short\0text")
+  assert(lockFile("held") == "")
+  assert(removeFile("held") == "" && removeFile("alias") == "" && removeFile("pipe") == "")
+  assert(removeFile(path) == "" && removeFile(path) == "" && readOptional(path).missing)
+  unsafe { assert(rmdir("nested".ptr()) == 0) }
+  assert(chdir(here) == "" && cwd() == here)
+  unsafe { assert(rmdir(dir.ptr()) == 0) }
+  print("ok")
+}
+// out: ok

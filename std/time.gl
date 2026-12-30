@@ -1,0 +1,16 @@
+// Process-relative monotonic time for intervals, not a calendar timestamp.
+extern "C" {
+  function gale_clock_nanos(): int
+  function gale_sleep(ms: int): void
+}
+
+export function nanos(): int {
+  unsafe { return gale_clock_nanos() }
+}
+
+export function millis(): int { return nanos() / 1000000 }
+
+// Wait on the calling thread. Nonpositive durations return immediately.
+export function sleepMs(ms: int): void {
+  unsafe { gale_sleep(ms) }
+}

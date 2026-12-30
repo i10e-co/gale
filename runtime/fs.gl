@@ -1,0 +1,587 @@
+// POSIX filesystem operations for std/fs and std/io. Str arguments are
+// borrowed: rc, byte length, then the bytes and a trailing NUL. Only paths
+// cross the C string boundary; file contents always carry an explicit length.
+import { address, addressOf, bytesAddress, load, loadByte, loadInt, pointer, store, storeByte, storeInt, zeroed } from "std/memory"
+
+extern "C" {
+  function gale_darwin(): bool
+  function gale_errno(): int
+  function gale_write_all(fd: i32, bytes: int, len: int): bool
+  function gale_alloc(n: int): int
+  function gale_realloc(p: int, n: int): int
+  function gale_free(p: int): void
+  function gale_str_new(bytes: int, len: int): int
+
+  function strlen(s: int): int
+  function strcmp(a: int, b: int): i32
+  function strrchr(s: int, c: i32): int
+  function memchr(s: int, c: i32, n: int): int
+  function memcpy(dst: int, src: int, n: int): int
+  function memset(dst: int, value: i32, n: int): int
+  function free(p: int): void
+  function strerror(code: i32): int
+  function uname(info: int): i32
+  function getcwd(buf: int, size: int): int
+  function realpath(path: int, resolved: int): int
+  function dladdr(anchor: int, info: int): i32
+  function chdir(path: int): i32
+  function mkdir(path: int, mode: i32): i32
+  function stat(path: int, info: int): i32
+  function lstat(path: int, info: int): i32
+  function fstat(fd: i32, info: int): i32
+  function gmtime_r(seconds: int, result: int): int
+  function scandir(path: int, entries: int, select: int, compare: int): i32
+  function mkstemp(template: int): i32
+  function rename(fromPath: int, toPath: int): i32
+  function unlink(path: int): i32
+  function read(fd: i32, bytes: int, n: int): int
+  function close(fd: i32): i32
+  function fsync(fd: i32): i32
+
+  // On Apple arm64 the first variadic argument is at [sp], not in x2.
+  // Supply it both in the third register and as the first stack argument.
+  function open(path: int, flags: i32, mode: int, d: int, e: int, f: int, g: int, h: int, stackMode: int): i32
+  function fcntl(fd: i32, command: i32, arg: int, d: int, e: int, f: int, g: int, h: int, stackArg: int): i32
+}
+
+const ENOENT = 2
+const EINTR = 4
+const EACCES = 13
+const EEXIST = 17
+const ENOTDIR = 20
+const EINVAL = 22
+const S_IFDIR = 0x4000
+const S_IFREG = 0x8000
+
+// Linux aarch64 and x86_64 differ in st_mode, O_DIRECTORY and O_NOFOLLOW.
+function linuxArm(): bool {
+  unsafe {
+    const info = gale_alloc(390)
+    // Linux struct utsname: machine follows four 65-byte fields.
+    const arm = uname(info) == 0 && strcmp(info + 260, bytesAddress("aarch64")) == 0
+    gale_free(info)
+    return arm
+  }
+}
+
+function openFile(path: int, flags: int, mode: int): i32 {
+  unsafe {
+    const cloexec = gale_darwin() ? 0x1000000 : 0x80000
+    let fd = open(path, i32(flags | cloexec), mode, 0, 0, 0, 0, 0, mode)
+    while (fd < 0 && gale_errno() == EINTR) {
+      fd = open(path, i32(flags | cloexec), mode, 0, 0, 0, 0, 0, mode)
+    }
+    return fd
+  }
+}
+
+function hasNul(name: int): bool {
+  unsafe { return memchr(name + 16, 0, loadInt(name + 8)) != 0 }
+}
+
+function invalidPath(name: int): bool {
+  unsafe { return loadInt(name + 8) == 0 || hasNul(name) }
+}
+
+function empty(): int {
+  unsafe { return gale_str_new(0, 0) }
+}
+
+function status(code: int): int {
+  unsafe {
+    if (code == 0) return empty()
+    const msg = strerror(i32(code))
+    return gale_str_new(msg, strlen(msg))
+  }
+}
+
+// Grow the eventual owned Str directly. A regular file may grow during a
+// read, and a readable stream may have no useful st_size at all.
+type Buffer = { p: int, len: int, cap: int }
+
+function buffer(cap: int): Buffer {
+  unsafe { return { p: gale_alloc(17 + cap), len: 0, cap } }
+}
+
+function reserve(inout b: Buffer, count: int): void {
+  unsafe {
+    if (count <= b.cap - b.len) return
+    b.cap = b.cap * 2
+    if (b.cap < b.len + count) b.cap = b.len + count
+    b.p = gale_realloc(b.p, b.cap + 17)
+  }
+}
+
+function append(inout b: Buffer, bytes: int, len: int): void {
+  unsafe {
+    reserve(&b, len)
+    memcpy(b.p + 16 + b.len, bytes, len)
+    b.len += len
+  }
+}
+
+function put(inout b: Buffer, byte: int): void {
+  unsafe {
+    reserve(&b, 1)
+    storeByte(b.p + 16 + b.len, byte)
+    b.len++
+  }
+}
+
+function finish(b: Buffer): int {
+  unsafe {
+    const p = b.len == b.cap ? b.p : gale_realloc(b.p, 17 + b.len)
+    storeInt(p, 1)
+    storeInt(p + 8, b.len)
+    storeByte(p + 16 + b.len, 0)
+    return p
+  }
+}
+
+function digits(inout b: Buffer, value: int, width: int): void {
+  if (value < 0) {
+    put(&b, 45)
+    digits(&b, -value, width - 1)
+    return
+  }
+  if (value >= 10 || width > 1) digits(&b, value / 10, width - 1)
+  put(&b, 48 + value % 10)
+}
+
+// Dl_info describes the image containing a process-local address on Darwin.
+// Linux can return a relative argv[0] there, so ask the kernel instead.
+type Image = extern "C" { path: int, base: int, symbol: int, symbolAddress: int }
+export function gale_executable_path(): int {
+  unsafe {
+    let path = bytesAddress("/proc/self/exe")
+    if (gale_darwin()) {
+      let image: Image = { path: 0, base: 0, symbol: 0, symbolAddress: 0 }
+      if (dladdr(path, address(addressOf(&image))) == 0 || image.path == 0) return empty()
+      path = image.path
+    }
+    const resolved = realpath(path, 0)
+    if (resolved == 0) return empty()
+    const result = gale_str_new(resolved, strlen(resolved))
+    free(resolved)
+    return result
+  }
+}
+
+export function gale_fs_cwd(): int {
+  unsafe {
+    const dir = getcwd(0, 0)
+    if (dir == 0) return empty()
+    const result = gale_str_new(dir, strlen(dir))
+    free(dir)
+    return result
+  }
+}
+
+export function gale_fs_chdir(name: int): int {
+  unsafe {
+    if (invalidPath(name)) return status(EINVAL)
+    if (chdir(name + 16) < 0) return status(gale_errno())
+    return empty()
+  }
+}
+
+export function gale_fs_uuid(): int {
+  unsafe {
+    const fd = openFile(bytesAddress("/dev/urandom"), 0, 0)
+    if (fd < 0) return empty()
+    const random = gale_alloc(16)
+    let got = 0
+    while (got < 16) {
+      const n = read(fd, random + got, 16 - got)
+      if (n < 0 && gale_errno() == EINTR) continue
+      if (n <= 0) break
+      got += n
+    }
+    close(fd)
+    if (got != 16) {
+      gale_free(random)
+      return empty()
+    }
+    storeByte(random + 6, (loadByte(random + 6) & 15) | 64)
+    storeByte(random + 8, (loadByte(random + 8) & 63) | 128)
+    const hex = bytesAddress("0123456789abcdef")
+    let result = buffer(36)
+    for (let i = 0; i < 16; i++) {
+      if (i == 4 || i == 6 || i == 8 || i == 10) put(&result, 45)
+      const byte = loadByte(random + i)
+      put(&result, loadByte(hex + byte / 16))
+      put(&result, loadByte(hex + byte % 16))
+    }
+    gale_free(random)
+    return finish(result)
+  }
+}
+
+// Split at the literal final slash. Normalizing a trailing '/' or '/.'
+// would put the temporary file one directory too high.
+function parentPath(path: int, temporary: bool): int {
+  unsafe {
+    const slash = strrchr(path, 47)
+    const len = slash == 0 ? 2 : slash - path + 1
+    const dir = gale_alloc(len + 13)
+    memcpy(dir, slash == 0 ? bytesAddress("./") : path, len)
+    if (temporary) memcpy(dir + len, bytesAddress(".gale-XXXXXX"), 13)
+    else storeByte(dir + len, 0)
+    return dir
+  }
+}
+
+function syncParent(path: int): int {
+  unsafe {
+    const dir = parentPath(path, false)
+    const directory = gale_darwin() ? 0x100000 : linuxArm() ? 0x4000 : 0x10000
+    const fd = openFile(dir, directory, 0)
+    const error = fd < 0 ? gale_errno() : 0
+    gale_free(dir)
+    if (fd < 0) return error
+    const code = fsync(fd) < 0 ? gale_errno() : 0
+    close(fd)
+    // Some filesystems cannot sync directory descriptors.
+    return code == EINVAL ? 0 : code
+  }
+}
+
+type Metadata = { error: int, kind: int, seconds: int, nanos: int }
+
+// Both Darwin arm64 and Linux LP64 use at most 144 bytes for struct stat.
+// The low 16 bits of st_mode contain the file type on all three ABIs.
+function modeOffset(): int { unsafe { return gale_darwin() ? 4 : linuxArm() ? 16 : 24 } }
+
+export function gale_fs_link_mode(name: int): int {
+  if (invalidPath(name)) return -1
+  unsafe {
+    let info = zeroed<u64[18]>()
+    const p = address(addressOf(&info))
+    if (lstat(name + 16, p) != 0) return -1
+    return int(load(pointer<u16>(p + modeOffset())))
+  }
+}
+
+function metadata(path: int, fd: i32): Metadata {
+  unsafe {
+    let storage = zeroed<u64[18]>()
+    const info = address(addressOf(&storage))
+    const rc = fd < 0 ? stat(path, info) : fstat(fd, info)
+    if (rc < 0) return { error: gale_errno(), kind: 0, seconds: 0, nanos: 0 }
+    const mtime = gale_darwin() ? 48 : 88
+    const kind = int(load(pointer<u16>(info + modeOffset()))) & 0xf000
+    const seconds = loadInt(info + mtime)
+    const nanos = loadInt(info + mtime + 8)
+    return { error: 0, kind, seconds, nanos }
+  }
+}
+
+function ensureDir(dir: int): int {
+  unsafe {
+    if (mkdir(dir, 448) == 0) return syncParent(dir) // 0700
+    const error = gale_errno()
+    if (error != EEXIST) return error
+    const info = metadata(dir, -1)
+    if (info.error != 0) return info.error
+    return info.kind == S_IFDIR ? 0 : ENOTDIR
+  }
+}
+
+export function gale_fs_mkdirs(name: int): int {
+  unsafe {
+    if (invalidPath(name)) return status(EINVAL)
+    const raw = name + 16
+    const size = loadInt(name + 8)
+    const dir = gale_alloc(size + 1)
+    let len = 0
+    if (loadByte(raw) == 47) {
+      storeByte(dir, 47)
+      len = 1
+    }
+    // Skip repeated separators and internal '.', but preserve '..' and
+    // follow symlinks one component at a time, just as the kernel does.
+    let start = 0
+    let error = 0
+    for (let i = 0; i <= size; i++) {
+      if (i != size && loadByte(raw + i) != 47) continue
+      const part = raw + start
+      const n = i - start
+      start = i + 1
+      if (n == 0 || (len != 0 && n == 1 && loadByte(part) == 46)) continue
+      if (len != 0 && loadByte(dir + len - 1) != 47) {
+        storeByte(dir + len, 47)
+        len++
+      }
+      memcpy(dir + len, part, n)
+      len += n
+      storeByte(dir + len, 0)
+      error = ensureDir(dir)
+      if (error != 0) break
+    }
+    gale_free(dir)
+    return status(error)
+  }
+}
+
+// Always close, capturing delayed errors without overwriting an earlier
+// write or sync failure. Never retry close: its fd may have been reused.
+function writeAndClose(fd: i32, data: int, sync: bool): int {
+  unsafe {
+    let error = 0
+    if (!gale_write_all(fd, data + 16, loadInt(data + 8))) {
+      error = gale_errno()
+      if (error == 0) error = 5 // EIO on a zero-length write
+    } else if (sync && fsync(fd) < 0) error = gale_errno()
+    if (close(fd) < 0 && error == 0) error = gale_errno()
+    return error
+  }
+}
+
+export function gale_fs_atomic(name: int, data: int): int {
+  unsafe {
+    if (invalidPath(name)) return status(EINVAL)
+    const path = name + 16
+    // mkstemp creates a private file beside the destination. Rename
+    // replaces a symlink itself rather than writing through it.
+    const tmp = parentPath(path, true)
+    const fd = mkstemp(tmp)
+    if (fd < 0) {
+      const error = gale_errno()
+      gale_free(tmp)
+      return status(error)
+    }
+    let error = writeAndClose(fd, data, true)
+    if (error == 0 && rename(tmp, path) < 0) error = gale_errno()
+    if (error != 0) unlink(tmp)
+    gale_free(tmp)
+    if (error == 0) error = syncParent(path)
+    return status(error)
+  }
+}
+
+export function gale_fs_remove(name: int): int {
+  unsafe {
+    if (invalidPath(name)) return status(EINVAL)
+    if (unlink(name + 16) == 0) return status(syncParent(name + 16))
+    const error = gale_errno()
+    return status(error == ENOENT ? 0 : error)
+  }
+}
+
+export function gale_fs_lock(name: int): int {
+  unsafe {
+    if (invalidPath(name)) return status(EINVAL)
+    const darwin = gale_darwin()
+    const create = darwin ? 0x200 : 0x40
+    const noFollow = darwin ? 0x100 : linuxArm() ? 0x8000 : 0x20000
+    const fd = openFile(name + 16, 2 | create | noFollow, 384) // O_RDWR, 0600
+    if (fd < 0) return status(gale_errno())
+    // Nonblocking F_SETLK, not flock. Zero whence, start and length lock
+    // the whole file from SEEK_SET. Only l_type (F_WRLCK) is nonzero.
+    const lock = gale_alloc(32)
+    memset(lock, 0, 32)
+    store(pointer<i16>(lock + (darwin ? 20 : 0)), i16(darwin ? 3 : 1))
+    const rc = fcntl(fd, i32(darwin ? 8 : 6), lock, 0, 0, 0, 0, 0, lock)
+    const error = rc < 0 ? gale_errno() : 0
+    gale_free(lock)
+    // Keep the descriptor until exit: closing any fd for the inode
+    // releases the process's record lock.
+    if (rc >= 0) return empty()
+    close(fd)
+    const again = darwin ? 35 : 11
+    if (error == EACCES || error == again) return gale_str_new(bytesAddress("busy"), 4)
+    return status(error)
+  }
+}
+
+// std/fs encodes success as '+' followed by bytes, ENOENT as an empty
+// string, and other failures as '-' followed by the POSIX diagnostic.
+function readError(code: int): int {
+  unsafe {
+    if (code == ENOENT) return empty()
+    const message = strerror(i32(code))
+    const len = strlen(message)
+    let result = buffer(len + 1)
+    put(&result, 45)
+    append(&result, message, len)
+    return finish(result)
+  }
+}
+
+type ReadResult = { data: int, error: int }
+
+function readContents(path: int, optional: bool): ReadResult {
+  unsafe {
+    // Optional reads must not block on a FIFO even before the fstat.
+    const nonblock = gale_darwin() ? 4 : 0x800
+    const fd = openFile(path, optional ? nonblock : 0, 0)
+    if (fd < 0) return { data: 0, error: gale_errno() }
+    if (optional) {
+      const info = metadata(0, fd)
+      if (info.kind != S_IFREG) {
+        close(fd)
+        return { data: 0, error: info.error == 0 ? EINVAL : info.error }
+      }
+    }
+    let b = buffer(8192)
+    if (optional) put(&b, 43)
+    while (true) {
+      reserve(&b, 1)
+      const room = b.cap - b.len
+      const n = read(fd, b.p + 16 + b.len, room > 1048576 ? 1048576 : room)
+      if (n == 0) break
+      if (n < 0) {
+        const error = gale_errno()
+        if (error == EINTR) continue
+        close(fd)
+        gale_free(b.p)
+        return { data: 0, error }
+      }
+      b.len += n
+    }
+    close(fd)
+    return { data: finish(b), error: 0 }
+  }
+}
+
+export function gale_fs_read(name: int): int {
+  if (invalidPath(name)) return readError(EINVAL)
+  const result = readContents(name + 16, true)
+  if (result.error != 0) return readError(result.error)
+  return result.data
+}
+
+export function gale_fs_list(name: int): int {
+  unsafe {
+    if (invalidPath(name)) return readError(EINVAL)
+    // No sort, no selection. scandir distinguishes end-of-directory from
+    // errors and gives us complete variable-length dirent names.
+    let entries = 0
+    const count = int(scandir(name + 16, address(addressOf(&entries)), 0, 0))
+    if (count < 0) return readError(gale_errno())
+    const nameOffset = gale_darwin() ? 21 : 19
+    let result = buffer(256)
+    put(&result, 43)
+    for (let i = 0; i < count; i++) {
+      const entry = loadInt(entries + 8 * i)
+      const file = entry + nameOffset
+      const len = strlen(file)
+      const dot = loadByte(file) == 46 && (len == 1 || (len == 2 && loadByte(file + 1) == 46))
+      if (!dot) {
+        if (result.len > 1) put(&result, 47)
+        append(&result, file, len)
+      }
+      free(entry)
+    }
+    free(entries)
+    return finish(result)
+  }
+}
+
+export function gale_fs_modified(name: int): int {
+  unsafe {
+    if (invalidPath(name)) return empty()
+    const info = metadata(name + 16, -1)
+    if (info.error != 0) return empty()
+    let seconds = info.seconds
+    const tm = gale_alloc(56)
+    if (gmtime_r(address(addressOf(&seconds)), tm) == 0) {
+      gale_free(tm)
+      return empty()
+    }
+    // struct tm starts with six ints: sec, min, hour, mday, mon, year.
+    let date = buffer(24)
+    digits(&date, int(load(pointer<i32>(tm + 20))) + 1900, 4)
+    put(&date, 45)
+    digits(&date, int(load(pointer<i32>(tm + 16))) + 1, 2)
+    put(&date, 45)
+    digits(&date, int(load(pointer<i32>(tm + 12))), 2)
+    put(&date, 84)
+    digits(&date, int(load(pointer<i32>(tm + 8))), 2)
+    put(&date, 58)
+    digits(&date, int(load(pointer<i32>(tm + 4))), 2)
+    put(&date, 58)
+    digits(&date, int(load(pointer<i32>(tm))), 2)
+    put(&date, 46)
+    digits(&date, info.nanos / 1000000, 3)
+    put(&date, 90)
+    gale_free(tm)
+    return finish(date)
+  }
+}
+
+// std/io displays the path as lossy UTF-8, but only in its diagnostic.
+// Replace each maximal invalid subpart, including a truncated final scalar.
+function displayPath(inout b: Buffer, name: int): void {
+  unsafe {
+    const bytes = name + 16
+    const len = loadInt(name + 8)
+    let start = 0
+    let i = 0
+    while (i < len) {
+      const first = loadByte(bytes + i)
+      if (first < 128) {
+        i++
+        continue
+      }
+      const size = first < 194 || first > 244 ? 0 : first < 224 ? 2 : first < 240 ? 3 : 4
+      let n = 1
+      while (n < size && i + n < len) {
+        const c = loadByte(bytes + i + n)
+        if (c < 128 || c > 191) break
+        if (n == 1 && ((first == 224 && c < 160) || (first == 237 && c >= 160) ||
+            (first == 240 && c < 144) || (first == 244 && c >= 144))) break
+        n++
+      }
+      if (n != size) {
+        append(&b, bytes + start, i - start)
+        append(&b, bytesAddress("�"), 3)
+        start = i + n
+      }
+      i += n
+    }
+    append(&b, bytes + start, len - start)
+  }
+}
+
+function fileError(name: int, err: int, writing: bool, code: int): bool {
+  unsafe {
+    let b = buffer(128)
+    if (writing) append(&b, bytesAddress("cannot write "), 13)
+    else append(&b, bytesAddress("cannot read "), 12)
+    displayPath(&b, name)
+    append(&b, bytesAddress(": "), 2)
+    if (code == 0) {
+      const msg = bytesAddress("file name contained an unexpected NUL byte")
+      append(&b, msg, strlen(msg))
+    } else {
+      const msg = strerror(i32(code))
+      append(&b, msg, strlen(msg))
+      append(&b, bytesAddress(" (os error "), 11)
+      digits(&b, code, 1)
+      put(&b, 41)
+    }
+    storeInt(err, finish(b))
+    return false
+  }
+}
+
+export function gale_read_file(name: int, out: int, err: int): bool {
+  if (hasNul(name)) return fileError(name, err, false, 0)
+  const result = readContents(name + 16, false)
+  if (result.error != 0) return fileError(name, err, false, result.error)
+  unsafe { storeInt(out, result.data) }
+  return true
+}
+
+export function gale_write_file(name: int, data: int, err: int): bool {
+  unsafe {
+    if (hasNul(name)) return fileError(name, err, true, 0)
+    const createTruncate = gale_darwin() ? 0x600 : 0x240
+    const fd = openFile(name + 16, 1 | createTruncate, 438) // O_WRONLY, 0666
+    if (fd < 0) return fileError(name, err, true, gale_errno())
+    const error = writeAndClose(fd, data, false)
+    if (error != 0) return fileError(name, err, true, error)
+    return true
+  }
+}

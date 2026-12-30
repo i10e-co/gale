@@ -1,0 +1,89 @@
+import { Pty, PtyError, PtyExit, spawnDuplex, finishInput } from "std/pty"
+import { address, addressOf, functionAddress, load, pointer } from "std/memory"
+import { CancellationToken, cancellationToken } from "std/task"
+
+// POSIX foreground execution. No implicit shell, PATH search or stdin.
+export type CommandResult = {
+  code: int, output: string, omitted: int, timedOut: bool, interrupted: bool
+}
+export type CommandError = { message: string }
+
+type OutputChunk = extern "C" { context: int, data: int, length: int }
+
+extern "C" {
+  function gale_command_run_streaming(argv: string[], seconds: int, overrideEnv: string, token: CancellationToken, callback: int, context: int): string
+  function gale_str_new(data: *u8, length: int): string
+}
+
+function deliver(p: int): void {
+  unsafe {
+    const chunk = load(pointer<OutputChunk>(p))
+    const send = load(pointer<(chunk: string) => void>(chunk.context))
+    send(gale_str_new(pointer<u8>(chunk.data), chunk.length))
+  }
+}
+
+export function run(argv: string[], seconds: int, overrideEnv: string): CommandResult throws CommandError {
+  return try runCancellable(argv, seconds, overrideEnv, cancellationToken())
+}
+
+// The capture is byte-oriented. If omitted > 0, output consists of equal
+// prefix and suffix halves. Decode them separately at a text boundary.
+export function runCancellable(argv: string[], seconds: int, overrideEnv: string, token: CancellationToken): CommandResult throws CommandError {
+  return try execute(argv, seconds, overrideEnv, token, 0, 0)
+}
+
+export function runStreaming(argv: string[], seconds: int, overrideEnv: string, token: CancellationToken, onOutput: (chunk: string) => void): CommandResult throws CommandError {
+  let callback = onOutput
+  unsafe {
+    return try execute(argv, seconds, overrideEnv, token, functionAddress(deliver), address(addressOf(&callback)))
+  }
+}
+
+function execute(argv: string[], seconds: int, overrideEnv: string, token: CancellationToken, callback: int, context: int): CommandResult throws CommandError {
+  if (seconds < 1 || seconds > 600) throw { message: "expected a timeout of 1 to 600 seconds" }
+  let raw = ""
+  unsafe { raw = gale_command_run_streaming(argv, seconds, overrideEnv, token, callback, context) }
+  const end = raw.indexOf("\n")
+  const output = raw.slice(end + 1, raw.length)
+  if (raw.startsWith("F")) throw { message: output }
+  const interrupted = raw.startsWith("I")
+  const code = interrupted ? 130 : (parseInt(raw.slice(1, 4)) ?? 125)
+  const omitted = parseInt(raw.slice(4, end)) ?? 0
+  return { code, output, omitted, timedOut: raw.startsWith("T"), interrupted }
+}
+
+// A long-lived child with independent stdin and stdout. No shell or terminal.
+export type Child = { handle: Pty }
+export type ChildError = PtyError
+export type ChildExit = PtyExit
+export type ChildOptions = { executable: string, args: string[], cwd: string, env: string[], clean: bool }
+
+export function childOptions(executable: string, args: string[]): ChildOptions {
+  return { executable, args, cwd: "", env: [], clean: false }
+}
+
+export function spawnChild(options: ChildOptions): Child throws ChildError {
+  return { handle: try spawnDuplex(options.executable, options.args, options.cwd, options.env, options.clean) }
+}
+
+impl Child {
+  function pid(self): int { return self.handle.pid() }
+  function close(self): void { self.handle.close() }
+  function closeInput(self): void throws ChildError { try finishInput(self.handle) }
+  function signal(self, sig: int): void throws ChildError { try self.handle.signal(sig) }
+  function signalGroup(self, sig: int): void throws ChildError { try self.handle.signalGroup(sig) }
+  function poll(self): ChildExit | null throws ChildError { return try self.handle.poll() }
+  function wait(self): ChildExit throws ChildError { return try self.handle.wait() }
+  function waitCancellable(self, ms: int, token: CancellationToken): ChildExit throws ChildError {
+    return try self.handle.waitCancellable(ms, token)
+  }
+  function read(self, limit: int): string | null throws ChildError { return try self.handle.read(limit) }
+  function readCancellable(self, limit: int, ms: int, token: CancellationToken): string | null throws ChildError {
+    return try self.handle.readCancellable(limit, ms, token)
+  }
+  function writeAll(self, data: string): void throws ChildError { try self.handle.writeAll(data) }
+  function writeAllCancellable(self, data: string, ms: int, token: CancellationToken): void throws ChildError {
+    try self.handle.writeAllCancellable(data, ms, token)
+  }
+}

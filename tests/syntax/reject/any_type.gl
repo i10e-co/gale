@@ -1,0 +1,2 @@
+// error: Gale has no `any` type
+function f(x: any): void {}

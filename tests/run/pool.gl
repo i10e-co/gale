@@ -1,0 +1,38 @@
+import { print } from "std/io"
+import { Pool, Handle } from "std/pool"
+
+type Node = { value: int, children: Handle<Node>[] }
+
+function sum(pool: Pool<Node>, h: Handle<Node>): int {
+  const n = pool.get(h)
+  if (n == null) return 0
+  let total = n.value
+  for (const c of n.children) total += sum(pool, c)
+  return total
+}
+
+export function main(): void {
+  let tree = new Pool<Node>()
+  const root = tree.add({ value: 1, children: [] })
+  const a = tree.add({ value: 2, children: [] })
+  const b = tree.add({ value: 3, children: [] })
+  tree[root].children.push(a)
+  tree[root].children.push(b)
+  tree[a].value = 20
+  print(sum(tree, root))
+  print(tree.size())
+  tree.remove(b)
+  print(sum(tree, root))
+  print(tree.has(b))
+  const c = tree.add({ value: 4, children: [] })
+  print(c.index == b.index && c.generation != b.generation)
+  print(tree.get(b))
+  print(tree[c].value)
+}
+// out: 24
+// out: 3
+// out: 21
+// out: false
+// out: true
+// out: null
+// out: 4

@@ -1,0 +1,6 @@
+// error: `functionAddress` requires a named
+import { functionAddress } from "std/memory"
+function wrong(inout arg: int): void { arg = 3 }
+export function main(): void {
+  unsafe { const bad = functionAddress(wrong) }
+}

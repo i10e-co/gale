@@ -1,0 +1,302 @@
+// The native ABI borrows raw addresses. Only task environments are retained;
+// mutex payloads and channel elements are moved into their inline storage.
+import {
+  atomicCAS, atomicLoad, atomicStore, bytesAddress, functionAddress,
+  invoke, loadInt, staticWord, storeInt
+} from "std/memory"
+
+extern "C" {
+  function gale_alloc(n: int): int
+  function gale_free(p: int): void
+  function gale_obj_new(n: int, drop: int): int
+  function gale_obj_release(p: int): void
+  function gale_retain(p: int): void
+  function gale_panic(msg: int, loc: int): never
+
+  function memcpy(dst: int, src: int, n: int): int
+  function pthread_create(thread: int, attr: int, start: int, arg: int): i32
+  function pthread_join(thread: int, result: int): i32
+  function pthread_mutex_init(mutex: int, attr: int): i32
+  function pthread_mutex_destroy(mutex: int): i32
+  function pthread_mutex_lock(mutex: int): i32
+  function pthread_mutex_trylock(mutex: int): i32
+  function pthread_mutex_unlock(mutex: int): i32
+  function pthread_cond_init(cond: int, attr: int): i32
+  function pthread_cond_destroy(cond: int): i32
+  function pthread_cond_wait(cond: int, mutex: int): i32
+  function pthread_cond_signal(cond: int): i32
+}
+
+// All objects start with two words (rc, destructor). Reserve aligned opaque
+// pthread storage in place: Darwin LP64 needs 64/48 bytes, Linux x86_64 and
+// AArch64 fit in the same slots. Never move a live mutex or condition.
+const OBJ_DATA = 16
+const MUTEX_BYTES = 64
+const COND_BYTES = 48
+
+// Cancellation is a borrowed, one-way flag. Checking it takes no locks.
+export function gale_cancel_new(): int {
+  unsafe {
+    const token = gale_obj_new(OBJ_DATA + 8, 0)
+    atomicStore(token + OBJ_DATA, 0)
+    return token
+  }
+}
+
+export function gale_cancel_request(token: int): void {
+  unsafe { atomicStore(token + OBJ_DATA, 1) }
+}
+
+export function gale_cancel_requested(token: int): int {
+  unsafe { return atomicLoad(token + OBJ_DATA) }
+}
+
+// A task record holds (next, pthread_t, function, environment). The worker
+// owns the retained environment; the joiner owns the record until join returns.
+const TASK_THREAD = 8
+const TASK_FN = 16
+const TASK_ENV = 24
+
+function tasks(): int {
+  unsafe { return staticWord() }
+}
+
+function runTask(task: int): int {
+  unsafe {
+    const env = loadInt(task + TASK_ENV)
+    invoke(loadInt(task + TASK_FN), env)
+    gale_obj_release(env)
+    return 0
+  }
+}
+
+export function gale_spawn(f: int, env: int): void {
+  unsafe {
+    const task = gale_alloc(32)
+    gale_retain(env)
+    storeInt(task + TASK_FN, f)
+    storeInt(task + TASK_ENV, env)
+    if (pthread_create(task + TASK_THREAD, 0, functionAddress(runTask), task) != 0) {
+      gale_obj_release(env)
+      gale_free(task)
+      gale_panic(bytesAddress("cannot start a task\0"), bytesAddress("spawn\0"))
+    }
+    // Publish only after pthread_create has filled in the handle. Producers
+    // link to the old head but never dereference it, even on a failed CAS.
+    const list = tasks()
+    while (true) {
+      const head = atomicLoad(list)
+      storeInt(task, head)
+      if (atomicCAS(list, head, task) == head) return
+    }
+  }
+}
+
+export function gale_join_all(): void {
+  unsafe {
+    // Detach a whole list before blocking. A parent publishes its children
+    // before it returns, so repeat until a completed batch leaves no work.
+    const list = tasks()
+    while (true) {
+      let task = atomicLoad(list)
+      if (task == 0) break
+      if (atomicCAS(list, task, 0) != task) continue
+      while (task != 0) {
+        const next = loadInt(task)
+        if (pthread_join(loadInt(task + TASK_THREAD), 0) != 0) {
+          gale_panic(bytesAddress("task failed\0"), bytesAddress("spawn\0"))
+        }
+        gale_free(task)
+        task = next
+      }
+    }
+    // Shutdown runs on the main thread after entry returns. No foreground
+    // operation can still be using the shared mutex once all tasks are joined.
+    const slot = foregroundSlot()
+    const mutex = atomicLoad(slot)
+    if (mutex != 0) {
+      atomicStore(slot, 0)
+      gale_obj_release(mutex)
+    }
+  }
+}
+
+function checkSync(status: i32): void {
+  if (status != 0) {
+    unsafe { gale_panic(bytesAddress("synchronization failed\0"), bytesAddress("task\0")) }
+  }
+}
+
+function checkElementSize(size: int, prefix: int): void {
+  if (size < 0 || size > 9223372036854775807 - prefix) {
+    unsafe { gale_panic(bytesAddress("invalid element size\0"), bytesAddress("task\0")) }
+  }
+}
+
+function initMutex(p: int, offset: int): void {
+  unsafe {
+    if (pthread_mutex_init(p + offset, 0) != 0) {
+      // The object isn't initialized, so its destructor must not run.
+      gale_free(p)
+      gale_panic(bytesAddress("cannot create mutex\0"), bytesAddress("mutex\0"))
+    }
+  }
+}
+
+// Mutex<T> = object header, element destructor, pthread mutex, inline T.
+const LOCK_MUTEX = OBJ_DATA + 8
+const LOCK_DATA = LOCK_MUTEX + MUTEX_BYTES
+
+function destroyLock(p: int): void {
+  unsafe {
+    const drop = loadInt(p + OBJ_DATA)
+    if (drop != 0) invoke(drop, p + LOCK_DATA)
+    checkSync(pthread_mutex_destroy(p + LOCK_MUTEX))
+  }
+}
+
+export function gale_mutex_new(size: int, drop: int): int {
+  checkElementSize(size, LOCK_DATA)
+  unsafe {
+    const p = gale_obj_new(LOCK_DATA + size, functionAddress(destroyLock))
+    storeInt(p + OBJ_DATA, drop)
+    initMutex(p, LOCK_MUTEX)
+    return p
+  }
+}
+
+export function gale_mutex_data(p: int): int {
+  return p + LOCK_DATA
+}
+
+export function gale_mutex_lock(p: int): int {
+  unsafe { checkSync(pthread_mutex_lock(p + LOCK_MUTEX)) }
+  return gale_mutex_data(p)
+}
+
+export function gale_mutex_unlock(p: int): void {
+  unsafe { checkSync(pthread_mutex_unlock(p + LOCK_MUTEX)) }
+}
+
+// Terminal and command share one blocking mutex, never used by signal handlers.
+function foregroundSlot(): int {
+  unsafe { return staticWord() }
+}
+
+function foregroundMutex(): int {
+  unsafe {
+    const slot = foregroundSlot()
+    let mutex = atomicLoad(slot)
+    if (mutex == 0) {
+      const fresh = gale_mutex_new(0, 0)
+      mutex = atomicCAS(slot, 0, fresh)
+      if (mutex == 0) mutex = fresh
+      else gale_obj_release(fresh)
+    }
+    return mutex
+  }
+}
+
+export function gale_foreground_lock(): void {
+  gale_mutex_lock(foregroundMutex())
+}
+
+export function gale_foreground_trylock(): bool {
+  unsafe { return pthread_mutex_trylock(foregroundMutex() + LOCK_MUTEX) == 0 }
+}
+
+export function gale_foreground_unlock(): void {
+  unsafe { gale_mutex_unlock(atomicLoad(foregroundSlot())) }
+}
+
+// Channel<T> = object header, element destructor, size, FIFO ends, mutex,
+// condition. A node has one next pointer followed by the moved bytes of T.
+const QUEUE_SIZE = OBJ_DATA + 8
+const QUEUE_HEAD = QUEUE_SIZE + 8
+const QUEUE_TAIL = QUEUE_HEAD + 8
+const QUEUE_MUTEX = QUEUE_TAIL + 8
+const QUEUE_READY = QUEUE_MUTEX + MUTEX_BYTES
+const NODE_DATA = 8
+
+function destroyQueue(p: int): void {
+  unsafe {
+    // The final reference owns the queue exclusively. Only unread values
+    // still belong to it, and their destructors can run without the lock.
+    const drop = loadInt(p + OBJ_DATA)
+    let node = loadInt(p + QUEUE_HEAD)
+    while (node != 0) {
+      const next = loadInt(node)
+      if (drop != 0) invoke(drop, node + NODE_DATA)
+      gale_free(node)
+      node = next
+    }
+    checkSync(pthread_cond_destroy(p + QUEUE_READY))
+    checkSync(pthread_mutex_destroy(p + QUEUE_MUTEX))
+  }
+}
+
+export function gale_channel_new(size: int, drop: int): int {
+  checkElementSize(size, NODE_DATA)
+  unsafe {
+    const p = gale_obj_new(QUEUE_READY + COND_BYTES, functionAddress(destroyQueue))
+    storeInt(p + OBJ_DATA, drop)
+    storeInt(p + QUEUE_SIZE, size)
+    storeInt(p + QUEUE_HEAD, 0)
+    storeInt(p + QUEUE_TAIL, 0)
+    initMutex(p, QUEUE_MUTEX)
+    if (pthread_cond_init(p + QUEUE_READY, 0) != 0) {
+      checkSync(pthread_mutex_destroy(p + QUEUE_MUTEX))
+      gale_free(p)
+      gale_panic(bytesAddress("cannot create channel\0"), bytesAddress("channel\0"))
+    }
+    return p
+  }
+}
+
+export function gale_channel_send(p: int, value: int): void {
+  unsafe {
+    const n = loadInt(p + QUEUE_SIZE)
+    const node = gale_alloc(NODE_DATA + n)
+    storeInt(node, 0)
+    if (n != 0) memcpy(node + NODE_DATA, value, n)
+    checkSync(pthread_mutex_lock(p + QUEUE_MUTEX))
+    const tail = loadInt(p + QUEUE_TAIL)
+    if (tail == 0) storeInt(p + QUEUE_HEAD, node)
+    else storeInt(tail, node)
+    storeInt(p + QUEUE_TAIL, node)
+    checkSync(pthread_cond_signal(p + QUEUE_READY))
+    checkSync(pthread_mutex_unlock(p + QUEUE_MUTEX))
+  }
+}
+
+function take(p: int, out: int, wait: bool): bool {
+  unsafe {
+    const mutex = p + QUEUE_MUTEX
+    checkSync(pthread_mutex_lock(mutex))
+    let node = loadInt(p + QUEUE_HEAD)
+    while (node == 0) {
+      if (!wait) {
+        checkSync(pthread_mutex_unlock(mutex))
+        return false
+      }
+      checkSync(pthread_cond_wait(p + QUEUE_READY, mutex))
+      node = loadInt(p + QUEUE_HEAD)
+    }
+    const next = loadInt(node)
+    storeInt(p + QUEUE_HEAD, next)
+    if (next == 0) storeInt(p + QUEUE_TAIL, 0)
+    const n = loadInt(p + QUEUE_SIZE)
+    if (n != 0) memcpy(out, node + NODE_DATA, n)
+    checkSync(pthread_mutex_unlock(mutex))
+    gale_free(node)
+    return true
+  }
+}
+
+export function gale_channel_receive(p: int, out: int): void {
+  take(p, out, true)
+}
+
+export function gale_channel_try_receive(p: int, out: int): bool {
+  return take(p, out, false)
+}

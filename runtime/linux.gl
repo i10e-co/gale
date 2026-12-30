@@ -1,0 +1,15 @@
+// Linux LP64. Do not assume malloc_usable_size permits writes past size.
+import { load, store } from "std/memory"
+extern "C" { function __errno_location(): *i32 }
+export function gale_darwin(): bool { return false }
+export function gale_errno(): int { unsafe { return int(load(__errno_location())) } }
+export function gale_clear_errno(): void { unsafe { store(__errno_location(), i32(0)) } }
+export function gale_capacity(p: int, size: int): int { return size }
+
+// SYS_close_range on x86_64 and arm64. Fail closed on pre-5.9 kernels;
+// a loop to the current rlimit could miss descriptors above a lowered cap.
+extern "C" { function syscall(number: int, low: int, high: int, flags: int): int }
+export function gale_fd_ceiling(): int { return 0 }
+export function gale_close_extra(limit: int): bool {
+  unsafe { return syscall(436, 4, 0xffffffff, 0) == 0 }
+}

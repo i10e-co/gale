@@ -1,0 +1,4 @@
+// error: `const x` needs a value
+function f(): void {
+  const x
+}

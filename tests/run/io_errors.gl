@@ -1,0 +1,33 @@
+import { IoError, print, readFile, writeFile } from "std/io"
+
+export function main(): void {
+  const longPath = "x".repeat(2048)
+  const failure = catch (readFile(longPath)) { e => e.message }
+  assert(failure.includes(longPath))
+  for (const path of ["", ".", "bad\0name"]) {
+    const error = catch (readFile(path)) { e => e.message }
+    assert(error.startsWith("cannot read"))
+    const result = catch (save(path, "")) { e => false }
+    assert(!result)
+  }
+  writeProbe()
+  print("ok")
+}
+
+function writeProbe(): void {
+  const prefix = "nul-probe.txt"
+  const invalid = prefix + "\0suffix"
+  const first = catch (save(prefix, "original")) { e => false }
+  assert(first)
+  const wrote = catch (save(invalid, "replaced")) { e => false }
+  assert(!wrote)
+  const original = catch (readFile(prefix)) { e => "" }
+  const truncated = catch (readFile(invalid)) { e => "" }
+  assert(original == "original" && truncated == "")
+}
+
+function save(path: string, value: string): bool throws IoError {
+  try writeFile(path, value)
+  return true
+}
+// out: ok

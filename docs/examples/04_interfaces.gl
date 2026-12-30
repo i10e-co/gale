@@ -1,0 +1,30 @@
+import { print } from "std/io"
+import { PI } from "std/math"
+
+// Structural: any type with a matching `area` method is a Shape.
+interface Shape {
+  area(self): float
+}
+
+type Circle = { r: float }
+type Square = { side: float }
+
+impl Circle {
+  function area(self): float { return PI * self.r * self.r }
+}
+
+impl Square {
+  function area(self): float { return self.side * self.side }
+}
+
+// Generics are compiled once per type, so `s.area()` is a direct call.
+function total<T: Shape>(shapes: T[]): float {
+  let sum = 0.0
+  for (const s of shapes) sum += s.area()
+  return sum
+}
+
+export function main(): void {
+  const circles: Circle[] = [{ r: 1 }, { r: 2 }]
+  print(total(circles))
+}

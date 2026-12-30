@@ -1,0 +1,8 @@
+import { print } from "std/io"
+
+export function main(): void {
+  const name = "world" // Gale infers `string`; `name` can't be reassigned.
+  let count = 0 // Gale infers `int`; `count` can change.
+  count += 1
+  print(`hello, ${name} #${count}`)
+}

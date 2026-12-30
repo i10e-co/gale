@@ -1,0 +1,4 @@
+// error: expected `int`, found `int | null`
+function f(xs: int[]): int {
+  return xs.pop()
+}

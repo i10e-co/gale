@@ -1,0 +1,91 @@
+import { fromByte } from "std/bytes"
+import { bitCast } from "std/memory"
+import { wrappingMul64, xor64 } from "std/math"
+
+function replace(inout s: string): string {
+  s = "changed"
+  return "!"
+}
+
+function checkDivisors(x: u64): void {
+  assert(x / 7 * 7 + x % 7 == x && x % 7 < 7)
+  assert(x / 10 * 10 + x % 10 == x && x % 10 < 10)
+}
+
+function show<T>(x: T): string { return `(${x})` }
+
+export function main(): void {
+  const allBits = bitCast<int, u64>(-1)
+  for (const n of [0, 6, 7, 9, 10, -1, -2, -9223372036854775807 - 1]) checkDivisors(bitCast<int, u64>(n))
+  assert(wrappingMul64(allBits, allBits) == 1)
+  assert(xor64(allBits, 3) == allBits - 3)
+  const minInt = -9223372036854775807 - 1
+  const maxInt = 9223372036854775807
+  assert(string(minInt) == "-9223372036854775808")
+  assert(string(bitCast<int, u64>(-1)) == "18446744073709551615")
+  assert(parseInt(" \t-9223372036854775808\r") == minInt)
+  assert(parseInt("+9223372036854775807") == maxInt)
+  assert(parseInt("-9223372036854775809") == null)
+  assert(parseInt("9223372036854775808") == null)
+  // An embedded NUL ends conversion but doesn't shorten the bounded input.
+  assert(parseInt("1\0" + "x".repeat(60)) == 1)
+  assert(parseInt("1\0" + "x".repeat(61)) == null)
+  assert(parseFloat("1\0" + "x".repeat(124)) == 1.0)
+  assert(parseFloat("1\0" + "x".repeat(125)) == null)
+  assert(string(-0.0) == "0")
+  assert(string(bitCast<int, float>(1)) == "5e-324")
+  assert(string(1.0000000000000001e20) == "100000000000000016384")
+  assert(string(parseFloat("-inf") ?? 0.0) == "-Infinity")
+  assert(string(parseFloat("nan") ?? 0.0) == "NaN")
+
+  const data = "a\0z" + fromByte(255)
+  assert(show(data) == "(" + data + ")" && show(["a", "b"]) == "([\"a\", \"b\"])")
+  assert(`${minInt}:${allBits}` == "-9223372036854775808:18446744073709551615")
+  // Finish on either side of the inline boundary and after multiple grows.
+  for (const n of [0, 1, 31, 32, 33, 64, 65, 512]) {
+    const part = "x".repeat(n)
+    let formatted = `${part}`
+    assert(formatted == part && `${part}${data}${part}` == part + data + part)
+    const kept = formatted
+    formatted = formatted + data
+    assert(formatted == part + data && kept == part)
+  }
+  let changed = "old"
+  assert(`${changed}:${replace(&changed)}:${changed}` == "old:!:changed")
+  changed = "old"
+  changed = changed + replace(&changed)
+  assert(changed == "old!")
+  let pieces: string[] = []
+  assert(pieces.join(data) == "")
+  pieces.push(data)
+  let one = pieces.join("|")
+  one += "!"
+  assert(one == data + "!" && pieces[0] == data)
+  pieces.push("")
+  pieces.push("x".repeat(83))
+  assert(pieces.join("\0") == data + "\0\0" + "x".repeat(83))
+  assert(pieces.join("") == data + "x".repeat(83))
+  assert(hashOf(data) == 153788570761712328)
+  assert(data.indexOf("\0z") == 1 && data.endsWith(fromByte(255)))
+  assert(data.slice(minInt, -1) == "a\0z" && data.slice(3, 1) == "")
+  assert(data.replaceAll("", "!") == data)
+  assert("aaaaa".replaceAll("aa", "b") == "bba")
+  const truncated = fromByte(240) + "\0z"
+  assert(truncated.charAt(0) == truncated && truncated.split("") == [truncated])
+  let text = data.repeat(2)
+  text += text
+  const original = text
+  for (let i = 0; i < 256; i++) text += data
+  assert(text == data.repeat(260) && original == data.repeat(4))
+
+  // Slice and mutation run the string-array copy callback. Removal transfers
+  // ownership, so the returned element must survive both arrays being cleared.
+  let parts = "foo\0bar\0".split("\0")
+  let copy = parts
+  const removed = copy.removeAt(1)
+  const saved = parts.slice(-2, maxInt)
+  assert(parts == ["foo", "bar", ""] && copy == ["foo", ""])
+  parts.clear()
+  copy.clear()
+  assert(removed == "bar" && saved == ["bar", ""])
+}

@@ -1,0 +1,125 @@
+import { Contract, Result, Feed, Fault } from "std/rpc"
+import { Codec } from "std/codec"
+import { CancellationToken, cancellationToken, isCancelled } from "std/task"
+import { HttpRequest, HttpError, sendCancellable, streamCancellable, readChunk, abortStream } from "std/http"
+import { Document, parse } from "std/json"
+
+export type Client = { baseUrl: string, headers: string[], token: CancellationToken, timeoutSeconds: int }
+
+export function client(baseUrl: string): Client {
+  return { baseUrl, headers: [], token: cancellationToken(), timeoutSeconds: 600 }
+}
+
+function request(c: Client, name: string, body: string, streaming: bool, lastEventId: string): HttpRequest {
+  let base = c.baseUrl
+  if (base.endsWith("/")) base = base.slice(0, base.length - 1)
+  let headers = c.headers
+  headers.push("Content-Type: application/json")
+  headers.push(streaming ? "Accept: text/event-stream" : "Accept: application/json")
+  if (lastEventId != "") headers.push("Last-Event-ID: " + lastEventId)
+  return { method: "POST", url: base + "/rpc/" + name, headers, body, timeoutSeconds: c.timeoutSeconds }
+}
+
+function remote(status: int, body: string): Fault {
+  const doc: Document | null = catch (parse(body)) { e => null }
+  if (doc != null) {
+    const code = doc.string("/code")
+    const message = doc.string("/message")
+    if (code != null && message != null && parseInt(doc.raw("/status")) == status) {
+      return { status, code, message }
+    }
+  }
+  return { status, code: "http", message: "invalid RPC fault response" }
+}
+
+function transport(c: Client, message: string): Fault {
+  if (isCancelled(c.token)) return { status: 0, code: "cancelled", message: "RPC cancelled" }
+  return { status: 0, code: "transport", message }
+}
+
+function invalid(message: string): Fault {
+  return { status: 0, code: "decode", message }
+}
+
+function unary<O>(c: Client, req: HttpRequest, output: Codec<O>): Result<O> throws HttpError {
+  const res = try sendCancellable(req, c.token)
+  if (res.status < 200 || res.status >= 300) return { value: null, error: remote(res.status, res.body) }
+  const decoded = output.decode(res.body)
+  if (decoded.error != "" || decoded.value == null) return { value: null, error: invalid(decoded.error) }
+  return { value: decoded.value, error: null }
+}
+
+export function call<I, O>(c: Client, contract: Contract<I, O>, input: I): Result<O> {
+  const req = request(c, contract.route.name, contract.input.encode(input), false, "")
+  return catch (unary(c, req, contract.output)) { e => ({ value: null, error: transport(c, e.message) }) }
+}
+
+function receive<O>(c: Client, req: HttpRequest, output: Codec<O>, feed: Feed<O>): Fault | null throws HttpError {
+  const res = try streamCancellable(req, c.token)
+  const body = res.body
+  if (res.status < 200 || res.status >= 300) {
+    let text = ""
+    while (true) {
+      const part = try readChunk(body)
+      if (part == null) break
+      text += part
+    }
+    return remote(res.status, text)
+  }
+
+  // HTTP chunks may split even a UTF-8 sequence. Only interpret complete
+  // lines, and wait for the blank line before committing an event.
+  let line = ""
+  let id: string | null = null
+  let data = ""
+  let hasData = false
+  let heartbeat = false
+  while (true) {
+    const chunk = try readChunk(body)
+    if (chunk == null) break
+    let start = 0
+    for (let i = 0; i < chunk.length; i++) {
+      if (chunk.byteAt(i) != 10) continue
+      line += chunk.slice(start, i)
+      start = i + 1
+      if (line.endsWith("\r")) line = line.slice(0, line.length - 1)
+      if (line == "") {
+        if (isCancelled(c.token)) return transport(c, "")
+        let more = true
+        if (heartbeat) more = feed.heartbeat()
+        else if (id != null && hasData) {
+          const decoded = output.decode(data)
+          const value = decoded.value
+          if (decoded.error != "" || value == null) return invalid(decoded.error)
+          more = feed.send(id, value)
+        } else if (id != null || hasData) return invalid("incomplete RPC event")
+        if (!more) {
+          try abortStream(body)
+          return null
+        }
+        heartbeat = false
+        id = null
+        data = ""
+        hasData = false
+      } else if (!heartbeat && id == null && line == ": keep-alive") heartbeat = true
+      else if (!heartbeat && id == null && line.startsWith("id: ")) id = line.slice(4, line.length)
+      else if (id != null && line.startsWith("data: ")) {
+        const part = line.slice(6, line.length)
+        if (hasData) data += "\n"
+        data += part
+        hasData = true
+      } else return invalid("invalid RPC event")
+      line = ""
+    }
+    line += chunk.slice(start, chunk.length)
+  }
+  if (line != "" || id != null || hasData || heartbeat) return invalid("truncated RPC event")
+  return null
+}
+
+// Synchronous callback delivery supplies backpressure. Returning false ends
+// the subscription immediately, without cancelling other calls on the token.
+export function subscribe<I, O>(c: Client, contract: Contract<I, O>, input: I, lastEventId: string, feed: Feed<O>): Fault | null {
+  const req = request(c, contract.route.name, contract.input.encode(input), true, lastEventId)
+  return catch (receive(c, req, contract.output, feed)) { e => transport(c, e.message) }
+}

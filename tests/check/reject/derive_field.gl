@@ -1,0 +1,5 @@
+// error: $.actions[].callback: unsupported JSON type
+import { codec } from "std/codec"
+type Action = { callback: () => void }
+type Request = { actions: Action[] }
+function bad(): void { codec<Request>() }

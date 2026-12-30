@@ -1,0 +1,5 @@
+// error: `self` cannot change in this method
+type P = { x: int }
+impl P {
+  function bump(self): void { self.x += 1 }
+}

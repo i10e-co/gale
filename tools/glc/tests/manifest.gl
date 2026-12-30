@@ -1,0 +1,45 @@
+import { parseProject, validName } from "../src/project"
+
+function valid(text: string): bool throws string {
+  try parseProject("/app", text)
+  return true
+}
+
+export function main(): void throws string {
+  const base = "[package]\nname='app'\nversion='1.2.3'\n"
+  assert(validName("a-2_"))
+  assert(!validName("_a") && !validName("a".repeat(101)))
+  const app = try parseProject("/app", base + `
+# aliases and literal task arguments
+[dependencies]
+words = { path = '../words', version = "^0.1" }
+[dependencies.more]
+path = "./more"
+[tasks]
+sample = "glc run -- notes.txt"
+literal = "  echo  $HOME;\\t*  "
+"say-hi" = [
+  '/bin/echo', 'a # b', # comment
+  "line\\nbreak", "\\u03c0", '', '$HOME; *',
+]
+`)
+  assert(app.name == "app" && !app.library && app.entry == "/app/src/main.gl")
+  assert(app.tasks.get("sample") == ["glc", "run", "--", "notes.txt"])
+  assert(app.tasks.get("literal") == ["echo", "$HOME;", "*"])
+  const task = app.tasks.get("say-hi")
+  assert(task != null && task == ["/bin/echo", "a # b", "line\nbreak", "π", "", "$HOME; *"])
+  const dep = app.dependencies.get("words")
+  assert(dep != null && dep.path == "../words" && dep.version == "^0.1")
+  assert(app.dependencies.size() == 2)
+  const lib = try parseProject("/lib", `package.name = 'lib'
+package.version = "0.1.0"
+package.kind = "lib"
+package.description = """
+Example
+library"""
+`)
+  assert(lib.library && lib.entry == "/lib/src/lib.gl")
+  for (const bad of ["[package", "name='other'", "[package]", "entry='/main.gl'", "entry='../main.gl'", "entry='.gl'", "unknown='value'", "[unknown]", "[tasks]\nx=[]", "[tasks]\nx=['']", "[tasks]\nx=''", "[tasks]\nx='  '", "[tasks]\nx=\"echo ok\"\nx=['other']", "[tasks]\nx=123", "[tasks]\nx=['a' 'b']", "[tasks]\nx=['a']\nx=['b']", "[dependencies]\nx={path='/x'}", "[dependencies]\nx={path='a'}\nx.path='b'", "[dependencies]\nx={}", "description=\"\\uD800\""]) {
+    assert(!(catch (valid(base + bad)) { e => false }))
+  }
+}

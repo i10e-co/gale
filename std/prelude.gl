@@ -1,0 +1,367 @@
+// The prelude. Every module can use these names without an import.
+//
+// Every standard library file has up to two parts:
+//
+// 1. `export extern "intrinsic" { ... }` declares functions, methods and
+//    types that the compiler builds in. They have signatures but no bodies.
+//    The checker reads the signatures like any other. The native and LLVM
+//    backends lower each key (e.g. `print` or `array.push`) to instructions
+//    or calls into the matching Gale runtime.
+//
+// 2. Ordinary Gale code, compiled with the program like user code. It builds
+//    on the intrinsics: `map` and `sort` below use `push` and indexing, and
+//    `Map` is a plain Gale type. Prefer this part for new features. It needs
+//    no compiler change.
+//
+// docs/internals.md explains this in more detail.
+
+export extern "intrinsic" {
+  // Stops the program with a message.
+  function panic<T>(message: T): never
+  // Stops the program if the condition is false.
+  function assert(condition: bool): void
+  // A hash of the value. Equal values have equal hashes.
+  function hashOf<T: Hash>(value: T): int
+  // Reads a whole number from text. Returns null if the text is not a number.
+  function parseInt(text: string): int | null
+  // Reads a number from text. Returns null if the text is not a number.
+  function parseFloat(text: string): float | null
+
+  impl<T> T[] {
+    // Adds a value at the end.
+    push(inout self, value: T): void
+    // Removes the last value and returns it, or returns null if the array is empty.
+    pop(inout self): T | null
+    // Puts a value at an index and moves later values up by one.
+    insert(inout self, index: int, value: T): void
+    // Removes the value at an index and returns it.
+    removeAt(inout self, index: int): T
+    // A copy of the values from `start` up to, but not including, `end`.
+    slice(self, start: int, end: int): T[]
+    // Removes all values.
+    clear(inout self): void
+    // The address of the first value. Only for `unsafe` code.
+    ptr(self): *T
+  }
+
+  impl string {
+    // The text from byte `start` up to, but not including, byte `end`.
+    slice(self, start: int, end: int): string
+    // The byte index of the first `part`, or -1.
+    indexOf(self, part: string): int
+    includes(self, part: string): bool
+    startsWith(self, part: string): bool
+    endsWith(self, part: string): bool
+    split(self, separator: string): string[]
+    // The text without spaces, tabs and line breaks at the start and the end.
+    trim(self): string
+    toUpperCase(self): string
+    toLowerCase(self): string
+    replaceAll(self, from: string, to: string): string
+    repeat(self, count: int): string
+    // The character that starts at a byte index, as a string.
+    charAt(self, index: int): string
+    // The byte at an index.
+    byteAt(self, index: int): u8
+    // Each character as a string.
+    chars(self): string[]
+    // The address of the first byte. Only for `unsafe` code.
+    ptr(self): *u8
+  }
+}
+
+impl<T> T[] {
+  // A new array with `f` applied to each value.
+  function map<U>(self, f: (item: T) => U): U[] {
+    let out: U[] = []
+    for (const item of self) out.push(f(item))
+    return out
+  }
+
+  // A new array with only the values for which `keep` returns true.
+  function filter(self, keep: (item: T) => bool): T[] {
+    let out: T[] = []
+    for (const item of self) if (keep(item)) out.push(item)
+    return out
+  }
+
+  // The first value for which `test` returns true, or null.
+  function find(self, test: (item: T) => bool): T | null {
+    for (const item of self) if (test(item)) return item
+    return null
+  }
+
+  // The index of the first value for which `test` returns true, or -1.
+  function findIndex(self, test: (item: T) => bool): int {
+    for (let i = 0; i < self.length; i++) if (test(self[i])) return i
+    return -1
+  }
+
+  function some(self, test: (item: T) => bool): bool {
+    for (const item of self) if (test(item)) return true
+    return false
+  }
+
+  function every(self, test: (item: T) => bool): bool {
+    for (const item of self) if (!test(item)) return false
+    return true
+  }
+
+  // Combines the values into one, from the first to the last.
+  function reduce<A>(self, initial: A, f: (acc: A, item: T) => A): A {
+    let acc = initial
+    for (const item of self) acc = f(acc, item)
+    return acc
+  }
+
+  function forEach(self, f: (item: T) => void): void {
+    for (const item of self) f(item)
+  }
+
+  // A new array with the values of `self`, then the values of `other`.
+  function concat(self, other: T[]): T[] {
+    let out = self
+    for (const item of other) out.push(item)
+    return out
+  }
+
+  // Reverses the order of the values.
+  function reverse(inout self): void {
+    let i = 0
+    let j = self.length - 1
+    while (i < j) {
+      const tmp = self[i]
+      self[i] = self[j]
+      self[j] = tmp
+      i++
+      j--
+    }
+  }
+
+  function isEmpty(self): bool {
+    return self.length == 0
+  }
+
+  function first(self): T | null {
+    if (self.length == 0) return null
+    return self[0]
+  }
+
+  function last(self): T | null {
+    if (self.length == 0) return null
+    return self[self.length - 1]
+  }
+
+  // Sorts the values. `compare` returns a negative number if `a` comes
+  // before `b`, a positive number if it comes after, and 0 if they are equal.
+  // The sort is stable.
+  function sortBy(inout self, compare: (a: T, b: T) => int): void {
+    const n = self.length
+    if (n < 2) return
+    let src = self
+    let dst = self
+    let width = 1
+    while (width < n) {
+      let start = 0
+      while (start < n) {
+        const mid = min(start + width, n)
+        const end = min(start + 2 * width, n)
+        let i = start
+        let j = mid
+        let k = start
+        while (k < end) {
+          if (i < mid && (j >= end || compare(src[j], src[i]) >= 0)) {
+            dst[k] = src[i]
+            i++
+          } else {
+            dst[k] = src[j]
+            j++
+          }
+          k++
+        }
+        start += 2 * width
+      }
+      const tmp = src
+      src = dst
+      dst = tmp
+      width *= 2
+    }
+    self = src
+  }
+}
+
+impl<T: Eq> T[] {
+  // The index of the first value equal to `value`, or -1.
+  function indexOf(self, value: T): int {
+    for (let i = 0; i < self.length; i++) if (self[i] == value) return i
+    return -1
+  }
+
+  function includes(self, value: T): bool {
+    return self.indexOf(value) >= 0
+  }
+}
+
+impl<T: Ord> T[] {
+  // Sorts the values from the smallest to the largest.
+  function sort(inout self): void {
+    self.sortBy((a, b) => a < b ? -1 : a > b ? 1 : 0)
+  }
+}
+
+// Use the interpolation builder so join grows geometrically even when the
+// system allocator cannot report the spare capacity of a string.
+extern "C" {
+  function gale_sb_new(): *u8
+  function gale_sb_str(builder: *u8, value: string): void
+  function gale_sb_finish(builder: *u8): string
+}
+
+impl string[] {
+  // The strings with `separator` between them.
+  function join(self, separator: string): string {
+    if (self.length == 0) return ""
+    if (self.length == 1) return self[0]
+    unsafe {
+      const builder = gale_sb_new()
+      gale_sb_str(builder, self[0])
+      for (let i = 1; i < self.length; i++) {
+        gale_sb_str(builder, separator)
+        gale_sb_str(builder, self[i])
+      }
+      return gale_sb_finish(builder)
+    }
+  }
+}
+
+impl int[] {
+  function sum(self): int {
+    let total = 0
+    for (const x of self) total += x
+    return total
+  }
+}
+
+impl float[] {
+  function sum(self): float {
+    let total = 0.0
+    for (const x of self) total += x
+    return total
+  }
+}
+
+// The whole numbers from `start` up to, but not including, `end`.
+export function range(start: int, end: int): int[] {
+  let out: int[] = []
+  for (let i = start; i < end; i++) out.push(i)
+  return out
+}
+
+export function min<T: Ord>(a: T, b: T): T {
+  return a < b ? a : b
+}
+
+export function max<T: Ord>(a: T, b: T): T {
+  return a > b ? a : b
+}
+
+// A hash table. Keys can be any type that `==` can compare.
+export type Map<K, V> = {
+  entryKeys: K[]
+  entryValues: V[]
+  // Each slot holds 0 if it is empty, -1 if its entry was removed,
+  // or the entry index plus 1.
+  slots: int[]
+  removed: int
+}
+
+impl<K: Hash, V> Map<K, V> {
+  function constructor(): Map<K, V> {
+    return { entryKeys: [], entryValues: [], slots: [], removed: 0 }
+  }
+
+  // The number of entries.
+  function size(self): int {
+    return self.entryKeys.length
+  }
+
+  function get(self, key: K): V | null {
+    const slot = self.findSlot(key)
+    if (slot < 0) return null
+    return self.entryValues[self.slots[slot] - 1]
+  }
+
+  function has(self, key: K): bool {
+    return self.findSlot(key) >= 0
+  }
+
+  // Adds an entry, or changes the value of an existing key.
+  function set(inout self, key: K, value: V): void {
+    const slot = self.findSlot(key)
+    if (slot >= 0) {
+      self.entryValues[self.slots[slot] - 1] = value
+      return
+    }
+    if ((self.entryKeys.length + self.removed + 1) * 4 >= self.slots.length * 3) self.grow()
+    self.entryKeys.push(key)
+    self.entryValues.push(value)
+    self.place(key, self.entryKeys.length)
+  }
+
+  // Removes the entry for the key. Returns false if there was none.
+  function remove(inout self, key: K): bool {
+    const slot = self.findSlot(key)
+    if (slot < 0) return false
+    const index = self.slots[slot] - 1
+    self.slots[slot] = -1
+    self.removed += 1
+    const last = self.entryKeys.length - 1
+    if (index != last) {
+      const moved = self.findSlot(self.entryKeys[last])
+      self.entryKeys[index] = self.entryKeys[last]
+      self.entryValues[index] = self.entryValues[last]
+      self.slots[moved] = index + 1
+    }
+    self.entryKeys.pop()
+    self.entryValues.pop()
+    return true
+  }
+
+  function keys(self): K[] {
+    return self.entryKeys
+  }
+
+  function values(self): V[] {
+    return self.entryValues
+  }
+
+  function findSlot(self, key: K): int {
+    if (self.slots.length == 0) return -1
+    const mask = self.slots.length - 1
+    let i = hashOf(key) & mask
+    while (true) {
+      const s = self.slots[i]
+      if (s == 0) return -1
+      if (s > 0 && self.entryKeys[s - 1] == key) return i
+      i = (i + 1) & mask
+    }
+  }
+
+  function place(inout self, key: K, entry: int): void {
+    const mask = self.slots.length - 1
+    let i = hashOf(key) & mask
+    while (self.slots[i] > 0) i = (i + 1) & mask
+    if (self.slots[i] == -1) self.removed -= 1
+    self.slots[i] = entry
+  }
+
+  function grow(inout self): void {
+    let size = 8
+    while (size * 3 <= self.entryKeys.length * 4 + 4) size *= 2
+    let slots: int[] = []
+    for (let i = 0; i < size; i++) slots.push(0)
+    self.slots = slots
+    self.removed = 0
+    for (let e = 0; e < self.entryKeys.length; e++) self.place(self.entryKeys[e], e + 1)
+  }
+}

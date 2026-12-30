@@ -1,0 +1,49 @@
+import { Channel, Mutex, CancellationToken, cancellationToken, cancel, isCancelled, spawn } from "std/task"
+import { Shared } from "std/shared"
+
+type Message = { index: int, token: CancellationToken }
+
+export function main(): void {
+  // A copy returned from a temporary must survive the original owner.
+  const queue = new Channel<CancellationToken>().sender()
+  const owner = Shared.of(cancellationToken()).clone()
+  queue.sender().send(owner.get())
+  cancel(queue.receive())
+  assert(isCancelled(owner.clone().get()))
+
+  const messages = new Channel<Message>()
+  assert(messages.tryReceive() == null)
+  const token = cancellationToken()
+  assert(!isCancelled(token))
+  const sender = messages.sender()
+  spawn(() => {
+    cancel(token)
+    for (let i = 0; i < 64; i++) sender.send({ index: i, token })
+  })
+  for (let i = 0; i < 64; i++) {
+    const message = messages.receive()
+    assert(message.index == i && isCancelled(message.token))
+  }
+  assert(isCancelled(token) && messages.tryReceive() == null)
+
+  // Refill an emptied queue and move a fresh token through tryReceive.
+  const fresh = cancellationToken()
+  messages.send({ index: 64, token: fresh })
+  const last = messages.tryReceive()
+  assert(last != null && last.index == 64 && !isCancelled(last.token))
+  if (last != null) cancel(last.token)
+  assert(isCancelled(fresh) && messages.tryReceive() == null)
+
+  // Leave all but one mutex unread. The last sender may outlive main, so
+  // shutdown must join its nested task and drop every remaining token once.
+  const pending = new Channel<Mutex<CancellationToken>>()
+  const out = pending.sender()
+  spawn(() => {
+    spawn(() => {
+      for (let i = 0; i < 32; i++) out.send(new Mutex(cancellationToken()))
+    })
+  })
+  const first = pending.receive()
+  first.lock((inout value) => cancel(value))
+  assert(first.lock((inout value) => isCancelled(value)))
+}

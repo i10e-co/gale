@@ -1,0 +1,5 @@
+// error: expected `string`, found `int`
+function greet(name: string): string { return name }
+function f(): string {
+  return greet(42)
+}

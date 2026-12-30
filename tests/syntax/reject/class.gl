@@ -1,0 +1,4 @@
+// error: Gale has no classes
+class Point {
+  x: float
+}

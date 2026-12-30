@@ -1,0 +1,8 @@
+// error: `Box` does not match the interface `Shape`: it has no method `area`
+interface Shape { area(self): float }
+type Box = { w: float }
+function total<T: Shape>(xs: T[]): float { return 0.0 }
+function f(): float {
+  const b: Box[] = [{ w: 1 }]
+  return total(b)
+}

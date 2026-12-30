@@ -1,0 +1,12 @@
+// A hash map with integer keys: inserts, lookups and removals.
+import { print } from "std/io"
+
+export function main(): void {
+  let m = new Map<int, int>()
+  for (let i = 0; i < 1000000; i++) m.set(i * 7, i)
+  let s = 0
+  for (let i = 0; i < 2000000; i++) s += m.get(i * 3) ?? 0
+  for (let i = 0; i < 1000000; i += 2) m.remove(i * 7)
+  print(s)
+  print(m.size())
+}

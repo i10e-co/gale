@@ -1,0 +1,39 @@
+import { print } from "std/io"
+import { spawn, Channel, Mutex } from "std/task"
+import { Shared } from "std/shared"
+
+export function main(): void {
+  const results = new Channel<int>()
+  for (let i = 1; i <= 8; i++) {
+    const out = results.sender()
+    spawn(() => out.send(i * i))
+  }
+  let total = 0
+  for (let i = 0; i < 8; i++) total += results.receive()
+  print(total)
+
+  const counter = Shared.of(new Mutex(0))
+  const done = new Channel<bool>()
+  for (let t = 0; t < 4; t++) {
+    const mine = counter.clone()
+    const d = done.sender()
+    spawn(() => {
+      for (let k = 0; k < 1000; k++) mine.lock((inout c) => { c += 1 })
+      d.send(true)
+    })
+  }
+  for (let t = 0; t < 4; t++) done.receive()
+  print(counter.lock((inout c) => c))
+
+  const words = new Channel<string>()
+  const w = words.sender()
+  spawn(() => {
+    for (const s of ["a", "b", "c"]) w.send(s + s)
+  })
+  let all: string[] = []
+  for (let i = 0; i < 3; i++) all.push(words.receive())
+  print(all)
+}
+// out: 204
+// out: 4000
+// out: ["aa", "bb", "cc"]

@@ -1,0 +1,10 @@
+import { print } from "std/io"
+
+export function main(): void {
+  const a = 10 // int (64-bit integer)
+  const b = 2.5 // float (64-bit float)
+  const c: u8 = 255 // a literal takes the type that the code expects
+  const d = a + int(c) // mixed types need an explicit conversion
+  // const e = a + c     // type error: cannot add int and u8
+  print(`${a} ${b} ${d}`)
+}

@@ -1,0 +1,5 @@
+// error: calling `load`, which uses raw pointers, is only allowed in `unsafe` code
+import { pointer, load } from "std/memory"
+export function main(): void {
+  const bad = load(pointer<int>(0))
+}

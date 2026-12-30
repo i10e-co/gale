@@ -1,0 +1,43 @@
+import { listen, localAddress, connect, accept, read, writeAll, finish, NetError, TcpListener, TcpStream } from "std/net"
+import { fromByte } from "std/bytes"
+import { print } from "std/io"
+
+function waiting(listener: TcpListener): bool throws NetError {
+  try accept(listener, 5)
+  return false
+}
+
+function invalid(): bool throws NetError {
+  try connect("bad address", 20)
+  return false
+}
+
+function drain(stream: TcpStream): string throws NetError {
+  let result = ""
+  while (true) {
+    const part = try read(stream, 2)
+    if (part == null) break
+    result += part
+  }
+  return result
+}
+
+export function main(): void throws NetError {
+  assert(catch (invalid()) { e => e.operation == "connect" && !e.timedOut })
+  const listener = try listen("127.0.0.1:0")
+  assert(catch (waiting(listener)) { e => e.operation == "accept" && e.timedOut })
+  const addr = try localAddress(listener)
+  const client = try connect(addr, 3000)
+  const peer = try accept(listener, 3000)
+  const message = "a\0é" + fromByte(255)
+  try writeAll(client, message)
+  try finish(client)
+  const received = try drain(peer)
+  assert(received == message)
+  try writeAll(peer, received)
+  try finish(peer)
+  const reply = try drain(client)
+  assert(reply == message)
+  print("ok")
+}
+// out: ok

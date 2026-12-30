@@ -1,0 +1,144 @@
+import { cwd, readOptional, readDir, FileRead } from "std/fs"
+import { basename, join, parent } from "std/path"
+import { canonical } from "./os"
+import { keyByte, readToml } from "./toml"
+import { validVersion, accepts } from "./version"
+
+export type Dependency = { path: string, version: string | null }
+export type Project = {
+  root: string, name: string, version: string, library: bool, entry: string
+  dependencies: Map<string, Dependency>, tasks: Map<string, string[]>
+}
+
+export function validName(name: string): bool {
+  if (name == "" || name.length > 100 || name.startsWith("-") || name.startsWith("_")) return false
+  for (let i = 0; i < name.length; i++) {
+    if (!keyByte(int(name.byteAt(i)))) return false
+  }
+  return true
+}
+
+export function glFile(name: string): bool {
+  return name.endsWith(".gl") && basename(name) != ".gl"
+}
+
+export function parseProject(root: string, text: string): Project throws string {
+  const fields = try readToml(text)
+  let dependencies = new Map<string, Dependency>()
+  let tasks = new Map<string, string[]>()
+  for (const key of fields.tables.keys()) {
+    if (key == "package" || key == "dependencies" || key == "tasks") continue
+    const parts = key.split(".")
+    if (parts.length != 2 || parts[0] != "dependencies") throw "unknown field `" + key + "`"
+    const alias = parts[1]
+    const path = fields.text.get(key + ".path") ?? ""
+    if (!validName(alias) || path.startsWith("/") || path == "" || path.includes("\0")) {
+      throw "invalid dependency `" + alias + "`: expected a package name and relative path"
+    }
+    dependencies.set(alias, { path, version: fields.text.get(key + ".version") })
+  }
+  let commands = fields.arrays
+  for (const key of fields.text.keys()) {
+    const parts = key.split(".")
+    if (parts.length == 2 && parts[0] == "package" && ["name", "version", "kind", "entry", "description", "license"].includes(parts[1])) continue
+    if (parts.length == 3 && parts[0] == "dependencies" && (parts[2] == "path" || parts[2] == "version")) continue
+    if (parts.length != 2 || parts[0] != "tasks") throw "unknown field `" + key + "`"
+    // A short command is just words, never a shell script. Use an array
+    // when one argument contains whitespace or is empty.
+    const line = fields.text.get(key) ?? ""
+    const words = line.replaceAll("\t", " ").replaceAll("\n", " ").replaceAll("\r", " ")
+      .split(" ").filter((word) => word != "")
+    commands.set(key, words)
+  }
+  for (const key of commands.keys()) {
+    const parts = key.split(".")
+    if (parts.length != 2 || parts[0] != "tasks") throw "unknown field `" + key + "`"
+    const task = parts[1]
+    const words = commands.get(key)
+    if (!validName(task) || words == null || words.length == 0 || words[0] == "") {
+      throw "task `" + task + "` needs a name and non-empty command"
+    }
+    tasks.set(task, words)
+  }
+  if (!fields.tables.has("package")) throw "missing field `package`"
+  const name = fields.text.get("package.name")
+  if (name == null) throw "missing field `name`"
+  if (!validName(name)) throw "invalid package name; use ASCII letters, digits, '-' or '_', starting with a letter or digit"
+  const version = fields.text.get("package.version")
+  if (version == null) throw "missing field `version`"
+  if (!validVersion(version)) throw "invalid package version: " + version
+  const kind = fields.text.get("package.kind") ?? "bin"
+  if (kind != "bin" && kind != "lib") throw "unknown package kind `" + kind + "`; expected bin or lib"
+  const library = kind == "lib"
+  const path = fields.text.get("package.entry") ?? (library ? "src/lib.gl" : "src/main.gl")
+  if (path.startsWith("/") || path.split("/").includes("..") || !glFile(path) || path.includes("\0")) {
+    throw "package.entry must be a relative .gl path inside the package"
+  }
+  return { root, name, version, library, entry: join(root, path), dependencies, tasks }
+}
+
+function decode(root: string, file: FileRead): Project throws string {
+  const path = join(root, "gale.toml")
+  if (file.missing) throw path + ": No such file or directory"
+  if (file.error != "") throw path + ": " + file.error
+  return catch (parseProject(root, file.data)) { error => { throw path + ": " + error } }
+}
+
+function load(root: string): Project throws string {
+  return try decode(root, readOptional(join(root, "gale.toml")))
+}
+
+export function discover(manifest: string | null): Project throws string {
+  if (manifest != null) {
+    if (basename(manifest) != "gale.toml") throw "--manifest-path must name a gale.toml"
+    const file = try canonical(manifest)
+    return try load(parent(file))
+  }
+  const start = cwd()
+  if (start == "") throw "cannot locate the current directory"
+  let root = start
+  while (true) {
+    const path = join(root, "gale.toml")
+    const file = readOptional(path)
+    if (!file.missing && (file.error == "" || readDir(path).error != "")) return try decode(root, file)
+    if (root == "/") break
+    root = parent(root)
+  }
+  throw "no gale.toml in " + start + " or its parents; run `glc init`"
+}
+
+// Validate the entire graph, including unused aliases. Canonical package
+// roots make symlink cycles visible; only compiler import resolution depends
+// on which source file contains a pkg/ import. Tasks do not visit this graph.
+function visit(project: Project, inout active: Map<string, bool>, inout done: Map<string, bool>): void throws string {
+  if (active.has(project.root)) throw "dependency cycle at " + project.root
+  if (done.has(project.root)) return
+  if (active.size() >= 256) throw "dependency graph exceeds 256 levels"
+  active.set(project.root, true)
+  const entry = readOptional(project.entry)
+  if (entry.missing || entry.error != "") throw "missing entry: " + project.entry
+  let names = project.dependencies.keys()
+  names.sort()
+  for (const name of names) {
+    const spec = project.dependencies.get(name)
+    if (spec == null) continue
+    const root = try canonical(join(project.root, spec.path))
+    const dep = try load(root)
+    if (!dep.library) throw "dependency `" + name + "` is not a library package"
+    const requirement = spec.version
+    if (requirement != null) {
+      const ok = accepts(dep.version, requirement)
+      if (ok == null) throw "invalid version requirement for `" + name + "`: " + requirement
+      if (!ok) throw "dependency `" + name + "` needs " + requirement + ", found " + dep.version
+    }
+    try visit(dep, &active, &done)
+  }
+  active.remove(project.root)
+  done.set(project.root, true)
+}
+
+export function validateGraph(project: Project): void throws string {
+  let active = new Map<string, bool>()
+  let done = new Map<string, bool>()
+  try visit(project, &active, &done)
+}

@@ -1,0 +1,6 @@
+// error: `storeInt` must be called directly in `unsafe` code
+import { storeInt } from "std/memory"
+export function main(): void {
+  const write = storeInt
+  write(0, 42)
+}

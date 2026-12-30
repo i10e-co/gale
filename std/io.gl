@@ -1,0 +1,15 @@
+// Input and output.
+
+export type IoError = { message: string }
+
+export extern "intrinsic" {
+  // Prints a value and a line break to standard output.
+  function print<T>(value: T): void
+  // Prints a value and a line break to standard error.
+  function eprint<T>(value: T): void
+  // Reads one line from standard input, without the line break.
+  // Returns null at the end of the input.
+  function readLine(): string | null
+  function readFile(path: string): string throws IoError
+  function writeFile(path: string, text: string): void throws IoError
+}

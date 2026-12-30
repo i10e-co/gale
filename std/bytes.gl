@@ -1,0 +1,22 @@
+// Strings carry explicit lengths, not C terminators. These conversions copy
+// data and do not require valid UTF-8. Use std/utf8 for Unicode scalars.
+extern "C" {
+  function gale_byte(value: int): string
+  function gale_str_new(data: *u8, length: int): string
+}
+
+export function fromByte(value: int): string {
+  assert(value >= 0 && value <= 255)
+  unsafe { return gale_byte(value) }
+}
+
+export function fromBytes(data: u8[]): string {
+  if (data.length == 0) return ""
+  unsafe { return gale_str_new(data.ptr(), data.length) }
+}
+
+export function toBytes(data: string): u8[] {
+  let result: u8[] = []
+  for (let i = 0; i < data.length; i++) result.push(data.byteAt(i))
+  return result
+}

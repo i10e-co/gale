@@ -1,0 +1,43 @@
+import { print } from "std/io"
+// <- keyword
+//                ^ keyword
+//                      ^ string
+
+type Point = { x: float, y: float }
+//   ^ type
+//             ^ property
+//                ^ type.builtin
+
+impl Point {
+  function scale(inout self, k: float): void {
+//         ^ function
+//               ^ keyword.modifier
+//                     ^ variable.special
+//                           ^ variable.parameter
+    self.x = self.x * k
+//       ^ property
+  }
+}
+
+export function main(): void {
+// <- keyword
+  const p = new Point(1.0, 2.0)
+//          ^ keyword
+//              ^ type
+//                    ^ number
+  p.scale(2.0)
+//  ^ function.method
+  print(`x = ${p.x}`)
+// ^ function
+//       ^ string
+//            ^ punctuation.special
+  for (let i = 0; i < 3; i++) {
+// ^ keyword.control
+    if (i == 1) continue
+//              ^ keyword.control
+  }
+  const r = try load()
+//          ^ keyword.exception
+  return null
+//       ^ constant.builtin
+}

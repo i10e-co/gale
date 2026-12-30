@@ -1,0 +1,139 @@
+// Local dependencies have a single candidate. Compare its SemVer against
+// every comparator; never select, download or execute a package.
+type Version = { parts: string[], pre: string, glob: bool }
+
+function numeric(s: string): bool {
+  if (s == "") return false
+  for (let i = 0; i < s.length; i++) {
+    if (s.byteAt(i) < 48 || s.byteAt(i) > 57) return false
+  }
+  return true
+}
+
+// Compare canonical unsigned decimal strings: the manifest allows the full
+// u64 range, and numeric prerelease identifiers have no size limit.
+function compare(a: string, b: string): int {
+  if (a.length != b.length) return a.length - b.length
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+function identifiers(text: string, pre: bool): bool {
+  if (text == "") return false
+  for (const s of text.split(".")) {
+    if (s == "" || (pre && s.length > 1 && s.startsWith("0") && numeric(s))) return false
+    for (let i = 0; i < s.length; i++) {
+      const c = s.byteAt(i)
+      if (c != 45 && !(c >= 48 && c <= 57) && !(c >= 65 && c <= 90) && !(c >= 97 && c <= 122)) return false
+    }
+  }
+  return true
+}
+
+function wildcard(s: string): bool {
+  return s == "*" || s == "x" || s == "X"
+}
+
+function parse(text: string, partial: bool): Version | null {
+  let base = text
+  const plus = text.indexOf("+")
+  if (plus >= 0) {
+    if (!identifiers(text.slice(plus + 1, text.length), false)) return null
+    base = text.slice(0, plus)
+  }
+  let pre = ""
+  const dash = base.indexOf("-")
+  if (dash >= 0) {
+    pre = base.slice(dash + 1, base.length)
+    if (!identifiers(pre, true)) return null
+    base = base.slice(0, dash)
+  }
+  const components = base.split(".")
+  if (components.length > 3) return null
+  let parts: string[] = []
+  let glob = false
+  for (const s of components) {
+    if (partial && parts.length > 0 && wildcard(s)) glob = true
+    else {
+      if (glob || !numeric(s) || (s.length > 1 && s.startsWith("0")) || compare(s, "18446744073709551615") > 0) return null
+      parts.push(s)
+    }
+  }
+  if (parts.length == 0 || ((!partial || plus >= 0 || dash >= 0) && parts.length != 3)) return null
+  return { parts, pre, glob }
+}
+
+export function validVersion(text: string): bool {
+  return parse(text, false) != null
+}
+
+function comparePre(a: string, b: string): int {
+  if (a == b) return 0
+  if (a == "" || b == "") return a == "" ? 1 : -1
+  const left = a.split(".")
+  const right = b.split(".")
+  for (let i = 0; i < min(left.length, right.length); i++) {
+    const x = left[i]
+    const y = right[i]
+    if (x == y) continue
+    if (numeric(x)) return numeric(y) ? compare(x, y) : -1
+    if (numeric(y)) return 1
+    return x < y ? -1 : 1
+  }
+  return left.length - right.length
+}
+
+function matches(actual: Version, op: string, req: Version): bool {
+  const n = req.parts.length
+  let order = 0
+  for (let i = 0; i < n; i++) {
+    order = compare(actual.parts[i], req.parts[i])
+    if (order != 0) break
+  }
+  const tags = comparePre(actual.pre, req.pre)
+  const exact = order == 0 && tags == 0
+  if (order == 0 && n == 3) order = tags
+  if (op == "=") return exact
+  if (op == "<") return order < 0
+  if (op == ">") return order > 0
+  if (op == "<=") return order < 0 || exact
+  if (op == ">=") return order > 0 || exact
+  if (order < 0 || actual.parts[0] != req.parts[0]) return false
+  if (op == "~") {
+    if (n >= 2 && actual.parts[1] != req.parts[1]) return false
+    return order > 0 || tags >= 0
+  }
+  // Caret compatibility preserves the prefix through the first nonzero
+  // component, or through the last specified component for all-zero prefixes.
+  if (n > 1 && req.parts[0] == "0") {
+    if (actual.parts[1] != req.parts[1]) return false
+    if (n > 2 && req.parts[1] == "0" && actual.parts[2] != req.parts[2]) return false
+  }
+  return true
+}
+
+// null denotes a malformed requirement, as distinct from a version mismatch.
+export function accepts(version: string, requirement: string): bool | null {
+  const actual = parse(version, false)
+  if (actual == null || requirement.includes("\t") || requirement.includes("\r") || requirement.includes("\n")) return null
+  if (wildcard(requirement.trim())) return actual.pre == ""
+  const ranges = requirement.split(",")
+  if (ranges.length == 0 || ranges.length > 32) return null
+  let ok = true
+  let allowed = actual.pre == ""
+  for (const rangeText of ranges) {
+    const text = rangeText.trim()
+    let op = ""
+    for (const prefix of [">=", "<=", "=", ">", "<", "^", "~"]) {
+      if (text.startsWith(prefix)) {
+        op = prefix
+        break
+      }
+    }
+    const req = parse(text.slice(op.length, text.length).trim(), true)
+    if (req == null) return null
+    if (op == "") op = req.glob ? "=" : "^"
+    if (!matches(actual, op, req)) ok = false
+    if (req.pre != "" && actual.parts == req.parts) allowed = true
+  }
+  return ok && allowed
+}

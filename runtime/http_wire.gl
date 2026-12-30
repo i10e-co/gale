@@ -1,0 +1,392 @@
+// One incremental HTTP/1.1 parser for buffered and streaming callers.
+// No proxy, redirect, upgrade, pipelining or replay after a write attempt.
+import { atomicCAS, atomicStore, bytesAddress, functionAddress, load, loadByte, loadInt,
+  pointer, sizeOf, store } from "std/memory"
+import { Request, Buffer, MAX_BODY, append, checkTime, fieldName, text, tokenEnd } from "./http_common"
+import { openStream, readStream, writeStream, finishStream, dispose, quiet, setBudget } from "./http_stream"
+
+extern "C" {
+  function gale_alloc(n: int): int
+  function gale_free(p: int): void
+  function gale_clock(): int
+  function gale_obj_new(size: int, drop: int): int
+  function gale_str_new(bytes: int, len: int): int
+  function gale_str_release(s: int): void
+  function memchr(p: int, c: i32, n: int): int
+  function memmove(dst: int, src: int, n: int): int
+}
+
+const SLAB = 16384
+const MAX_HEAD = 131072
+
+// Plain data only. Never retain a pointer into the caller's request. The
+// ABI wrapper keeps the token and optional client alive for the whole transfer.
+export type Reader = {
+  client: int, leased: bool, reusable: bool, ctx: int, token: int, deadline: int,
+  data: int, start: int, end: int, metadata: int, headBytes: int,
+  chunked: bool, left: int, used: int
+}
+
+export function reader(client: int, token: int): Reader {
+  return { client, leased: false, reusable: false, ctx: 0, token, deadline: 0,
+    data: 0, start: 0, end: 0, metadata: 0, headBytes: 0, chunked: false, left: 0, used: 0 }
+}
+
+// A client owns at most one active OR idle socket, pinned to its first
+// validated origin. The word after (rc, drop) is 0 = free, 1 = leased,
+// 2 = closed. Only the lease holder can read or write the slot.
+const LEASE = 16
+const SLOT = 24
+const MAX_REQUESTS = 16
+const IDLE_MS = 15000
+
+type Slot = { origin: int, idle: int, expires: int, uses: int }
+
+function destroyClient(client: int): void {
+  unsafe {
+    const slot = load(pointer<Slot>(client + SLOT))
+    if (slot.idle != 0) dispose(slot.idle)
+    gale_str_release(slot.origin)
+  }
+}
+
+export function newClient(): int {
+  unsafe { return gale_obj_new(SLOT + sizeOf<Slot>(), functionAddress(destroyClient)) }
+}
+
+export function closeClient(client: int): bool {
+  unsafe {
+    const state = atomicCAS(client + LEASE, 0, 2)
+    if (state == 1) return false
+    if (state == 0) {
+      destroyClient(client)
+      store(pointer<Slot>(client + SLOT), { origin: 0, idle: 0, expires: 0, uses: 0 })
+    }
+    return true
+  }
+}
+
+function connect(inout r: Reader, req: Request): int throws string {
+  if (r.client == 0) return try openStream(req)
+  unsafe {
+    const state = atomicCAS(r.client + LEASE, 0, 1)
+    if (state == 2) throw "HTTP client closed"
+    if (state != 0) throw "HTTP client busy"
+    r.leased = true
+    const p = pointer<Slot>(r.client + SLOT)
+    let slot = load(p)
+    const origin = (req.secure ? "https://" : "http://") + req.host.toLowerCase() + ":" + req.port
+    if (slot.origin == 0) slot.origin = gale_str_new(bytesAddress(origin), origin.length)
+    else if (text(slot.origin + 16, loadInt(slot.origin + 8)) != origin) throw "HTTP client origin mismatch"
+    const idle = slot.idle
+    slot.idle = 0
+    // A stale connection is replaceable only BEFORE attempting this request.
+    // Probe for one millisecond at checkout, not just a snapshot: a FIN
+    // or unsolicited bytes may still be entering the local socket queue.
+    if (idle != 0 && gale_clock() < slot.expires && quiet(idle, 1)) {
+      slot.uses++
+      r.reusable = slot.uses < MAX_REQUESTS
+      store(p, slot)
+      setBudget(idle, req.token, req.deadline)
+      return idle
+    }
+    if (idle != 0) dispose(idle)
+    slot.uses = 1
+    r.reusable = true
+    store(p, slot)
+  }
+  return try openStream(req)
+}
+
+// Called on every exit, including abandonment by the final stream owner.
+// Clear the borrowed budget before parking. Recheck for late bytes at checkout.
+export function release(inout r: Reader, complete: bool): void {
+  unsafe {
+    if (r.data != 0) gale_free(r.data - 1)
+    r.data = 0
+    if (r.ctx != 0) {
+      if (complete && r.leased && r.reusable && quiet(r.ctx, 0)) {
+        const p = pointer<Slot>(r.client + SLOT)
+        let slot = load(p)
+        setBudget(r.ctx, 0, 0)
+        slot.idle = r.ctx
+        slot.expires = gale_clock() + IDLE_MS
+        store(p, slot)
+      } else if (complete) finishStream(r.ctx)
+      else dispose(r.ctx)
+      r.ctx = 0
+    }
+    if (r.leased) atomicStore(r.client + LEASE, 0)
+    r.leased = false
+  }
+}
+
+function writeText(ctx: int, value: string): void throws string {
+  unsafe { try writeStream(ctx, bytesAddress(value), value.length) }
+}
+
+function requestHead(req: Request, upload: bool): string {
+  let head = `${req.method} ${req.path} HTTP/1.1\r\nHost: ${req.authority}\r\n`
+  for (const line of req.headers) {
+    head += line
+    head += "\r\n"
+  }
+  if (upload) head += "Transfer-Encoding: chunked\r\n"
+  else if (req.hasBody) head += `Content-Length: ${req.length}\r\n`
+  return head
+}
+
+// One write is a complete chunk. Empty writes are not the terminator;
+// only finishUpload can commit the request and start reading the response.
+export function writeChunk(r: Reader, data: int, n: int): void throws string {
+  try checkTime(r.deadline, r.token)
+  if (n == 0) return
+  const digits = "0123456789abcdef"
+  let size = n
+  let prefix = "\r\n"
+  while (size > 0) {
+    const digit = size % 16
+    prefix = digits.slice(digit, digit + 1) + prefix
+    size = size / 16
+  }
+  try writeText(r.ctx, prefix)
+  try writeStream(r.ctx, data, n)
+  try writeText(r.ctx, "\r\n")
+  try checkTime(r.deadline, r.token)
+}
+
+// Bound both the largest line and aggregate metadata. Only compact an
+// incomplete line and never re-scan bytes when CRLF spans socket reads.
+function line(inout r: Reader, limit: int): string throws string {
+  let scanned = 0
+  unsafe {
+    while (true) {
+      const base = r.data + r.start
+      const have = r.end - r.start
+      const lf = memchr(base + scanned, 10, have - scanned)
+      if (lf != 0) {
+        if (lf == base || loadByte(lf - 1) != 13) throw "invalid HTTP line ending"
+        const n = lf - base + 1
+        r.metadata += n
+        if (r.metadata > limit) throw "HTTP metadata too large"
+        r.start += n
+        return text(base, n - 2)
+      }
+      if (have == SLAB) throw "HTTP line too long"
+      if (r.start > 0 && have > 0) memmove(r.data, base, have)
+      scanned = have
+      r.start = 0
+      const n = try readStream(r.ctx, r.data + have, SLAB - have)
+      if (n == 0) throw "incomplete HTTP response"
+      r.end = have + n
+    }
+  }
+  throw "incomplete HTTP response"
+}
+
+function number(value: string, base: int): int throws string {
+  if (value.length == 0) throw "invalid HTTP number"
+  let n = 0
+  for (let i = 0; i < value.length; i++) {
+    const c = int(value.byteAt(i))
+    let digit = -1
+    if (c >= 48 && c <= 57) digit = c - 48
+    else if (c >= 65 && c <= 70) digit = c - 55
+    else if (c >= 97 && c <= 102) digit = c - 87
+    if (digit < 0 || digit >= base || n > (9223372036854775807 - digit) / base) throw "invalid HTTP number"
+    n = n * base + digit
+  }
+  return n
+}
+
+function statusCode(s: string): int throws string {
+  if ((!s.startsWith("HTTP/1.1 ") && !s.startsWith("HTTP/1.0 ")) || s.length < 12 ||
+      (s.length > 12 && s.byteAt(12) != 32)) throw "invalid HTTP status"
+  const status = try number(s.slice(9, 12), 10)
+  if (status < 100 || status > 599 || status == 101) throw "unsupported HTTP status"
+  for (let i = 13; i < s.length; i++) {
+    const c = int(s.byteAt(i))
+    if ((c < 32 && c != 9) || c == 127) throw "invalid HTTP status"
+  }
+  return status
+}
+
+type Framing = { length: int, chunked: bool }
+
+function fields(inout r: Reader, trailers: bool, capture: bool, inout lines: string[]): Framing throws string {
+  let length = -1
+  let chunked = false
+  while (true) {
+    const s = try line(&r, MAX_HEAD)
+    if (s == "") break
+    const name = fieldName(s)
+    if (name == "") throw "invalid HTTP response header"
+    if (capture) lines.push(s)
+    if (trailers && (name == "connection" || name == "host" || name == "upgrade" ||
+        name == "trailer" || name == "proxy-connection" || name == "te")) throw "invalid HTTP trailer"
+    // One explicit close anywhere wins, including interim responses. Be
+    // conservative about comma lists, unknown options and upgrade attempts.
+    if (name == "connection" && s.slice(s.indexOf(":") + 1, s.length).trim().toLowerCase() != "keep-alive") r.reusable = false
+    if (name == "upgrade" || name == "proxy-connection") r.reusable = false
+    if (name == "content-length" || name == "transfer-encoding") {
+      if (trailers || length >= 0 || chunked) throw "ambiguous HTTP framing"
+      const value = s.slice(s.indexOf(":") + 1, s.length).trim()
+      if (name == "content-length") length = try number(value, 10)
+      else if (value.toLowerCase() == "chunked") chunked = true
+      else throw "unsupported HTTP transfer encoding"
+    }
+  }
+  return { length, chunked }
+}
+
+function readHead(inout r: Reader, headOnly: bool, capture: bool, inout lines: string[]): int throws string {
+  // Reserve one byte before the slab for the ABI's binary data tag.
+  unsafe { r.data = gale_alloc(SLAB + 1) + 1 }
+  while (true) {
+    try checkTime(r.deadline, r.token)
+    const first = try line(&r, MAX_HEAD)
+    const status = try statusCode(first)
+    const http11 = first.startsWith("HTTP/1.1 ")
+    if (!http11) r.reusable = false
+    const framing = try fields(&r, false, capture && status >= 200, &lines)
+    if ((status < 200 || status == 204) && (framing.chunked || framing.length >= 0)) throw "invalid bodyless HTTP framing"
+    if (framing.chunked && !http11) throw "invalid HTTP transfer encoding"
+    if (status < 200) continue // e.g. 100 Continue or 103 Early Hints
+    if (headOnly || status == 204 || status == 304) {
+      // Never infer a message boundary for reuse from a hypothetical size.
+      r.reusable = false
+    } else if (framing.chunked) {
+      r.chunked = true
+      r.headBytes = r.metadata
+      r.metadata = 0
+    } else {
+      if (framing.length > MAX_BODY) throw "HTTP response too large"
+      r.left = framing.length
+      if (r.left < 0) r.reusable = false // close-delimited
+    }
+    try checkTime(r.deadline, r.token)
+    return status
+  }
+  throw "missing HTTP status"
+}
+
+export function begin(inout r: Reader, req: Request, upload: bool, capture: bool, inout lines: string[]): int throws string {
+  // Prepare all caller-controlled fields before probing an idle socket.
+  let head = requestHead(req, upload)
+  r.deadline = req.deadline
+  r.ctx = try connect(&r, req)
+  head += r.reusable ? "Connection: keep-alive\r\n\r\n" : "Connection: close\r\n\r\n"
+  try writeText(r.ctx, head)
+  if (req.length > 0) try writeStream(r.ctx, req.body, req.length)
+  try checkTime(r.deadline, r.token)
+  if (upload) return 0
+  return try readHead(&r, req.method == "HEAD", capture, &lines)
+}
+
+export function finishUpload(inout r: Reader, inout lines: string[]): int throws string {
+  try writeText(r.ctx, "0\r\n\r\n")
+  return try readHead(&r, false, true, &lines)
+}
+
+function whitespace(s: string, start: int): int {
+  let i = start
+  while (i < s.length && (s.byteAt(i) == 32 || s.byteAt(i) == 9)) i++
+  return i
+}
+
+function extensionValue(s: string, start: int): int throws string {
+  if (start == s.length) throw "invalid HTTP chunk extension"
+  if (s.byteAt(start) != 34) {
+    const end = tokenEnd(s, start)
+    if (end == start) throw "invalid HTTP chunk extension"
+    return end
+  }
+  let i = start + 1
+  while (i < s.length) {
+    if (s.byteAt(i) == 34) return i + 1
+    if (s.byteAt(i) == 92) i++ // quoted-pair
+    if (i == s.length) break
+    const c = int(s.byteAt(i))
+    if ((c < 32 && c != 9) || c == 127) break
+    i++
+  }
+  throw "invalid HTTP chunk extension"
+}
+
+function chunkSize(s: string): int throws string {
+  const semi = s.indexOf(";")
+  if (semi < 0) return try number(s, 16)
+  // Ignore extension semantics, not their grammar: an invalid zero chunk
+  // must never mark a partial response complete or authorize reuse.
+  let i = semi
+  while (i < s.length) {
+    i = whitespace(s, i)
+    if (i == s.length || s.byteAt(i) != 59) throw "invalid HTTP chunk extension"
+    const name = whitespace(s, i + 1)
+    i = tokenEnd(s, name)
+    if (i == name) throw "invalid HTTP chunk extension"
+    const eq = whitespace(s, i)
+    if (eq < s.length && s.byteAt(eq) == 61) i = try extensionValue(s, whitespace(s, eq + 1))
+  }
+  let end = semi
+  while (end > 0 && (s.byteAt(end - 1) == 32 || s.byteAt(end - 1) == 9)) end--
+  return try number(s.slice(0, end), 16)
+}
+
+// Advance by at most one available span. Never wait to fill a slab or
+// finish a chunk before delivering bytes. The caller consumes [start-n,
+// start) before calling again. Only zero certifies the entire framing.
+export function nextPart(inout r: Reader): int throws string {
+  try checkTime(r.deadline, r.token)
+  if (r.chunked && r.left == 0) {
+    if (r.used != 0 && (try line(&r, MAX_BODY)) != "") throw "invalid HTTP chunk ending"
+    r.left = try chunkSize(try line(&r, MAX_BODY))
+    if (r.left > MAX_BODY - r.used) throw "HTTP response too large"
+    if (r.left == 0) {
+      r.metadata = r.headBytes
+      let ignored: string[] = []
+      try fields(&r, true, false, &ignored)
+    }
+  }
+  if (r.left == 0) {
+    if (r.start != r.end) throw "unexpected bytes after HTTP response"
+    try checkTime(r.deadline, r.token)
+    return 0
+  }
+  if (r.start == r.end) {
+    r.start = 0
+    r.end = try readStream(r.ctx, r.data, SLAB)
+    // Only close-delimited bodies can end at socket EOF. The TLS layer
+    // distinguishes close_notify from an unauthenticated disconnect.
+    if (r.end == 0 && r.left > 0) throw "incomplete HTTP body"
+  }
+  const have = r.end - r.start
+  const take = r.left < 0 ? have : min(have, r.left)
+  if (take > MAX_BODY - r.used) throw "HTTP response too large"
+  r.start += take
+  r.used += take
+  if (r.left > 0) r.left -= take
+  try checkTime(r.deadline, r.token)
+  return take
+}
+
+function collect(inout r: Reader, req: Request, inout out: Buffer): int throws string {
+  let ignored: string[] = []
+  const status = try begin(&r, req, false, false, &ignored)
+  while (true) {
+    const n = try nextPart(&r)
+    if (n == 0) break
+    if (!append(&out, r.data + r.start - n, n)) throw "HTTP response too large"
+  }
+  return status
+}
+
+export function transfer(client: int, req: Request, inout result: Buffer): int throws string {
+  let r = reader(client, req.token)
+  const status = catch (collect(&r, req, &result)) { error => {
+    release(&r, false)
+    throw error
+  } }
+  release(&r, true)
+  return status
+}

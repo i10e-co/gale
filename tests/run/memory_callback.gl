@@ -1,0 +1,32 @@
+import { address, addressOf, functionAddress, invoke, loadInt, storeInt } from "std/memory"
+
+// Pass the real code address across the C ABI, not a Gale closure thunk.
+extern "C" {
+  function qsort(base: int, count: int, width: int, compare: int): void
+}
+
+function compare(a: int, b: int): i32 {
+  unsafe { return i32(loadInt(a) - loadInt(b)) }
+}
+
+function update(arg: int): void {
+  unsafe { storeInt(arg, loadInt(arg) + 17) }
+}
+
+function run(callback: int, p: int): void {
+  unsafe { invoke(callback, p) }
+}
+
+export function main(): void {
+  let word = 25
+  let data = [3, -2, 10, 0]
+  unsafe {
+    const callback = functionAddress<(arg: int) => void>(update)
+    assert(callback == functionAddress(update))
+    run(callback, address(addressOf(&word)))
+    assert(word == 42)
+    const old = data[0]
+    qsort(address(addressOf(&data[0])), data.length, 8, functionAddress(compare))
+    assert(old == 3 && data[0] == -2 && data[1] == 0 && data[2] == 3 && data[3] == 10)
+  }
+}
