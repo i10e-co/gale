@@ -180,7 +180,9 @@ def report(cc, backends, programs):
             line += f"   {speedups[-1]:>6.2f}x"
         print(line)
     if speedups:
-        print(f"\np50 speedup of Gust (native) over LLVM: {statistics.median(speedups):.2f}x over {len(speedups)} programs")
+        print(
+            f"\np50 speedup of Gust (native) over LLVM: {statistics.median(speedups):.2f}x over {len(speedups)} programs"
+        )
 
 
 def main():
