@@ -314,6 +314,27 @@ python3 tools/ci.py performance HEAD    # working tree vs the last commit
 
 The Mac checks use Apple silicon, Rust 1.99.1 with rustfmt and Clippy, LLVM 23.1 and Ruff 0.14.14. Clippy warnings fail CI. Fix formatting with `cargo fmt --all`, `cargo fmt --manifest-path editors/zed/Cargo.toml`, `ruff format --line-length 120 FILE.py` or `glc fmt FILE.gl`. The formatter skips intentionally invalid Gale programs and Tree-sitter tests whose comments must line up with the code.
 
+### Local release checks
+
+On an Apple silicon Mac with Xcode command line tools, Node.js, npm and rustup, run the release checks before pushing. Install the Linux VM tools once. For Intel Mac testing, review Apple's Rosetta license when prompted.
+
+```sh
+brew install lima qemu lima-additional-guestagents
+softwareupdate --install-rosetta
+./tools/ci-local.sh
+```
+
+To run a subset, name the targets:
+
+```sh
+./tools/ci-local.sh macos-arm64 linux-arm64 linux-x64
+./tools/ci-local.sh macos-x64
+```
+
+The runner copies the current contents of tracked files, including local edits. Stage new files first. Each target builds with Rust 1.100.1, tests online and offline installation from local archives, and runs an editor session with the packaged language server. Logs are in `target/local-ci/`. A missing prerequisite or failed target gives a nonzero exit status after the other targets run.
+
+Linux uses two dedicated Ubuntu 22.04 Lima instances with no host mounts: `gale-ci-aarch64` (Apple virtualization) and `gale-ci-x86_64` (QEMU). The first run downloads the images and provisions the guests. Each gets four CPUs, 5 GiB of RAM and a 30 GiB sparse disk. The runner stops VMs it starts and retains their build caches. Use native GitHub runners for final release validation. The separate Linux LLVM suite and performance checks are not part of this release matrix.
+
 ## Benchmarks
 
 The folder `bench/` has 14 programs. Each one stresses a different kind of work: recursion, loops over numbers, arrays, strings, maps, closures and trees. On Apple silicon macOS, to compare the two back ends, build the release compiler, then run the script from the top folder:
