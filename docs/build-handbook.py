@@ -17,12 +17,14 @@ lists, tables, fenced code, inline code and links.
 """
 
 import argparse
+import base64
 import html
 import re
 from urllib.parse import urljoin
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+BRAND = HERE.parent / "brand/web"
 
 KEYWORDS = {
     "as",
@@ -270,8 +272,8 @@ def parse(md: str, inline: Inline):
     return chapters
 
 
-def build(body_only: bool, install_command=None, repo="", release_tag=None) -> str:
-    md = (HERE / "handbook.md").read_text()
+def build(body_only: bool, install_command=None, repo="", release_tag=None, source_path=HERE / "handbook.md") -> str:
+    md = source_path.read_text()
     before, install = md.split("<!-- gale-install -->\n")
     instructions, after = install.split("<!-- /gale-install -->")
     if install_command:
@@ -334,18 +336,30 @@ def build(body_only: bool, install_command=None, repo="", release_tag=None) -> s
         .read_text()
         .format(
             source=source,
+            logo=(BRAND / "horizontal-blue-transparent.svg").read_text().replace("#1D5BB8", "currentColor"),
             menu="".join(menu),
             articles="\n".join(articles),
             outlines="".join(outlines),
             pagers="".join(pagers),
         )
     )
-    body = f"<style>{(site / 'handbook.css').read_text()}</style>\n{body}<script>{(site / 'handbook.js').read_text()}</script>"
+    css = (BRAND / "palette.css").read_text() + (site / "handbook.css").read_text()
+    body = f"<style>{css}</style>\n{body}<script>{(site / 'handbook.js').read_text()}</script>"
     if body_only:
         return body
+    assets = ""
+    if repo:
+        assets = (
+            '<link rel="stylesheet" href="../brand/fonts.css">\n'
+            '<link rel="apple-touch-icon" href="../brand/app-icon-white-on-blue-180x180.png">\n'
+            '<meta property="og:image" content="https://gale.i10e.co/brand/social-preview-sky-on-night-1200x630.png">\n'
+        )
+    icon = base64.b64encode((BRAND / "favicon-adaptive.svg").read_bytes()).decode("ascii")
     return (
         '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
+        f"{assets}"
+        f'<link rel="icon" href="data:image/svg+xml;base64,{icon}">\n'
         '<meta name="description" content="Learn Gale by building a command-line tool, from your first program '
         'to files, tests and native executables.">\n<title>Gale — The programming language</title></head>\n'
         f"<body>{body}</body></html>\n"
@@ -357,6 +371,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--body", type=Path)
     mode.add_argument("--pages", metavar="OWNER/REPO")
+    mode.add_argument("--release-docs", type=Path, help="render verified release Markdown for the hosted docs")
     parser.add_argument("--release-tag", help="latest published GitHub release, e.g. v0.1.0")
     args = parser.parse_args()
     out = args.body or HERE / "handbook.html"
@@ -367,7 +382,17 @@ def main():
         repo = "https://github.com/" + args.pages
         out = HERE.parent / "target/site/index.html"
         out.parent.mkdir(exist_ok=True, parents=True)
-    out.write_text(build(bool(args.body), repo=repo, release_tag=args.release_tag))
+    if args.release_docs:
+        if not args.release_tag:
+            parser.error("--release-docs requires --release-tag")
+        out = HERE.parent / "target/site/docs/index.html"
+        out.parent.mkdir(exist_ok=True, parents=True)
+        repo = "https://github.com/i10e-co/gale"
+        command = f"curl -fsSL {repo}/releases/download/{args.release_tag}/install.sh | bash"
+        page = build(False, command, repo, args.release_tag, args.release_docs)
+    else:
+        page = build(bool(args.body), repo=repo, release_tag=args.release_tag)
+    out.write_text(page)
     print(f"wrote {out}")
 
 

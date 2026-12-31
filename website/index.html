@@ -5,12 +5,27 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Gale — A native language with TypeScript-inspired syntax</title>
   <meta name="description" content="Install Gale on macOS, Linux or Windows through WSL. Use glc to run a single file or build a native application.">
+  <meta property="og:title" content="Gale">
+  <meta property="og:description" content="TypeScript-inspired syntax. Native executables.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://gale.i10e.co/">
+  <meta property="og:image" content="https://gale.i10e.co/brand/social-preview-sky-on-night-1200x630.png">
+  <meta property="og:image:alt" content="Gale">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="apple-touch-icon" href="./brand/app-icon-white-on-blue-180x180.png">
+  <link rel="stylesheet" href="./brand/palette.css">
+  <link rel="stylesheet" href="./brand/fonts.css">
   <link rel="icon" href="./gale.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./site.css">
 </head>
 <body>
   <main>
-    <h1><img src="./gale.svg" width="108" height="108" alt="">Gale</h1>
+    <h1>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="./brand/horizontal-sky-transparent.svg">
+        <img src="./brand/horizontal-blue-transparent.svg" width="320" height="100" alt="Gale">
+      </picture>
+    </h1>
     <p class="tagline">TypeScript-inspired syntax. Native executables.</p>
     <section aria-label="Install Gale">
       <div class="command">
@@ -40,7 +55,7 @@
         <li><code>glc run -- Ada</code> Hello, Ada!</li>
       </ol>
     </section>
-    <footer><a href="./handbook/">Current handbook</a> · <a href="./install.sh">View installer</a> · <a href="https://wisp.i10e.co/">Wisp, built with Gale ↗</a></footer>
+    <footer><a href="./handbook/">Current handbook</a> · <a href="https://github.com/i10e-co/gale/tree/main/brand">Brand kit</a> · <a href="./install.sh">View installer</a> · <a href="https://wisp.i10e.co/">Wisp, built with Gale ↗</a></footer>
   </main>
   <script>
     const button = document.querySelector('button');

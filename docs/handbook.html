@@ -1,22 +1,57 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNTIiIGhlaWdodD0iMzUyIiB2aWV3Qm94PSItMjIgLTE5IDM1MiAzNTIiIHJvbGU9ImltZyIgYXJpYS1sYWJlbGxlZGJ5PSJ0aXRsZSI+CiAgPHRpdGxlIGlkPSJ0aXRsZSI+R2FsZSDCtyBVcHdpbmQgd2ViIGFuZCBlZGl0b3IgaWNvbjwvdGl0bGU+CiAgPHN0eWxlPkBtZWRpYSAocHJlZmVycy1jb2xvci1zY2hlbWU6ZGFyayl7I3Blbm5hbnRze2ZpbGw6Izg0QjFGRn19PC9zdHlsZT4KICA8ZyBpZD0icGVubmFudHMiIGZpbGw9IiMxRDVCQjgiPgogICAgPHBhdGggaWQ9InVwcGVyIiBkPSJNMCA0N0MxMiA0MyAyNiA0MSA0MiA0MUM5MSA0MSAxMzYgNzMgMTk0IDczQzIzOCA3MyAyNzcgNDggMzA4IDNDMjgxIDEwMyAyMjkgMTQ0IDE0OCAxNDRDMTI0IDE0NCAxMDIgMTM4IDc4IDEzOEM1MSAxMzggMjYgMTQ1IDAgMTU3WiIvPgogICAgPHBhdGggaWQ9Imxvd2VyIiB0cmFuc2Zvcm09InRyYW5zbGF0ZSgwIDE1NCkiIGQ9Ik0wIDQ3QzEyIDQzIDI2IDQxIDQyIDQxQzkxIDQxIDEzNiA3MyAxOTQgNzNDMjM4IDczIDI3NyA0OCAzMDggM0MyODEgMTAzIDIyOSAxNDQgMTQ4IDE0NEMxMjQgMTQ0IDEwMiAxMzggNzggMTM4QzUxIDEzOCAyNiAxNDUgMCAxNTdaIi8+CiAgPC9nPgo8L3N2Zz4K">
 <meta name="description" content="Learn Gale by building a command-line tool, from your first program to files, tests and native executables.">
 <title>Gale — The programming language</title></head>
-<body><style>:root {
+<body><style>/* Gale Upwind, sRGB. Set data-gale-theme on the document or a container to override the system choice. */
+:root {
   color-scheme: light dark;
-  --paper: light-dark(#fffefa, #141c20);
-  --ink: light-dark(#182d33, #eef3f0);
-  --muted: light-dark(#51646a, #adc0c2);
-  --line: light-dark(#dfe6e3, #344348);
-  --sea: light-dark(#006d60, #78dbc2);
-  --wash: light-dark(#e2f4ee, #1c3836);
-  --soft: light-dark(#f4f6f3, #202d31);
+  --gale-blue: #1D5BB8;
+  --gale-sky: #84B1FF;
+  --gale-ink: #1C1E22;
+  --gale-cloud: #E4E6EA;
+  --gale-white: #FFFFFF;
+  --gale-night: #141619;
+  --gale-teal: #0F7069;
+  --gale-seafoam: #5FC9BE;
+}
+
+[data-gale-theme="light"] { color-scheme: light; }
+[data-gale-theme="dark"] { color-scheme: dark; }
+
+:root, [data-gale-theme="light"] {
+  --gale-background: var(--gale-white);
+  --gale-text: var(--gale-ink);
+  --gale-accent: var(--gale-blue);
+  --gale-type: var(--gale-teal);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-gale-theme]) {
+    --gale-background: var(--gale-night);
+    --gale-text: var(--gale-cloud);
+    --gale-accent: var(--gale-sky);
+    --gale-type: var(--gale-seafoam);
+  }
+}
+
+[data-gale-theme="dark"] {
+  --gale-background: var(--gale-night);
+  --gale-text: var(--gale-cloud);
+  --gale-accent: var(--gale-sky);
+  --gale-type: var(--gale-seafoam);
+}
+:root {
+  --paper: var(--gale-background);
+  --ink: var(--gale-text);
+  --muted: color-mix(in srgb, var(--ink) 72%, var(--paper));
+  --line: color-mix(in srgb, var(--ink) 16%, var(--paper));
+  --wash: color-mix(in srgb, var(--gale-accent) 12%, var(--paper));
+  --soft: color-mix(in srgb, var(--ink) 5%, var(--paper));
   --bar: 70px;
   --pad: clamp(20px, 3vw, 52px);
-  font:
-    16px/1.65 system-ui,
-    sans-serif;
+  font: 16px/1.65 Inter, system-ui, sans-serif;
   background: var(--paper);
   color: var(--ink);
 }
@@ -48,7 +83,7 @@ button {
   cursor: pointer;
 }
 a {
-  color: var(--sea);
+  color: var(--gale-accent);
   text-underline-offset: 3px;
 }
 nav a,
@@ -60,10 +95,10 @@ dialog a {
 button:hover,
 nav a:hover,
 header a:hover {
-  color: var(--sea);
+  color: var(--gale-accent);
 }
 :focus-visible {
-  outline: 3px solid var(--sea);
+  outline: 3px solid var(--gale-accent);
   outline-offset: 2px;
 }
 .skip {
@@ -99,13 +134,11 @@ dialog form {
   gap: 24px;
 }
 .brand {
-  font-size: 26px;
-  font-weight: 740;
-  letter-spacing: -1px;
-  gap: 8px;
+  color: var(--gale-accent);
 }
 .brand svg {
-  color: var(--sea);
+  width: 136px;
+  height: auto;
 }
 .search {
   margin-left: auto;
@@ -186,7 +219,7 @@ dialog:not([open]),
 }
 .group,
 .eyebrow {
-  font: 700 11px/1.5 system-ui;
+  font: 700 11px/1.5 Inter, system-ui, sans-serif;
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--ink);
@@ -202,7 +235,7 @@ dialog:not([open]),
   border-radius: 6px;
 }
 #chapters [aria-current] {
-  color: var(--sea);
+  color: var(--gale-accent);
   background: var(--wash);
   font-weight: 650;
 }
@@ -215,8 +248,8 @@ dialog:not([open]),
   padding-left: 14px;
 }
 #outline a[aria-current] {
-  color: var(--sea);
-  border-color: var(--sea);
+  color: var(--gale-accent);
+  border-color: var(--gale-accent);
   font-weight: 600;
 }
 main,
@@ -236,7 +269,7 @@ article {
   position: relative;
 }
 .eyebrow {
-  color: var(--sea);
+  color: var(--gale-accent);
   margin: 0 0 13px;
 }
 h1,
@@ -272,7 +305,7 @@ ol {
 code,
 kbd,
 pre {
-  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-family: "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
 }
 code {
   background: var(--soft);
@@ -284,7 +317,7 @@ p code,
 li code {
   background: none;
   padding: 0;
-  color: var(--sea);
+  color: var(--gale-accent);
   font-size: 0.91em;
   font-weight: 550;
 }
@@ -292,8 +325,9 @@ figure {
   margin: 20px 0;
   border-radius: 12px;
   overflow: hidden;
-  background: #13282f;
-  color: #f1f6f5;
+  background: var(--gale-night);
+  border: 1px solid var(--line);
+  color: var(--gale-cloud);
 }
 figcaption {
   display: flex;
@@ -302,7 +336,7 @@ figcaption {
   font-size: 12px;
   letter-spacing: 0.045em;
   padding: 8px 17px;
-  color: #c4d7db;
+  color: var(--gale-cloud);
   border-bottom: 1px solid #ffffff1f;
 }
 .copy {
@@ -312,7 +346,7 @@ figcaption {
   color: inherit;
 }
 .copy:hover {
-  color: #85f4da;
+  color: var(--gale-sky);
 }
 pre {
   padding: 16px 18px 20px;
@@ -328,9 +362,11 @@ pre code {
   font-size: inherit;
 }
 .k {
-  color: #c8b6ff;
+  color: var(--gale-sky);
 }
-.t,
+.t {
+  color: var(--gale-seafoam);
+}
 .n {
   color: #ffcf92;
 }
@@ -338,7 +374,7 @@ pre code {
   color: #99e6b4;
 }
 .f {
-  color: #85e6ef;
+  color: var(--gale-white);
 }
 .c {
   color: #a9bdbf;
@@ -356,7 +392,7 @@ pre code {
   border-color: var(--line);
 }
 .output .copy:hover {
-  color: var(--sea);
+  color: var(--gale-accent);
 }
 .output pre {
   padding-block: 10px;
@@ -398,7 +434,7 @@ td {
   font-weight: 610;
   font-size: 14px;
   line-height: 1.4;
-  color: var(--sea);
+  color: var(--gale-accent);
 }
 #pager a:hover span {
   text-decoration: underline;
@@ -433,7 +469,7 @@ dialog {
   box-shadow: 0 16px 60px #0002;
 }
 dialog::backdrop {
-  background: #08191f85;
+  background: #14161985;
 }
 dialog form {
   padding: 5px 4px 13px;
@@ -481,11 +517,8 @@ dialog small {
   .bar {
     gap: 12px;
   }
-  .brand {
-    font-size: 22px;
-  }
   .brand svg {
-    width: 31px;
+    width: 120px;
   }
   .search {
     width: auto;
@@ -542,6 +575,9 @@ dialog small {
     font-size: 13px;
   }
 }
+@media (max-width: 400px) {
+  .source { display: none; }
+}
 @media print {
   .js .shell {
     display: block;
@@ -568,7 +604,20 @@ dialog small {
 <a href="#reader" class="skip">Skip to article</a>
 <header><div class="bar">
   <button class="menu" aria-label="Chapters" aria-controls="chapters" aria-expanded="false">☰</button>
-  <a href="#getting-started" class="brand" aria-label="Gale home"><svg viewBox="0 0 42 36" width="39" height="34" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3.7" aria-hidden="true"><path d="M4 15h17a5.7 5.7 0 1 0-5.7-5.7M10 22h21a6.5 6.5 0 1 0-6-9M4 29h13a3.3 3.3 0 0 1 3.3 3.3"/></svg>Gale</a>
+  <a href="#getting-started" class="brand" aria-label="Gale handbook"><svg xmlns="http://www.w3.org/2000/svg" width="1408" height="440" viewBox="-95 -63 1408 440" role="img" aria-labelledby="title">
+  <title id="title">Gale · Upwind horizontal logo</title>
+  <g id="pennants" fill="currentColor">
+    <path id="upper" d="M0 33C13 29 28 27.5 42 27.5C94 27.5 144 61 195 61C242 61 279 39 308 0C277 104 234 145.5 146 145.5C121 145.5 99 139.5 75 139.5C49 139.5 24 147 0 162Z"/>
+    <path id="lower" transform="translate(0 152)" d="M0 33C13 29 28 27.5 42 27.5C94 27.5 144 61 195 61C242 61 279 39 308 0C277 104 234 145.5 146 145.5C121 145.5 99 139.5 75 139.5C49 139.5 24 147 0 162Z"/>
+  </g>
+  <g id="Gale" fill="currentColor" fill-rule="evenodd" transform="translate(-521 -207)">
+    <path id="letter-G" d="M1187 320H1112C1105 295 1085 283 1051 283C1003 283 978 311 978 364C978 417 1001 443 1047 443C1086 443 1110 427 1113 398H1044V344H1187V503H1129L1126 472C1111 495 1086 507 1044 507C953 507 901 456 901 364C901 273 954 219 1051 219C1134 219 1181 255 1187 320Z"/>
+    <path id="letter-a" d="M1211 359C1216 310 1248 288 1310 288C1377 288 1410 311 1410 362V503H1341V472C1328 497 1304 509 1274 509C1226 509 1201 486 1201 445C1201 404 1224 385 1285 376L1314 372C1326 370 1335 368 1339 365V360C1339 345 1329 338 1308 338C1288 338 1278 344 1275 359ZM1339 408C1331 412 1320 414 1306 417C1281 422 1272 427 1272 440C1272 453 1281 460 1296 460C1321 460 1339 444 1339 421Z"/>
+    <path id="letter-l" d="M1431 220H1503V503H1431Z"/>
+    <path id="letter-e" d="M1586 414C1589 441 1605 455 1631 455C1650 455 1663 448 1669 435H1737C1729 481 1691 509 1632 509C1559 509 1516 466 1516 397C1516 328 1560 284 1629 284C1699 284 1739 324 1739 396V414ZM1587 371H1669C1666 349 1653 337 1629 337C1605 337 1591 349 1587 371Z"/>
+  </g>
+</svg>
+</a>
   <button class="search" aria-label="Search handbook"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="5.7"/><path d="m12.2 12.2 5 5"/></svg><span>Search handbook</span><kbd>/</kbd></button>
   <button class="theme" aria-label="Switch color theme" title="Switch color theme">◐</button>
 </div></header>
@@ -1758,15 +1807,16 @@ while</code></pre></figure>
     };
   }
   try {
-    root.style.colorScheme = localStorage.getItem("gale-theme") || "";
+    const saved = localStorage.getItem("gale-theme");
+    if (saved === "light" || saved === "dark") root.dataset.galeTheme = saved;
   } catch {}
   $(".theme").onclick = () => {
     const mode =
-      root.style.colorScheme ||
+      root.dataset.galeTheme ||
       (matchMedia("(prefers-color-scheme:dark)").matches ? "dark" : "light");
-    root.style.colorScheme = mode === "dark" ? "light" : "dark";
+    root.dataset.galeTheme = mode === "dark" ? "light" : "dark";
     try {
-      localStorage.setItem("gale-theme", root.style.colorScheme);
+      localStorage.setItem("gale-theme", root.dataset.galeTheme);
     } catch {}
   };
   root.classList.add("js");

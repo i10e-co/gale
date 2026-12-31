@@ -175,7 +175,12 @@ function url(path: string): string {
 }
 
 const style = `<style>
-:root { color-scheme: light dark; font: 100%/1.55 system-ui, sans-serif }
+:root {
+  color-scheme: light dark; font: 100%/1.55 Inter, system-ui, sans-serif;
+  color: light-dark(#1C1E22, #E4E6EA); background: light-dark(#FFFFFF, #141619);
+}
+a { color: light-dark(#1D5BB8, #84B1FF); text-underline-offset: .18em }
+pre, code { font-family: "JetBrains Mono", ui-monospace, monospace }
 body { margin: 2rem auto; padding: 0 1rem; max-width: 60rem }
 h2, article { border-top: 1px solid #8887; padding-top: 1rem }
 nav a, h3 a { margin-right: 1rem } small { font-size: .85rem; font-weight: normal }

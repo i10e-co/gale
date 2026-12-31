@@ -1,4 +1,9 @@
-# Gale
+<h1>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="brand/web/horizontal-sky-transparent.svg">
+  <img src="brand/web/horizontal-blue-transparent.svg" width="320" height="100" alt="Gale">
+</picture>
+</h1>
 
 Gale is a statically typed language with TypeScript-inspired syntax. It compiles to native executables for macOS and Linux. On Windows, use WSL.
 
@@ -12,7 +17,7 @@ export function main(): void {
 }
 ```
 
-[Learn Gale](docs/handbook.md) · [Roadmap](ROADMAP.md) · [Compiler and backends](toolchain/) · [External functions and intrinsics](interop/)
+[Learn Gale](https://gale.i10e.co/docs/) · [Handbook source](docs/handbook.md) · [Roadmap](ROADMAP.md) · [Compiler and backends](toolchain/) · [External functions and intrinsics](interop/) · [Brand kit](brand/)
 
 ## Install Gale
 

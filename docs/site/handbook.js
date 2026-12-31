@@ -197,15 +197,16 @@
     };
   }
   try {
-    root.style.colorScheme = localStorage.getItem("gale-theme") || "";
+    const saved = localStorage.getItem("gale-theme");
+    if (saved === "light" || saved === "dark") root.dataset.galeTheme = saved;
   } catch {}
   $(".theme").onclick = () => {
     const mode =
-      root.style.colorScheme ||
+      root.dataset.galeTheme ||
       (matchMedia("(prefers-color-scheme:dark)").matches ? "dark" : "light");
-    root.style.colorScheme = mode === "dark" ? "light" : "dark";
+    root.dataset.galeTheme = mode === "dark" ? "light" : "dark";
     try {
-      localStorage.setItem("gale-theme", root.style.colorScheme);
+      localStorage.setItem("gale-theme", root.dataset.galeTheme);
     } catch {}
   };
   root.classList.add("js");

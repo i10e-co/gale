@@ -44,7 +44,11 @@ class Handbook(unittest.TestCase):
         book = build(False, install_command="bash install.sh --offline-example")
         self.assertIn("bash install.sh --offline-example", book)
         self.assertNotIn('href="std.md', book)
+        self.assertIn("../brand/fonts.css", site)
+        self.assertNotIn("../brand/", book)
+        self.assertIn('href="data:image/svg+xml;base64,', book)
         for content in [site, book, build(True)]:
+            self.assertIn('id="pennants" fill="currentColor"', content)
             links = Links()
             links.feed(content)
             self.assertEqual(len(links.ids), len(set(links.ids)))

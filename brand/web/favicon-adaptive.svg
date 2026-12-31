@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="352" height="352" viewBox="-22 -19 352 352" role="img" aria-labelledby="title">
+  <title id="title">Gale · Upwind web and editor icon</title>
+  <style>@media (prefers-color-scheme:dark){#pennants{fill:#84B1FF}}</style>
+  <g id="pennants" fill="#1D5BB8">
+    <path id="upper" d="M0 47C12 43 26 41 42 41C91 41 136 73 194 73C238 73 277 48 308 3C281 103 229 144 148 144C124 144 102 138 78 138C51 138 26 145 0 157Z"/>
+    <path id="lower" transform="translate(0 154)" d="M0 47C12 43 26 41 42 41C91 41 136 73 194 73C238 73 277 48 308 3C281 103 229 144 148 144C124 144 102 138 78 138C51 138 26 145 0 157Z"/>
+  </g>
+</svg>

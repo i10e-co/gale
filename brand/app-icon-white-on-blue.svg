@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="440" viewBox="-66 -63 440 440" role="img" aria-labelledby="title">
+  <title id="title">Gale · Upwind app icon</title>
+  <rect x="-66" y="-63" width="440" height="440" fill="#1D5BB8"/>
+  <g id="pennants" fill="#FFFFFF">
+    <path id="upper" d="M0 33C13 29 28 27.5 42 27.5C94 27.5 144 61 195 61C242 61 279 39 308 0C277 104 234 145.5 146 145.5C121 145.5 99 139.5 75 139.5C49 139.5 24 147 0 162Z"/>
+    <path id="lower" transform="translate(0 152)" d="M0 33C13 29 28 27.5 42 27.5C94 27.5 144 61 195 61C242 61 279 39 308 0C277 104 234 145.5 146 145.5C121 145.5 99 139.5 75 139.5C49 139.5 24 147 0 162Z"/>
+  </g>
+</svg>

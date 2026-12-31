@@ -1,0 +1,100 @@
+{
+  "name": "Gale Upwind",
+  "colorSpace": "sRGB",
+  "colors": {
+    "blue": {
+      "name": "Gale Blue",
+      "hex": "#1D5BB8",
+      "rgb": [
+        29,
+        91,
+        184
+      ],
+      "use": "Primary logo, links and functions on light backgrounds"
+    },
+    "sky": {
+      "name": "Sky",
+      "hex": "#84B1FF",
+      "rgb": [
+        132,
+        177,
+        255
+      ],
+      "use": "Logo, links and functions on dark backgrounds"
+    },
+    "ink": {
+      "name": "Ink",
+      "hex": "#1C1E22",
+      "rgb": [
+        28,
+        30,
+        34
+      ],
+      "use": "Light theme lettering and text"
+    },
+    "cloud": {
+      "name": "Cloud",
+      "hex": "#E4E6EA",
+      "rgb": [
+        228,
+        230,
+        234
+      ],
+      "use": "Dark theme lettering and text"
+    },
+    "white": {
+      "name": "White",
+      "hex": "#FFFFFF",
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "use": "Light canvas and reversed logo"
+    },
+    "night": {
+      "name": "Night",
+      "hex": "#141619",
+      "rgb": [
+        20,
+        22,
+        25
+      ],
+      "use": "Dark canvas"
+    },
+    "teal": {
+      "name": "Teal",
+      "hex": "#0F7069",
+      "rgb": [
+        15,
+        112,
+        105
+      ],
+      "use": "Type names on light backgrounds"
+    },
+    "seafoam": {
+      "name": "Seafoam",
+      "hex": "#5FC9BE",
+      "rgb": [
+        95,
+        201,
+        190
+      ],
+      "use": "Type names on dark backgrounds"
+    }
+  },
+  "themes": {
+    "light": {
+      "background": "white",
+      "text": "ink",
+      "accent": "blue",
+      "type": "teal"
+    },
+    "dark": {
+      "background": "night",
+      "text": "cloud",
+      "accent": "sky",
+      "type": "seafoam"
+    }
+  }
+}

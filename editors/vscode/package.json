@@ -1,6 +1,7 @@
 {
   "name": "gale",
   "displayName": "Gale",
+  "icon": "icons/app-icon-white-on-blue-192x192.png",
   "description": "Syntax highlighting, errors, completion, hover and go-to-definition for the Gale language",
   "version": "0.1.0",
   "publisher": "gale",
@@ -17,6 +18,10 @@
         "id": "gale",
         "aliases": ["Gale", "gale"],
         "extensions": [".gl"],
+        "icon": {
+          "light": "./icons/icon-blue-transparent-32x32.png",
+          "dark": "./icons/icon-sky-transparent-32x32.png"
+        },
         "configuration": "./language-configuration.json"
       }
     ],

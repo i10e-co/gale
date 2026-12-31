@@ -1,0 +1,38 @@
+/* Gale Upwind, sRGB. Set data-gale-theme on the document or a container to override the system choice. */
+:root {
+  color-scheme: light dark;
+  --gale-blue: #1D5BB8;
+  --gale-sky: #84B1FF;
+  --gale-ink: #1C1E22;
+  --gale-cloud: #E4E6EA;
+  --gale-white: #FFFFFF;
+  --gale-night: #141619;
+  --gale-teal: #0F7069;
+  --gale-seafoam: #5FC9BE;
+}
+
+[data-gale-theme="light"] { color-scheme: light; }
+[data-gale-theme="dark"] { color-scheme: dark; }
+
+:root, [data-gale-theme="light"] {
+  --gale-background: var(--gale-white);
+  --gale-text: var(--gale-ink);
+  --gale-accent: var(--gale-blue);
+  --gale-type: var(--gale-teal);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-gale-theme]) {
+    --gale-background: var(--gale-night);
+    --gale-text: var(--gale-cloud);
+    --gale-accent: var(--gale-sky);
+    --gale-type: var(--gale-seafoam);
+  }
+}
+
+[data-gale-theme="dark"] {
+  --gale-background: var(--gale-night);
+  --gale-text: var(--gale-cloud);
+  --gale-accent: var(--gale-sky);
+  --gale-type: var(--gale-seafoam);
+}
