@@ -6,7 +6,7 @@ generate a module **before** compiling your app:
 
 ```sh
 glc embed public src/site.gl
-galec build src/main.gl -o app
+glc build src/main.gl -o app
 ```
 
 `src/main.gl`:
@@ -27,7 +27,7 @@ export function main(): void throws NetError {
 when content changes. The generator also accepts a single file:
 
 ```sh
-galec run tools/embed.gl -- public/images/logo.png src/site.gl
+glc run tools/embed.gl -- public/images/logo.png src/site.gl
 ```
 
 The single file is served at `/logo.png`. A directory recursively contributes
@@ -78,6 +78,6 @@ ETag is for cache validation, not integrity checking.
 - `findAsset(site, path)` looks up a URL in `Map<string, Asset>`, returning
   `Asset | null` without SPA fallback. Keys are decoded, slash-prefixed paths.
 
-Run the handler tests with `galec run tests/run/assets.gl`. To exercise
+Run the handler tests with `glc run tests/run/assets.gl`. To exercise
 single-file and folder generation, filesystem serving and running after the
-original asset is removed, run `python3 tests/assets.py target/debug/galec`.
+original asset is removed, run `python3 tests/assets.py target/debug/glc`.

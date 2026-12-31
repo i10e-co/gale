@@ -115,7 +115,7 @@ function tokenize(source: string): Token[] throws string {
   return tokens
 }
 
-// galec check accepts modules without an entry point. Count only declarations
+// glc check FILE.gl accepts modules without an entry point. Count only declarations
 // at file scope, never imports, methods, comments or literals.
 export function declaresMain(source: string): bool {
   // The compiler has already checked this input. Do not apply the file

@@ -1,5 +1,5 @@
 """Offline differential against a frozen pre-migration compiler, e.g.
-python3 tests/decimal_diff.py target/stage-zero/release/glrsc target/decimal-work/release/galec native llvm
+python3 tests/decimal_diff.py target/stage-zero/release/glrsc target/decimal-work/release/glc native llvm
 """
 
 import os

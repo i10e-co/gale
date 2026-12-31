@@ -183,12 +183,12 @@ impl Drop for Host {
     }
 }
 
-pub fn run(opts: Options) -> ExitCode {
+pub fn run(opts: Options) -> u8 {
     match supervise(opts) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("dev: {e}");
-            ExitCode::FAILURE
+            1
         }
     }
 }
@@ -337,7 +337,7 @@ static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(
 extern "C" fn stop(_: i32) {
     STOP.store(true, Ordering::Relaxed);
 }
-fn supervise(opts: Options) -> Result<ExitCode> {
+fn supervise(opts: Options) -> Result<u8> {
     unsafe extern "C" {
         fn signal(signum: c_int, handler: extern "C" fn(c_int)) -> usize;
     }
@@ -354,7 +354,7 @@ fn supervise(opts: Options) -> Result<ExitCode> {
         if let Some(h) = active.as_mut()
             && let Some(status) = h.child.try_wait().map_err(|e| e.to_string())?
         {
-            return Ok(ExitCode::from(status.code().unwrap_or(1) as u8));
+            return Ok(status.code().unwrap_or(1) as u8);
         }
         if version > 0 && !changed(&watch) {
             thread::sleep(Duration::from_millis(125));
@@ -403,5 +403,5 @@ fn supervise(opts: Options) -> Result<ExitCode> {
         // Mappings survive unlink. No shared cache or reusable library path.
         let _ = fs::remove_file(dir.join(format!("gen-{version}.so")));
     }
-    Ok(ExitCode::SUCCESS)
+    Ok(0)
 }

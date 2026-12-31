@@ -1,6 +1,6 @@
 # Check the embedded React application
 
-From the Gale repository root, with current `galec` and `glc` binaries in
+From the Gale repository root, with a current `glc` binary in
 `target/debug`:
 
 ```sh
@@ -23,7 +23,7 @@ fresh temporary project. It doesn't install packages, run the GUI project's
 scripts, or use your browser profile. It runs `client.gl` to generate a fresh
 `client.ts`, type-checks it with `App.tsx` in strict mode, and builds a minimal
 React entry point with `NODE_ENV=production`. `glc embed` packs Vite's `dist`
-into `site.gl`; `galec build web.gl --release` links the application. The test
+into `site.gl`; `glc build web.gl --release` links the application. The test
 starts the executable on an ephemeral loopback port with throwaway tokens.
 Chrome talks directly to that executable, not to a proxy or Vite server.
 

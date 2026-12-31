@@ -45,8 +45,7 @@ pub fn emit(prog: &check::Program, output: &Path, runtime: Option<PathBuf>, llvm
     .expect("native bootstrap compilation failed");
 }
 
-// Only Cargo controls installation paths. The tool's main and every operation
-// it performs are compiled as an ordinary Gale program, not a Rust wrapper.
+// Link the Gale component and its runtime into the requested Cargo target.
 pub fn tool(name: &str, source: &str, archive: &Path) {
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let object = out.join(format!("{name}.o"));
@@ -55,15 +54,16 @@ pub fn tool(name: &str, source: &str, archive: &Path) {
     emit(&prog, &object, Some(archive.into()), USE_LLVM);
     println!("cargo:rustc-link-arg-bin={name}={}", object.display());
     println!("cargo:rustc-link-arg-bin={name}={}", archive.display());
-    if cfg!(target_os = "linux") {
-        // Select the input filter only for the two Gale binaries, not the
-        // compiler, query helper, build scripts, tests or user programs.
+    if cfg!(target_os = "linux") && name == "gale-lsp" {
+        // Only the standalone editor server has no Rust host.
         let filter = Path::new(env!("CARGO_MANIFEST_DIR")).join("linux-link");
         println!("cargo:rerun-if-changed={}/ld.bfd", filter.display());
         println!("cargo:rustc-link-arg-bin={name}=-fuse-ld=bfd");
         println!("cargo:rustc-link-arg-bin={name}=-B{}/", filter.display());
         // A driver that skips the filter must fail, not silently link libstd.
         println!("cargo:rustc-link-arg-bin={name}=-Wl,--gale-tool");
+    }
+    if cfg!(target_os = "linux") {
         for lib in ["-lm", "-ldl", "-lpthread", "-lc"] {
             println!("cargo:rustc-link-arg-bin={name}={lib}");
         }

@@ -2,8 +2,8 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-fn galec(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_galec")).current_dir(dir).args(args).output().unwrap()
+fn glc(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_glc")).current_dir(dir).args(args).output().unwrap()
 }
 
 fn success(out: Output) -> Vec<u8> {
@@ -25,8 +25,8 @@ type Private = { ignored: (int) => bool }
 "#,
     )
     .unwrap();
-    let bindings = success(galec(dir, &["codecs", "models.gl"]));
-    assert_eq!(bindings, success(galec(dir, &["codecs", "./models.gl"])));
+    let bindings = success(glc(dir, &["codecs", "models.gl"]));
+    assert_eq!(bindings, success(glc(dir, &["codecs", "./models.gl"])));
     fs::write(dir.join("bindings.gl"), bindings).unwrap();
     fs::write(
         dir.join("main.gl"),
@@ -71,9 +71,9 @@ export function main(): void {
 "#,
     )
     .unwrap();
-    success(galec(dir, &["check", "main.gl", "--backend", "native"]));
+    success(glc(dir, &["check", "main.gl", "--backend", "native"]));
     if cfg!(any(feature = "llvm", all(target_os = "macos", target_arch = "aarch64"))) {
-        success(galec(dir, &["build", "main.gl", "-o", "sample"]));
+        success(glc(dir, &["build", "main.gl", "-o", "sample"]));
         let run = Command::new(dir.join("sample")).env("GALE_LEAKCHECK", "1").output().unwrap();
         assert!(String::from_utf8_lossy(&run.stderr).contains("live allocations: 0"), "{run:?}");
         success(run);
@@ -90,7 +90,7 @@ fn unsupported_types_fail_without_partial_output() {
         ("export type Good = {}; export type Bad = { fn: (int) => int }", "Bad.fn"),
     ] {
         fs::write(tmp.path().join("types.gl"), record).unwrap();
-        let out = galec(tmp.path(), &["codecs", "types.gl"]);
+        let out = glc(tmp.path(), &["codecs", "types.gl"]);
         let diagnostic = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success() && out.stdout.is_empty() && diagnostic.contains(reason), "{diagnostic}");
     }

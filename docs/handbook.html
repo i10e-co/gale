@@ -586,7 +586,7 @@ dialog small {
 <figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>curl -fsSL https://github.com/i10e-co/gale/releases/latest/download/install.sh | bash</code></pre></figure>
 <p>Check the version in a new terminal:</p>
 <figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>glc --version</code></pre></figure>
-<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>glc 0.1.0</code></pre></figure></article>
+<figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>glc 0.1.1</code></pre></figure></article>
 <article id="first-program"><div class="eyebrow">Basics &nbsp; / &nbsp; 02</div><h1 tabindex="-1">First program</h1><h2 id="first-program--project-setup">Project setup</h2>
 <p>Create a starter project and run it:</p>
 <figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>glc init hello
@@ -1371,19 +1371,17 @@ cd ..</code></pre></figure>
 glc test --release --backend llvm</code></pre></figure>
 <p>The backend option also works with build, run, dev, bench and install.</p>
 <h2 id="tools--single-files">Single files</h2>
-<p>For most projects you only need <code>glc</code>. To work directly with one file, find the matching <code>galec</code> next to the installed <code>glc</code>. Try this from the Gale source folder:</p>
-<figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>compiler_dir=$(dirname &quot;$(readlink &quot;$(command -v glc)&quot;)&quot;)
-export PATH=&quot;$compiler_dir:$PATH&quot;
-galec check docs/examples/01_hello.gl
-galec run docs/examples/01_hello.gl</code></pre></figure>
-<p>Keep the compiler and the project CLI together. A separately built CLI can use an absolute compiler path supplied through <code>GALEC</code>.</p>
-<div class="table"><table><thead><tr><th>Single-file command</th><th>Purpose</th></tr></thead><tbody><tr><td><code>galec check main.gl</code></td><td>Check one file and its imports without building an executable.</td></tr><tr><td><code>galec run main.gl Ada</code></td><td>Build a temporary executable and pass it <code>Ada</code>.</td></tr><tr><td><code>galec build main.gl --release -o demo</code></td><td>Build an optimized executable called <code>demo</code>. Without <code>-o</code>, the executable goes next to the source.</td></tr><tr><td><code>galec lex main.gl</code></td><td>Show the pieces the compiler reads, such as names and numbers.</td></tr><tr><td><code>galec parse main.gl</code></td><td>Show how those pieces form a syntax tree.</td></tr></tbody></table></div>
+<p>Pass a <code>.gl</code> file to <code>glc check</code>, <code>glc run</code> or <code>glc build</code>. No project is required. Try this from the Gale source folder:</p>
+<figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>glc check docs/examples/01_hello.gl
+glc run docs/examples/01_hello.gl</code></pre></figure>
+<p>Run <code>glc help file</code> for single-file options.</p>
+<div class="table"><table><thead><tr><th>Single-file command</th><th>Purpose</th></tr></thead><tbody><tr><td><code>glc check main.gl</code></td><td>Check one file and its imports without building an executable.</td></tr><tr><td><code>glc run main.gl Ada</code></td><td>Build a temporary executable and pass it <code>Ada</code>.</td></tr><tr><td><code>glc build main.gl --release -o demo</code></td><td>Build an optimized executable called <code>demo</code>. Without <code>-o</code>, the executable goes next to the source.</td></tr><tr><td><code>glc lex main.gl</code></td><td>Show the pieces the compiler reads, such as names and numbers.</td></tr><tr><td><code>glc parse main.gl</code></td><td>Show how those pieces form a syntax tree.</td></tr></tbody></table></div>
 <h2 id="tools--native-objects">Native objects</h2>
 <p>An object file contains compiled code that still needs to be linked with other code. For example, this builds the standalone example from the Gale source folder without the usual Gale runtime:</p>
-<figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>galec build tests/standalone/hello.gl --no-runtime --no-std -o target/standalone-hello
+<figure class="code"><figcaption><span>Shell</span><button type="button" class="copy">Copy</button></figcaption><pre><code>glc build tests/standalone/hello.gl --no-runtime --no-std -o target/standalone-hello
 target/standalone-hello</code></pre></figure>
 <figure class="output"><figcaption><span>Output</span><button type="button" class="copy">Copy</button></figcaption><pre><code>Hello, Gale!</code></pre></figure>
-<p>This example calls the operating system's <code>write</code> function. It still needs system libraries. These options belong to <code>galec</code>, not <code>glc</code>:</p>
+<p>This example calls the operating system's <code>write</code> function. It still needs system libraries. These options apply to single files:</p>
 <div class="table"><table><thead><tr><th>Option</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--emit-object</code></td><td>With <code>build</code>, write a <code>.o</code> file for exported functions in the entry module. No <code>main</code> is needed. Use with <code>check</code> to check those exports.</td></tr><tr><td><code>--link-object adapter.o</code></td><td>With <code>build</code> or <code>run</code>, link a trusted <code>.o</code> file. Repeat for more objects. Don't combine with <code>--emit-object</code>.</td></tr><tr><td><code>--no-runtime</code></td><td>For an executable, supply an exported <code>main</code> returning <code>i32</code>. Don't link Gale's application runtime.</td></tr><tr><td><code>--no-std</code></td><td>Skip the implicit prelude. Requires <code>--emit-object</code> or <code>--no-runtime</code>. Explicit imports are still possible.</td></tr><tr><td><code>--emit-asm</code></td><td>With <code>--backend gust</code>, also write assembly to a <code>.s</code> file.</td></tr><tr><td><code>--emit-llvm</code></td><td>With <code>--backend llvm</code>, also write LLVM's intermediate code to a <code>.ll</code> file.</td></tr></tbody></table></div>
 <p><code>extern &quot;C&quot;</code> describes how a function is called, not which language implements it. <code>extern &quot;intrinsic&quot;</code> means the compiler handles the operation. See <a href="../interop/README.md">external calls and intrinsics</a>.</p>
 <p>For C code that works with Gale runtime values, use <a href="../interop/c/gale.h">the matching header</a> from the same compiler revision. A linked object runs with the same access to the system as your own code.</p>

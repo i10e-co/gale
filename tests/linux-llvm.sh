@@ -6,7 +6,7 @@ set -euo pipefail
 if (( $# > 1 )); then echo "usage: $0 [project-directory]" >&2; exit 2; fi
 project=
 if (( $# )); then project=$(realpath -e -- "$1/gale.toml"); fi
-unset GLC GALEC GALE_QUERY GALE_BACKEND
+unset GLC GALE_QUERY GALE_BACKEND
 cd "$(dirname "$0")/.."
 [[ $(uname -s) == Linux ]] || { echo 'Requires a Linux host' >&2; exit 1; }
 if [[ -z ${LLVM_SYS_231_PREFIX:-} ]]; then
@@ -28,9 +28,8 @@ cp runtime/*.gl runtime/gale.h "$work/src/runtime/"
 cd "$work/src"
 export CARGO_TARGET_DIR="$work/target"
 ./install.sh --prefix "$work/prefix"
-pair="$work/prefix/libexec/gale/glc.tools"
-galec="$pair/galec"
-for tool in glc galec; do cmp "$pair/$tool" "$CARGO_TARGET_DIR/release/$tool"; done
+glc="$work/prefix/libexec/gale/glc.tools/glc"
+cmp "$glc" "$CARGO_TARGET_DIR/release/glc"
 # Snapshot the single archive before workspace tests build other feature sets.
 # Cargo versions differ on whether the build hash gets its own directory.
 shopt -s globstar
@@ -42,9 +41,10 @@ cargo build --locked --release -p language-server
 # Includes objects/C ABI, CLI/project tests and every tests/run and docs example.
 cargo test --locked --workspace --release --features llvm
 
-# Cargo packages two Gale executables. A working --version and clean dynamic
+# Only the editor server is entirely Gale. A working --version and clean dynamic
 # dependencies alone won't catch a statically retained libstd panic handler.
-for tool in "$pair/glc" "$CARGO_TARGET_DIR/release/gale-lsp"; do
+tool="$CARGO_TARGET_DIR/release/gale-lsp"
+(
   nm -C "$tool" > "$work/symbols"
   grep -Eq ' [Tt] gale_entry$' "$work/symbols"
   if grep -E 'rust_eh_personality|__rust|rust_begin_unwind|std::|core::|alloc::|_Unwind_' "$work/symbols"; then
@@ -58,13 +58,13 @@ for tool in "$pair/glc" "$CARGO_TARGET_DIR/release/gale-lsp"; do
     exit 1
   fi
   echo "PASS ${tool##*/}: Gale entry point, no Rust runtime symbols"
-done
+)
 
-# The installed pair must work without any of its original build paths.
+# The installed command must work without any of its original build paths.
 mv "$CARGO_TARGET_DIR" "$work/finished-build"
 unset CARGO_TARGET_DIR
 export PATH="$work/prefix/bin:/usr/bin:/bin"
-[[ $(realpath "$(command -v glc)") == "$pair/glc" ]]
+[[ $(realpath "$(command -v glc)") == "$glc" ]]
 # Inspect the actual compiler link, including the transient embedded archive.
 # Dynamic dependencies alone would miss a statically linked Rust runtime.
 cat > "$work/trace/cc" <<'SH'
@@ -96,18 +96,18 @@ probe() {
   fi
   echo "PASS ${exe##*/}: installed compiler linked the exact bootstrap archive"
 }
-probe hello "$galec" build docs/examples/01_hello.gl --backend llvm
+probe hello "$glc" build docs/examples/01_hello.gl --backend llvm
 if grep -E 'libssl|libcrypto|libgale\.a\((http|net|terminal|pty|command)\.o\)' "$work/hello.map"; then exit 1; fi
 GALE_LEAKCHECK=1 "$work/hello" 2> "$work/leaks"
 grep -Fx 'live allocations: 0' "$work/leaks"
-probe tls "$galec" build tests/http_tls.gl --backend llvm
+probe tls "$glc" build tests/http_tls.gl --backend llvm
 grep -F 'libssl.so' "$work/tls.dynamic"
 python3 tests/http_tls.py "$work/tls"
-probe secure "$galec" build tests/http_stream_secure.gl --backend llvm
+probe secure "$glc" build tests/http_stream_secure.gl --backend llvm
 python3 tests/http_stream_secure.py "$work/secure"
-python3 tests/rpc.py "$galec" --backend llvm
-python3 tests/dev.py "$pair/glc" --backend llvm
-python3 tests/pty.py "$pair/glc" --backend llvm
+python3 tests/rpc.py "$glc" --backend llvm
+python3 tests/dev.py "$glc" --backend llvm
+python3 tests/pty.py "$glc" --backend llvm
 
 # Expect one report per test program plus one from the installed glc process.
 suite() {
@@ -121,7 +121,7 @@ suite() {
   fi
 }
 # Use the installed name via PATH, not an absolute argv[0]. A project file
-# named glc must not redirect sibling compiler discovery into the workspace.
+# named glc must not shadow the installed command.
 suite --backend llvm --manifest-path tools/glc/gale.toml
 suite --backend llvm --manifest-path tools/lsp/gale.toml
 glc run --manifest-path tools/glc/gale.toml integration
@@ -132,7 +132,7 @@ if [[ -n $project ]]; then
   suite --release --manifest-path "$project"
   glc run --manifest-path "$project" integration
 fi
-"$galec" run docs/examples/01_hello.gl
+"$glc" run docs/examples/01_hello.gl
 cd "$work"
 glc init demo
 cd demo

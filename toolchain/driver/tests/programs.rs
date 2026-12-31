@@ -24,7 +24,7 @@ fn programs(dir: &str) -> Vec<PathBuf> {
 
 fn run(path: &Path, dir: &Path, backend: &str) -> (i32, String, String) {
     let exe = dir.join(path.file_stem().unwrap());
-    let build = Command::new(env!("CARGO_BIN_EXE_galec"))
+    let build = Command::new(env!("CARGO_BIN_EXE_glc"))
         .arg("build")
         .arg(path)
         .args(["--backend", backend])

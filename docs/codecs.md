@@ -28,7 +28,7 @@ export function main(): void throws JsonError {
 }
 ```
 
-Run with `galec run main.gl`. `stringify(value)` infers the type from its
+Run with `glc run main.gl`. `stringify(value)` infers the type from its
 argument. An explicit `stringify<Order<Line>>(...)` can also give an object
 literal its type. `decode<T>(text)` throws `JsonError` for invalid JSON or a
 shape mismatch. Syntax errors include the original byte offset. Validation

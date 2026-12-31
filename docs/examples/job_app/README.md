@@ -7,13 +7,13 @@ may approve each action and what happens when a tab goes away.
 
 ## Run and test
 
-From this directory, with a current `galec` on `PATH` (no installs):
+From this directory, with a current `glc` on `PATH` (no installs):
 
 ```sh
-galec run test.gl                        # state machine and concurrent workers
-galec run rpc_test.gl                    # real dispatch + SSE, no socket required
-galec run client.gl > client.ts          # regenerate after contract changes
-ALICE_TOKEN=demo-alice BOB_TOKEN=demo-bob galec run main.gl
+glc run test.gl                        # state machine and concurrent workers
+glc run rpc_test.gl                    # real dispatch + SSE, no socket required
+glc run client.gl > client.ts          # regenerate after contract changes
+ALICE_TOKEN=demo-alice BOB_TOKEN=demo-bob glc run main.gl
 ```
 
 The loopback server requires distinct nonempty tokens. Use only throwaway
@@ -128,7 +128,7 @@ For production point `glc embed` at the compiled **public** directory containing
 
 ```sh
 glc embed /path/to/dist site.gl
-galec build web.gl --release -o reports
+glc build web.gl --release -o reports
 ALICE_TOKEN=demo-alice BOB_TOKEN=demo-bob ./reports
 ```
 

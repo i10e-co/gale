@@ -92,7 +92,7 @@ export function greet(name: string): string { return phrase(name) }
     fs::write(dir.join("lib-b/src/lib.gl"), "export function phrase(s: string): string { return s + s }\n").unwrap();
     glc(&app.join("src"), &["check"], 0);
     assert_eq!(check::normalize(Path::new("../../demo/src/./main.gl")), "../../demo/src/main.gl");
-    let compiler = Command::new(env!("CARGO_BIN_EXE_galec"))
+    let compiler = Command::new(env!("CARGO_BIN_EXE_glc"))
         .current_dir(dir.join("lib-a/src"))
         .args(["check", "../../demo/src/main.gl"])
         .output()

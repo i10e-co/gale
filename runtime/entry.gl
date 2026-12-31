@@ -1,0 +1,9 @@
+// Keep main in its own archive member. Hosts with an existing main (glc)
+// call gale_start directly and never pull in this object.
+extern "C" {
+  function gale_start(argc: i32, argv: int): i32
+}
+
+export function main(argc: i32, argv: int): i32 {
+  unsafe { return gale_start(argc, argv) }
+}

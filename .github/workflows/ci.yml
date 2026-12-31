@@ -66,6 +66,6 @@ jobs:
       - name: Verify RPC and PTYs on Apple silicon
         if: matrix.check == 'style'
         run: |
-          python3 tests/rpc.py target/release/galec --backend native
+          python3 tests/rpc.py target/release/glc --backend native
           python3 tests/dev.py target/release/glc --backend native
           python3 tests/pty.py target/release/glc --backend native

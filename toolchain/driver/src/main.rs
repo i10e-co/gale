@@ -2,7 +2,9 @@ mod codecs;
 mod dev;
 
 use std::env;
+use std::ffi::{CStr, CString, c_char};
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -10,10 +12,9 @@ use check::Program;
 use syntax::{Diagnostic, lex, parse};
 
 const USAGE: &str = "\
-usage: galec <command> <file.gl> [options]
+usage: glc <command> <file.gl> [options]
 
 commands:
-  dev     watch a project root and hot-replace compatible code (use glc dev)
   run     build and run the program. Use `--` only to pass a compiler option as an argument
   build   build an executable or object next to the source file, or at `-o <path>`
   check   report errors without building
@@ -47,8 +48,7 @@ struct Options {
     program_args: Vec<String>,
 }
 
-fn parse_args() -> Result<Options, String> {
-    let mut args = env::args().skip(1);
+fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
     let command = args.next().ok_or("")?;
     let mut opts = Options {
         command,
@@ -126,25 +126,76 @@ fn parse_args() -> Result<Options, String> {
     Ok(opts)
 }
 
+unsafe extern "C" {
+    fn gale_start(argc: i32, argv: *const *const c_char) -> i32;
+}
+
+// Only the first positional argument can select file mode. Task arguments,
+// manifest paths and application arguments must stay with the project CLI.
+fn file_command(mut args: impl Iterator<Item = String>) -> bool {
+    match args.next().as_deref() {
+        Some("lex" | "parse" | "codecs") => return true,
+        Some("build" | "run" | "check") => (),
+        _ => return false,
+    }
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--manifest-path" | "--" => return false,
+            "--backend" | "--link-object" | "-o" => {
+                args.next();
+            }
+            _ if !arg.starts_with('-') => return arg.ends_with(".gl"),
+            _ => (),
+        }
+    }
+    false
+}
+
 fn main() -> ExitCode {
     if env::args_os().nth(1).is_some_and(|a| a == "__dev_host") {
         return dev::host();
     }
-    let opts = match parse_args() {
+    if env::args_os().skip(1).eq(["help", "file"]) {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    if file_command(env::args().skip(1)) {
+        return dispatch(env::args().skip(1), false).into();
+    }
+    let words: Vec<_> = env::args_os().map(|s| CString::new(s.as_bytes()).unwrap()).collect();
+    let mut argv: Vec<_> = words.iter().map(|s| s.as_ptr()).collect();
+    argv.push(std::ptr::null());
+    // Both the strings and pointer array live until the Gale runtime returns.
+    unsafe { (gale_start(words.len() as i32, argv.as_ptr()) as u8).into() }
+}
+
+// Called synchronously by tools/glc/src/build.gl with argc terminated strings.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn glc_compile(argc: i32, argv: *const *const c_char) -> i32 {
+    std::panic::catch_unwind(|| {
+        let words = unsafe { std::slice::from_raw_parts(argv, argc as usize) };
+        let args = words.iter().map(|&word| unsafe { CStr::from_ptr(word) }.to_string_lossy().into_owned());
+        i32::from(dispatch(args, true))
+    })
+    .unwrap_or(1)
+}
+
+fn dispatch(args: impl Iterator<Item = String>, quiet: bool) -> u8 {
+    let opts = match parse_args(args) {
         Ok(o) => o,
         Err(msg) => {
             if !msg.is_empty() {
                 eprintln!("error: {msg}\n");
             }
             eprintln!("{USAGE}");
-            return ExitCode::from(2);
+            return 2;
         }
     };
     let path = opts.path.as_str();
     match opts.command.as_str() {
         "dev" if opts.release || opts.output.is_some() || opts.emit_asm || opts.emit_llvm => {
             eprintln!("error: dev supports only --backend and -- ARGS");
-            ExitCode::FAILURE
+            1
         }
         "dev" => dev::run(opts),
         "codecs" => {
@@ -155,17 +206,17 @@ fn main() -> ExitCode {
             match codecs::generate(Path::new(path), &prog.files[0].module) {
                 Ok(bindings) => {
                     print!("{bindings}");
-                    ExitCode::SUCCESS
+                    0
                 }
                 Err(message) => {
                     eprintln!("error: {path}: {message}");
-                    ExitCode::FAILURE
+                    1
                 }
             }
         }
         "check" => {
             let prog = check(&opts);
-            if prog.diagnostics.is_empty() {
+            if !quiet && prog.diagnostics.is_empty() {
                 println!("ok: {path}");
             }
             report_program(&prog)
@@ -179,7 +230,7 @@ fn main() -> ExitCode {
                 eprintln!(
                     "error: {path} has no `main` function\n  = help: add `export function main(): void {{ ... }}`"
                 );
-                return ExitCode::FAILURE;
+                return 1;
             }
             let exe = opts.output.clone().unwrap_or_else(|| {
                 if opts.emit_object {
@@ -190,11 +241,11 @@ fn main() -> ExitCode {
             });
             if let Err(e) = validate_output(&opts, &prog, &exe) {
                 eprintln!("error: {e}");
-                return ExitCode::FAILURE;
+                return 1;
             }
-            let result = galec::compile(
+            let result = glc::compile(
                 &prog,
-                galec::Build {
+                glc::Build {
                     output: exe.clone(),
                     objects: opts.objects,
                     release: opts.release,
@@ -207,21 +258,23 @@ fn main() -> ExitCode {
             );
             if let Err(e) = result {
                 eprintln!("error: {e}");
-                return ExitCode::FAILURE;
+                return 1;
             }
             if opts.command == "build" {
-                println!("built {}", exe.display());
-                return ExitCode::SUCCESS;
+                if !quiet {
+                    println!("built {}", exe.display());
+                }
+                return 0;
             }
             let status = Command::new(&exe).args(&opts.program_args).status();
             match status {
                 Ok(s) => match s.code() {
-                    Some(c) => ExitCode::from(c.clamp(0, 255) as u8),
-                    None => ExitCode::FAILURE,
+                    Some(c) => c.clamp(0, 255) as u8,
+                    None => 1,
                 },
                 Err(e) => {
                     eprintln!("error: cannot run {}: {e}", exe.display());
-                    ExitCode::FAILURE
+                    1
                 }
             }
         }
@@ -230,7 +283,7 @@ fn main() -> ExitCode {
                 Ok(src) => src,
                 Err(e) => {
                     eprintln!("error: cannot read {path}: {e}");
-                    return ExitCode::from(2);
+                    return 2;
                 }
             };
             if opts.command == "parse" {
@@ -250,7 +303,7 @@ fn main() -> ExitCode {
         }
         other => {
             eprintln!("unknown command `{other}`\n\n{USAGE}");
-            ExitCode::from(2)
+            2
         }
     }
 }
@@ -310,7 +363,7 @@ fn default_output(path: &str, temporary: bool) -> PathBuf {
     }
 }
 
-fn report_program(prog: &Program) -> ExitCode {
+fn report_program(prog: &Program) -> u8 {
     for d in &prog.diagnostics {
         let file = &prog.files[d.file];
         eprintln!("{}\n", d.diag.render(&file.path, &file.src));
@@ -318,23 +371,23 @@ fn report_program(prog: &Program) -> ExitCode {
     summary(prog.diagnostics.len())
 }
 
-fn report(diags: &[Diagnostic], path: &str, src: &str) -> ExitCode {
+fn report(diags: &[Diagnostic], path: &str, src: &str) -> u8 {
     for d in diags {
         eprintln!("{}\n", d.render(path, src));
     }
     summary(diags.len())
 }
 
-fn summary(n: usize) -> ExitCode {
+fn summary(n: usize) -> u8 {
     match n {
-        0 => ExitCode::SUCCESS,
+        0 => 0,
         1 => {
             eprintln!("1 error");
-            ExitCode::FAILURE
+            1
         }
         n => {
             eprintln!("{n} errors");
-            ExitCode::FAILURE
+            1
         }
     }
 }

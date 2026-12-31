@@ -42,7 +42,7 @@ the child or driver is blocked flushing it.
 ## Four runnable examples
 
 Run from this checkout with a matching compiler, e.g.
-`target/debug/galec run docs/examples/pty_program.gl --backend native` on
+`target/debug/glc run docs/examples/pty_program.gl --backend native` on
 Apple silicon, or use `--backend llvm` with an LLVM-enabled build. In an
 application copy an example into the package entry and run `glc run`.
 
@@ -265,7 +265,7 @@ fixtures. No claim of a local Intel macOS run either.
 ## Downstream integration guide
 
 1. Rebuild the **matching** compiler and project tool from this checkout. Use
-   `cargo build --locked --offline -p galec --bins` with LLVM 23.1. Use the
+   `cargo build --locked --offline -p glc --bins` with LLVM 23.1. Use the
    resulting absolute `target/debug/glc` from the application directory. Old
    installed binaries do not gain a module by copying its `.gl` file. No FFI,
    `--link-object`, extra package or helper is needed in the application.
@@ -327,8 +327,8 @@ avoid base64 and POST/SSE ordering overhead; it is not part of this module.
 ## Verification
 
 ```sh
-GALE_LEAKCHECK=1 target/debug/galec run tests/run/pty.gl --backend native
-GALE_LEAKCHECK=1 target/debug/galec run tests/run/pty_tasks.gl --backend native
+GALE_LEAKCHECK=1 target/debug/glc run tests/run/pty.gl --backend native
+GALE_LEAKCHECK=1 target/debug/glc run tests/run/pty_tasks.gl --backend native
 python3 tests/pty.py target/debug/glc --backend native
 # The test runner calls Gust by its internal name, native. Repeat with --backend llvm.
 ```

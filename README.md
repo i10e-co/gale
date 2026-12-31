@@ -16,10 +16,10 @@ export function main(): void {
 
 ## Install Gale
 
-Once a [release](https://github.com/i10e-co/gale/releases) is available, install the latest toolchain with:
+Install the latest [release](https://github.com/i10e-co/gale/releases) with:
 
 ```sh
-curl -fsSL https://github.com/i10e-co/gale/releases/latest/download/install.sh | bash
+curl -fsSL https://gale.i10e.co/install.sh | sh
 ```
 
 If you saved the release's `install.sh`, run this from your downloads folder instead. It also works offline if you keep the release archives next to the script.
@@ -74,7 +74,7 @@ Local packages are supported. There is no registry, remote dependency resolver, 
 
 Standard source builds need stable Rust and LLVM 23.1 development files. On macOS install the Xcode command line tools and `brew install llvm@23`, then `export LLVM_SYS_231_PREFIX="$(brew --prefix llvm@23)"`. On Linux see the prerequisites below. Prebuilt releases include their own LLVM.
 
-The `install.sh` in a **source checkout** is for compiler contributors. It builds the tools locally without changing your shell settings. Run `./install.sh` for a release build, or `./install.sh --dev` for a link to `target/debug/glc`. Rebuild both executables with `cargo build --locked -p galec --bins` in the Gale checkout; the next invocation anywhere uses that build. Rerun `./install.sh` to switch back to a standalone release, or use `--dev --name glc-dev` to keep both. A development link requires the checkout and its debug build to stay in place.
+The `install.sh` in a **source checkout** is for compiler contributors. It builds the tools locally without changing your shell settings. Run `./install.sh` for a release build, or `./install.sh --dev` for a link to `target/debug/glc`. Rebuild the executable with `cargo build --locked -p glc --bins` in the Gale checkout; the next invocation anywhere uses that build. Rerun `./install.sh` to switch back to a standalone release, or use `--dev --name glc-dev` to keep both. A development link requires the checkout and its debug build to stay in place.
 
 ```sh
 cd /path/to/gale
@@ -86,16 +86,16 @@ glc run -- --help
 
 ### Build and run
 
-Gust requires Apple silicon and macOS developer tools (`as`, `ar`, `ld`, `xcrun` and the SDK). `galec` embeds the Gale standard modules and a matching archive compiled from `runtime/*.gl`. `glc` is itself a Gale program. The installer keeps the pair together under `libexec/gale/NAME.tools/`; using it requires neither Rust nor Cargo. Applications use system libraries, not a freestanding target. HTTP uses platform TLS on macOS or OpenSSL (`libssl` and `libcrypto`) on Linux. See the [compiler architecture](toolchain/).
+Gust requires Apple silicon and macOS developer tools (`as`, `ar`, `ld`, `xcrun` and the SDK). `glc` embeds the Gale standard modules and a matching archive compiled from `runtime/*.gl`. The Gale project manager and Rust driver share one executable. The source installer places it under `libexec/gale/NAME.tools/`; using it requires neither Rust nor Cargo. Applications use system libraries, not a freestanding target. HTTP uses platform TLS on macOS or OpenSSL (`libssl` and `libcrypto`) on Linux. See the [compiler architecture](toolchain/).
 
 ```sh
-cargo build --locked --release -p galec
+cargo build --locked --release -p glc
 export PATH="$PWD/target/release:$PATH"
 glc --version
 cargo test --locked --workspace
 ```
 
-Alternatively `cargo install --locked --path toolchain/galec` installs both commands. For a Gust-only build without LLVM on Apple silicon macOS, use `./install.sh --gust-only` or add `--no-default-features` to the Cargo commands above. In that build Gust is the default. The C interop test needs `cc`.
+Alternatively `cargo install --locked --path toolchain/glc` installs `glc`. For a Gust-only build without LLVM on Apple silicon macOS, use `./install.sh --gust-only` or add `--no-default-features` to the Cargo commands above. In that build Gust is the default. The C interop test needs `cc`.
 
 **Linux:** Install stable Rust, LLVM 23.1 development files, GNU `cc` and binutils, and OpenSSL development files for HTTP. Run `./install.sh` as above. It looks for `llvm-config-23` or `llvm-config` unless `LLVM_SYS_231_PREFIX` is set. For direct Cargo builds, including editor packaging, export `LLVM_SYS_231_PREFIX=$(llvm-config-23 --prefix)`. The installed pair needs the shared LLVM library and system link tools, not Cargo or a Rust installation.
 
@@ -103,7 +103,7 @@ Alternatively `cargo install --locked --path toolchain/galec` installs both comm
 
 ## Projects with glc
 
-**Migrating from Glrs:** Keep your `.gl` files. Rename `gs.toml` to `gale.toml` in each package and replace `.gs/` with `.gale/` in build paths and `.gitignore`. In scripts, use `glc` instead of `gs`, `galec` instead of `glrsc`, and `GLC`, `GALEC` and `GALE_*` for environment variables. Rebuild C adapters against `interop/c/gale.h` using the `gale_` symbols.
+**Migrating from Glrs:** Keep your `.gl` files. Rename `gs.toml` to `gale.toml` in each package and replace `.gs/` with `.gale/` in build paths and `.gitignore`. In scripts, use `glc` instead of `gs` or `glrsc`, and `GLC` and `GALE_*` for environment variables. Rebuild C adapters against `interop/c/gale.h` using the `gale_` symbols.
 
 ```sh
 glc init hello
@@ -142,25 +142,26 @@ Create the sibling library with `glc init ../words --lib`. To use it in `hello`,
 - `glc fmt [--check] [FILE.gl ...]` formats project sources or selected files. `--check` reports differences without writing. `glc doc` generates `.gale/doc/index.html` for exported declarations.
 - `glc bench [--iterations N]` builds `benches/*.gl` in release mode and times five runs by default. `glc install [--prefix DIR]` installs a release executable under `DIR/bin` (default `~/.local/bin`) without overwriting an existing command.
 
-`tools/glc` and `tools/lsp` are ordinary Gale projects. Try `glc test --manifest-path tools/glc/gale.toml` and `glc run --manifest-path tools/glc/gale.toml integration`. A manually built `glc` uses an adjacent `galec` or, if absent, an absolute `GALEC` path. `gale-lsp` uses `gale-query` for compiler analysis; keep the pair together or point `GALE_QUERY` at that executable.
+Cargo links the Gale project manager in `tools/glc` with the Rust driver through a C ABI. Try `glc test --manifest-path tools/glc/gale.toml` and `glc run --manifest-path tools/glc/gale.toml integration`. `gale-lsp` uses `gale-query` for compiler analysis; keep the pair together or point `GALE_QUERY` at that executable.
 
-## Single files with galec
+## Single files with glc
 
 To run a program:
 
 ```sh
-cargo run --bin galec -- run docs/examples/01_hello.gl
+glc run docs/examples/01_hello.gl
+glc help file
 ```
 
-After `cargo build`, the executable is `target/debug/galec`. It has these commands:
+After `cargo build`, the executable is `target/debug/glc`. It has these commands:
 
 | Command | What it does |
 |---|---|
-| `galec run <file> [args]` | Builds the program in a temporary folder and runs it |
-| `galec build <file> [-o out]` | Builds an executable next to the source file |
-| `galec check <file>` | Prints `ok`, or the errors with source locations |
-| `galec parse <file>` | Prints the syntax tree |
-| `galec lex <file>` | Prints the tokens |
+| `glc run <file> [args]` | Builds the program in a temporary folder and runs it |
+| `glc build <file> [-o out]` | Builds an executable next to the source file |
+| `glc check <file>` | Prints `ok`, or the errors with source locations |
+| `glc parse <file>` | Prints the syntax tree |
+| `glc lex <file>` | Prints the tokens |
 
 `build` and `run` take these options:
 
@@ -175,11 +176,11 @@ After `cargo build`, the executable is `target/debug/galec`. It has these comman
 | `--emit-asm` | With `gust`: keeps the assembly in a `.s` file |
 | `--emit-llvm` | With `llvm`: keeps the LLVM IR in a `.ll` file |
 
-Use `cc -O2 -I interop/c -c adapter.c -o adapter.o` and `galec build app.gl --link-object adapter.o` for explicit C interop. Use the `interop/c/gale.h` from the same compiler revision. Only pass trusted objects; they run with the same privileges as your program. `std/json` is portable Gale. Only HTTP needs platform TLS. For a runtime-independent program, try `galec build tests/standalone/hello.gl --no-runtime --no-std -o hello`.
+Use `cc -O2 -I interop/c -c adapter.c -o adapter.o` and `glc build app.gl --link-object adapter.o` for explicit C interop. Use the `interop/c/gale.h` from the same compiler revision. Only pass trusted objects; they run with the same privileges as your program. `std/json` is portable Gale. Only HTTP needs platform TLS. For a runtime-independent program, try `glc build tests/standalone/hello.gl --no-runtime --no-std -o hello`.
 
 For a guide to `extern "C"`, `extern "intrinsic"` and native data layouts, see [Interoperability](interop/).
 
-A program starts at `export function main(): void` in the file that you give to `galec`. Other files join through `import { name } from "./other"`.
+A program starts at `export function main(): void` in the file that you give to `glc`. Other files join through `import { name } from "./other"`.
 
 ## Editor support (VS Code)
 
@@ -258,7 +259,7 @@ toolchain/            the Rust crates
   check/              syntax tree to typed program: names, imports, types, safety rules
   native/             Gust: Gale’s optimizer and ARM64 code generator
   llvm/               typed program to executable, through LLVM
-  galec/              compiler CLI and host runtime bootstrap
+  driver/              compiler CLI and host runtime bootstrap
   language-server/    compiler queries for incomplete programs, packaging for gale-lsp
 editors/
   tree-sitter/        the Tree-sitter grammar that Zed uses

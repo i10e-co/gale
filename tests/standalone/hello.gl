@@ -1,4 +1,4 @@
-// Build with galec build hello.gl --no-runtime --no-std
+// Build with glc build hello.gl --no-runtime --no-std
 import { bytesAddress } from "std/memory"
 
 extern "C" {

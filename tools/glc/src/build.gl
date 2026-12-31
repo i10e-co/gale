@@ -7,13 +7,29 @@ import { Project, glFile } from "./project"
 import { canonical, discard, ensureDir, execute, exists, publish, symlink, tempDir } from "./os"
 import { declaresMain } from "./source"
 
-export type Compiler = { path: string, backend: string, release: bool }
+export type Compiler = { backend: string, release: bool }
 
-// The only compiler interface is the normal, single-file galec CLI. It
-// neither discovers tests nor decides where artifacts should be published.
+extern "C" {
+  function glc_compile(argc: i32, argv: **u8): i32
+}
+
+// The Rust driver borrows these strings only for the duration of the call.
+export function driver(argv: string[]): int throws string {
+  let words: string[] = []
+  for (const arg of argv) {
+    if (arg.includes("\0")) throw "NUL in argument"
+    words.push(arg + "\0")
+  }
+  unsafe {
+    let pointers: (*u8)[] = []
+    for (const word of words) pointers.push(word.ptr())
+    return int(glc_compile(i32(words.length), pointers.ptr()))
+  }
+}
+
 function compile(cc: Compiler, path: string, output: string): void throws string {
   const action = output == "" ? "check" : "build"
-  let argv = [cc.path, action, path]
+  let argv = [action, path]
   if (cc.backend != "") {
     argv.push("--backend")
     argv.push(cc.backend)
@@ -23,7 +39,7 @@ function compile(cc: Compiler, path: string, output: string): void throws string
     argv.push(output)
     if (cc.release) argv.push("--release")
   }
-  const status = try execute(argv, "", false, true)
+  const status = try driver(argv)
   if (status != 0) throw action + " failed: " + path
 }
 
@@ -59,13 +75,13 @@ function programs(dir: string): string[] throws string {
 function measure(cc: Compiler, root: string, path: string, dir: string, iterations: int): int throws string {
   const exe = join(dir, "test")
   try compile(cc, path, exe)
-  const status = try execute([exe], root, false, false)
+  const status = try execute([exe], root, false)
   if (status != 0) return -1
   if (iterations == 0) return 0
   let samples: int[] = []
   for (let i = 0; i < iterations; i++) {
     const start = nanos()
-    const result = try execute([exe], root, false, false)
+    const result = try execute([exe], root, false)
     if (result != 0) return -1
     samples.push(nanos() - start)
   }
@@ -150,6 +166,6 @@ export function build(cc: Compiler, project: Project, cmd: string, output: strin
   const ok = publish(exe, path, cmd != "install")
   discard(dir)
   if (!ok) throw path + ": cannot publish executable"
-  if (cmd == "run") try execute([path].concat(forwarded), "", true, false)
+  if (cmd == "run") try execute([path].concat(forwarded), "", true)
   else print((cmd == "install" ? "Installed " : "Built ") + project.name + " " + project.version + " → " + path)
 }

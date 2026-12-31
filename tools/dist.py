@@ -80,7 +80,7 @@ def build(directory):
     host = re.search(r"^host: (\S+)", output("rustc", "-vV"), re.M)[1]
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target/portable")).resolve()
     # Only the Cargo build scripts need the builder's loader path. The final
-    # galec finds the shipped library relative to its own executable.
+    # glc finds the shipped library relative to its own executable.
     env = os.environ.copy()
     loader = "DYLD_FALLBACK_LIBRARY_PATH" if system == "macos" else "LD_LIBRARY_PATH"
     env[loader] = str(rust / "lib")
@@ -91,12 +91,12 @@ def build(directory):
             "--locked",
             "--release",
             "-p",
-            "galec",
+            "glc",
             "-p",
             "language-server",
             "--bins",
             "--features",
-            "galec/portable,language-server/llvm",
+            "glc/portable,language-server/llvm",
             "--target-dir",
             target,
         ],
@@ -112,8 +112,7 @@ def build(directory):
         linker = lib / "rustlib/host/bin/rust-lld"
         linker.parent.mkdir(parents=True)
         shutil.copy(rust / f"lib/rustlib/{host}/bin/rust-lld", linker)
-        for tool in ("glc", "galec"):
-            shutil.copy(target / "release" / tool, kit / tool)
+        shutil.copy(target / "release/glc", kit / "glc")
         shutil.copy(ROOT / "LICENSE", kit)
         notices = kit / "licenses"
         doc = rust / "share/doc/rust"

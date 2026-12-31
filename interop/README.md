@@ -18,7 +18,7 @@ Use [c/gale.h](c/gale.h) from the same compiler revision when an adapter handles
 
 ```sh
 cc -O2 -I interop/c -c adapter.c -o adapter.o
-galec build app.gl --link-object adapter.o
+glc build app.gl --link-object adapter.o
 ```
 
-The [interop tests](../toolchain/galec/tests/objects.rs) include a complete adapter. The [generated Tree-sitter C parser](../editors/tree-sitter/src/parser.c) is unrelated: editors use it for syntax highlighting. The [compiler parser](../toolchain/syntax/src/parser.rs) is written in Rust.
+The [interop tests](../toolchain/driver/tests/objects.rs) include a complete adapter. The [generated Tree-sitter C parser](../editors/tree-sitter/src/parser.c) is unrelated: editors use it for syntax highlighting. The [compiler parser](../toolchain/syntax/src/parser.rs) is written in Rust.

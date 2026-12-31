@@ -116,7 +116,7 @@ def style():
         "--locked",
         "--release",
         "-p",
-        "galec",
+        "glc",
         "--bins",
         "--features",
         "llvm",

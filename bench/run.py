@@ -27,6 +27,8 @@ BUILD_LIMIT = 0.10
 def compiler(root, backends):
     # The first Gale changeset still has a pre-rename parent.
     name = "galec" if (root / "toolchain/galec").is_dir() else "glrsc"
+    if (root / "toolchain/driver").is_dir():
+        name = "glc"
     features = ["--features", "llvm"] if "llvm" in backends else ["--no-default-features"]
     target = root / "target"
     subprocess.run(

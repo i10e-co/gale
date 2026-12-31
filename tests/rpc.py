@@ -1,4 +1,4 @@
-"""From the repo root: python3 tests/rpc.py target/debug/galec. No installs."""
+"""From the repo root: python3 tests/rpc.py target/debug/glc. No installs."""
 
 import argparse
 import concurrent.futures
@@ -170,8 +170,7 @@ def main():
                 public = root / "dist"
                 public.mkdir()
                 (public / "index.html").write_text("<h1>Reports</h1>")
-                glc = compiler.with_name("glc")
-                subprocess.run([glc, "embed", public, root / "site.gl"], check=True)
+                subprocess.run([compiler, "embed", public, root / "site.gl"], check=True)
                 source = root / "web.gl"
             app = root / "app"
             subprocess.run([compiler, "build", source, *flags, "-o", app], check=True)

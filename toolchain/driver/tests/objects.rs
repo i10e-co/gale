@@ -7,11 +7,11 @@ fn default_backend_emits_its_own_sidecar() {
     let dir = tmp.path();
     fs::write(dir.join("main.gl"), "export function main(): void {}").unwrap();
     let (flag, file) = if cfg!(feature = "llvm") { ("--emit-llvm", "app.ll") } else { ("--emit-asm", "app.s") };
-    success(galec(dir, &["build", "main.gl", "-o", "app", flag]));
+    success(glc(dir, &["build", "main.gl", "-o", "app", flag]));
     assert!(dir.join(file).is_file());
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     for name in ["gust", "native"] {
-        success(galec(dir, &["build", "main.gl", "--backend", name, "--emit-asm", "-o", name]));
+        success(glc(dir, &["build", "main.gl", "--backend", name, "--emit-asm", "-o", name]));
         assert!(dir.join(name).with_extension("s").is_file());
     }
 }
@@ -20,8 +20,7 @@ fn default_backend_emits_its_own_sidecar() {
 #[test]
 fn disabled_llvm_options_explain_how_to_rebuild() {
     for flags in [&["--backend", "llvm"][..], &["--emit-llvm"]] {
-        let result =
-            Command::new(env!("CARGO_BIN_EXE_galec")).args(["build", "unused.gl"]).args(flags).output().unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_glc")).args(["build", "unused.gl"]).args(flags).output().unwrap();
         assert_eq!(result.status.code(), Some(2));
         assert!(String::from_utf8_lossy(&result.stderr).contains("--features llvm"));
     }
@@ -62,7 +61,7 @@ export function main(): void {
         .status()
         .unwrap();
     assert!(cc.success());
-    let compiler = env!("CARGO_BIN_EXE_galec");
+    let compiler = env!("CARGO_BIN_EXE_glc");
     let object = dir.join("copy object.o");
     let original = fs::read(&object).unwrap();
     let collision = Command::new(compiler)
@@ -96,8 +95,8 @@ fn backends() -> impl Iterator<Item = &'static str> {
     .filter(|b| *b != "native" || cfg!(all(target_os = "macos", target_arch = "aarch64")))
 }
 
-fn galec(dir: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_galec")).current_dir(dir).args(args).output().unwrap()
+fn glc(dir: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_glc")).current_dir(dir).args(args).output().unwrap()
 }
 
 fn success(result: std::process::Output) -> String {
@@ -120,7 +119,7 @@ fn standalone_entry_and_abi_diagnostics() {
         r#"export extern "C" { function main(): i32 }"#,
     ] {
         fs::write(dir.join("m.gl"), source).unwrap();
-        let result = galec(dir, &["check", "m.gl", "--no-runtime", "--no-std"]);
+        let result = glc(dir, &["check", "m.gl", "--no-runtime", "--no-std"]);
         let err = String::from_utf8_lossy(&result.stderr);
         assert_eq!(result.status.code(), Some(1), "{source}: {err}");
         assert!(err.contains("export function main(): i32"), "{source}: {err}");
@@ -134,17 +133,17 @@ fn standalone_entry_and_abi_diagnostics() {
         ("export function bad(): void { assert(true) }", "assert"),
     ] {
         fs::write(dir.join("m.gl"), source).unwrap();
-        let result = galec(dir, &["check", "m.gl", "--emit-object", "--no-std"]);
+        let result = glc(dir, &["check", "m.gl", "--emit-object", "--no-std"]);
         let err = String::from_utf8_lossy(&result.stderr);
         assert_eq!(result.status.code(), Some(1), "{source}: {err}");
         assert!(err.contains(want), "{source}: {err}");
     }
-    success(galec(dir, &["check", "m.gl", "--emit-object"])); // prelude enabled
+    success(glc(dir, &["check", "m.gl", "--emit-object"])); // prelude enabled
     let source = "export function main(): i32 { return 0 }";
     fs::write(dir.join("m.gl"), source).unwrap();
-    let result = galec(dir, &["check", "m.gl"]);
+    let result = glc(dir, &["check", "m.gl"]);
     assert!(String::from_utf8_lossy(&result.stderr).contains("`main` must return `void`"));
-    let result = galec(dir, &["check", "missing.gl", "--emit-object", "--no-std"]);
+    let result = glc(dir, &["check", "missing.gl", "--emit-object", "--no-std"]);
     assert_eq!(result.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&result.stderr).contains("cannot read the file `missing.gl`"));
     for args in [
@@ -153,7 +152,7 @@ fn standalone_entry_and_abi_diagnostics() {
         &["build", "m.gl", "--emit-object", "-o", "m.gl"],
         &["build", "m.gl", "--emit-object", "-o", "m.s", "--backend", "gust", "--emit-asm"],
     ] {
-        assert!(!galec(dir, args).status.success(), "{args:?}");
+        assert!(!glc(dir, args).status.success(), "{args:?}");
     }
     assert_eq!(fs::read_to_string(dir.join("m.gl")).unwrap(), source);
 }
@@ -172,7 +171,7 @@ fn native_sdk_queries_are_link_only_and_do_not_mask_assembler_errors() {
         fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
     };
     let build = |mode: &str, backend: &str| {
-        Command::new(env!("CARGO_BIN_EXE_galec"))
+        Command::new(env!("CARGO_BIN_EXE_glc"))
             .current_dir(dir)
             .env_remove("GALE_SANITIZE")
             .env("PATH", std::env::join_paths([dir, Path::new("/usr/bin"), Path::new("/bin")]).unwrap())
@@ -209,7 +208,7 @@ fn standalone_hello_has_no_runtime_imports() {
     assert!(!prog.has_errors(), "{:?}", prog.diagnostics);
     assert_eq!(prog.files.len(), 2);
     assert_eq!(prog.files[1].path, "std/memory");
-    success(galec(dir, &["check", "hello.gl", "--no-std", "--no-runtime"]));
+    success(glc(dir, &["check", "hello.gl", "--no-std", "--no-runtime"]));
     for backend in backends() {
         let object = dir.join("hello.o");
         match backend {
@@ -221,7 +220,7 @@ fn standalone_hello_has_no_runtime_imports() {
         let nm = success(Command::new("nm").arg("-g").arg(&object).output().unwrap());
         assert!(nm.contains("main") && nm.contains("write") && !nm.contains("gale_"), "{nm}");
         let original = fs::read(&object).unwrap();
-        success(galec(dir, &["build", "hello.gl", "--no-runtime", "--no-std", "--backend", backend, "-o", "hello"]));
+        success(glc(dir, &["build", "hello.gl", "--no-runtime", "--no-std", "--backend", backend, "-o", "hello"]));
         assert_eq!(fs::read(&object).unwrap(), original);
         let output = Command::new(dir.join("hello")).env("GALE_LEAKCHECK", "1").output().unwrap();
         assert!(output.stderr.is_empty());
@@ -253,7 +252,19 @@ fn runtime_archives_match_just_the_freshly_compiled_gale_objects() {
         let platform = if cfg!(target_os = "macos") { "darwin.o" } else { "linux.o" };
         assert_eq!(
             members,
-            [platform, "core.o", "values.o", "task.o", "fs.o", "terminal.o", "pty.o", "command.o", "net.o", "http.o"]
+            [
+                platform,
+                "entry.o",
+                "core.o",
+                "values.o",
+                "task.o",
+                "fs.o",
+                "terminal.o",
+                "pty.o",
+                "command.o",
+                "net.o",
+                "http.o"
+            ]
         );
         for name in members {
             assert!(source.join(name).with_extension("gl").is_file());
@@ -280,7 +291,7 @@ export function main(): void { if (!isInteractive()) print("pipe") }
     )
     .unwrap();
     for backend in backends() {
-        success(galec(dir, &["build", "term.gl", "--release", "--backend", backend, "-o", "term"]));
+        success(glc(dir, &["build", "term.gl", "--release", "--backend", backend, "-o", "term"]));
         let exe = dir.join("term");
         let symbols = success(Command::new("nm").arg(&exe).output().unwrap());
         for excluded in [
@@ -381,12 +392,12 @@ export function main(): i32 {
 "#,
     )
     .unwrap();
-    success(galec(dir, &["check", "lib.gl", "--emit-object", "--no-std"]));
+    success(glc(dir, &["check", "lib.gl", "--emit-object", "--no-std"]));
     for backend in backends() {
-        success(galec(dir, &["build", "lib.gl", "--emit-object", "--backend", backend, "--no-std"]));
+        success(glc(dir, &["build", "lib.gl", "--emit-object", "--backend", backend, "--no-std"]));
         let original = fs::read(dir.join("lib.o")).unwrap();
-        assert!(!galec(dir, &["build", "lib.gl", "--emit-object", "--link-object", "lib.o"]).status.success());
-        success(galec(
+        assert!(!glc(dir, &["build", "lib.gl", "--emit-object", "--link-object", "lib.o"]).status.success());
+        success(glc(
             dir,
             &["build", "use.gl", "--no-runtime", "--backend", backend, "--link-object", "lib.o", "-o", "use-lib"],
         ));
@@ -421,9 +432,9 @@ export function unused_native_export(): int { return 12 }
 "#,
     )
     .unwrap();
-    success(galec(dir, &["check", "app.gl", "--no-runtime"]));
+    success(glc(dir, &["check", "app.gl", "--no-runtime"]));
     for backend in backends() {
-        success(galec(dir, &["build", "app.gl", "--no-runtime", "--release", "--backend", backend, "-o", "app"]));
+        success(glc(dir, &["build", "app.gl", "--no-runtime", "--release", "--backend", backend, "-o", "app"]));
         let app = dir.join("app");
         let symbols = success(Command::new("nm").arg("-g").arg(&app).output().unwrap());
         assert!(symbols.contains("unused_native_export"), "{backend}: {symbols}");
@@ -442,7 +453,7 @@ fn reject_incompatible_llvm_symbol_without_crashing() {
         "export function add(a: int, b: int): int { return a+b }\nexport function gale_panic(): void {}\n",
     )
     .unwrap();
-    let result = galec(dir, &["build", "bad.gl", "--emit-object", "--backend", "llvm"]);
+    let result = glc(dir, &["build", "bad.gl", "--emit-object", "--backend", "llvm"]);
     assert_eq!(result.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&result.stderr).contains("incompatible native signatures for `gale_panic`"));
     assert!(!dir.join("bad.o").exists());

@@ -16,10 +16,10 @@ bench = false
 
 [features]
 default = ["llvm"]
-llvm = ["galec/llvm"]
+llvm = ["glc/llvm"]
 
 [build-dependencies]
-galec = { path = "../galec", default-features = false }
+glc = { path = "../driver", default-features = false }
 
 [dependencies]
 syntax = { path = "../syntax" }

@@ -11,9 +11,9 @@ procedures can share a router. This boundary matters: using the wrong return
 type is a [compile error](../tests/check/reject/rpc_output.gl), but a remote
 caller still has to pass runtime validation.
 
-From a checkout, build the matching tools first (`cargo build --locked -p galec
+From a checkout, build the matching tools first (`cargo build --locked -p glc
 --bins` on Apple silicon; see the [platform notes](../README.md) for LLVM).
-Examples below assume `glc` and `galec` from that build are on `PATH`.
+Examples below assume `glc` from that build is on `PATH`.
 
 ## Minimal server
 
@@ -36,7 +36,7 @@ export function main(): void throws NetError {
 }
 ```
 
-Save as `main.gl`. Run `HELLO_TOKEN=demo galec run main.gl`. A second terminal:
+Save as `main.gl`. Run `HELLO_TOKEN=demo glc run main.gl`. A second terminal:
 
 ```sh
 curl -H 'Authorization: Bearer demo' -H 'Content-Type: application/json' \
@@ -99,7 +99,7 @@ a field length refinement, a nested router, bearer middleware, and declared
 404/409 errors. Run these commands in `docs/examples/crud`:
 
 ```sh
-galec build main.gl -o notes
+glc build main.gl -o notes
 ./notes openapi > openapi.json
 ./notes typescript > client.ts
 NOTES_TOKEN=demo ./notes
@@ -138,7 +138,7 @@ cover limits, explicit binding, CORS, graceful drain and the HTTP/1.1 subset.
 See [the reports dashboard](examples/job_app/README.md) for concurrent jobs,
 owner isolation, approval revisions, scoped trust, reconnect, React, and
 `glc embed` single-binary distribution. [Verify a production React bundle in a browser](examples/job_app/WEB_TEST.md). [Static assets](assets.md) also work
-with ordinary non-RPC HTTP handlers. `python3 tests/rpc.py target/debug/galec`
+with ordinary non-RPC HTTP handlers. `python3 tests/rpc.py target/debug/glc`
 exercises both examples with native binaries and loopback clients. Python is
 only a test driver, not part of the executables. See [RPC verification and
 loopback benchmarks](rpc-verification.md) for both backends and local results.

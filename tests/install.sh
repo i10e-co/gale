@@ -11,7 +11,7 @@ for tool in bash curl uname getconf mktemp mkdir rm mv cp ln readlink grep tar g
     if path=$(command -v "$tool"); then ln -s "$path" "$work/bin/$tool"; fi
 done
 export HOME="$work/home with spaces" SHELL=/bin/bash
-unset PREFIX GLC GALEC GALE_BACKEND GALE_SANITIZE LD_LIBRARY_PATH DYLD_LIBRARY_PATH BASH_ENV
+unset PREFIX GLC GALE_BACKEND GALE_SANITIZE LD_LIBRARY_PATH DYLD_LIBRARY_PATH BASH_ENV
 export DEVELOPER_DIR=/no/developer/tools
 cd "$work"
 # The generated script must fail before extraction on a mismatched archive.
@@ -39,7 +39,8 @@ sed -E 's/[0-9a-f]{64}  gale-/00000000000000000000000000000000000000000000000000
     glc build --release
     [[ $(.gale/release/hello) = 'Hello, Gale!' ]]
     cmd=$(readlink "$(command -v glc)")
-    compiler=${cmd%/*}/galec
+    [[ ! -e ${cmd%/*}/galec ]]
+    [[ $(glc run src/main.gl -- Ada) = "$result" ]]
     [[ $(<"${cmd%/*}/LICENSE") = "$(<"$root/LICENSE")" ]]
     # The matching archive can travel with the saved script. This must
     # actually install, not reuse the first copy or fetch a remote archive.
@@ -52,9 +53,9 @@ sed -E 's/[0-9a-f]{64}  gale-/00000000000000000000000000000000000000000000000000
     bash "$work/offline kit/install.sh" --name gale-test --prefix "$work/new location" --no-modify-path
     [[ $("$work/new location/bin/gale-test" run -- Ada) = 'Hello, Ada!' ]]
     mv "$work/curl" "$work/bin/curl"
-    "$compiler" run "$root/tests/run/fs.gl"
-    "$compiler" run "$root/tests/run/http_loopback.gl"
-    "$compiler" run "$root/tests/standalone/hello.gl" --no-std --no-runtime
+    glc run "$root/tests/run/fs.gl"
+    glc run "$root/tests/run/http_loopback.gl"
+    glc run "$root/tests/standalone/hello.gl" --no-std --no-runtime
     bash "$dist/install.sh"
     [[ $(grep -c '^# Gale$' "$HOME/.bashrc") = 1 ]]
     [[ $(readlink "$(command -v glc)") = "$cmd" ]]

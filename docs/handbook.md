@@ -1449,31 +1449,29 @@ The backend option also works with build, run, dev, bench and install.
 
 ### Single files
 
-For most projects you only need `glc`. To work directly with one file, find the matching `galec` next to the installed `glc`. Try this from the Gale source folder:
+Pass a `.gl` file to `glc check`, `glc run` or `glc build`. No project is required. Try this from the Gale source folder:
 
 ```sh
-compiler_dir=$(dirname "$(readlink "$(command -v glc)")")
-export PATH="$compiler_dir:$PATH"
-galec check docs/examples/01_hello.gl
-galec run docs/examples/01_hello.gl
+glc check docs/examples/01_hello.gl
+glc run docs/examples/01_hello.gl
 ```
 
-Keep the compiler and the project CLI together. A separately built CLI can use an absolute compiler path supplied through `GALEC`.
+Run `glc help file` for single-file options.
 
 | Single-file command | Purpose |
 |---|---|
-| `galec check main.gl` | Check one file and its imports without building an executable. |
-| `galec run main.gl Ada` | Build a temporary executable and pass it `Ada`. |
-| `galec build main.gl --release -o demo` | Build an optimized executable called `demo`. Without `-o`, the executable goes next to the source. |
-| `galec lex main.gl` | Show the pieces the compiler reads, such as names and numbers. |
-| `galec parse main.gl` | Show how those pieces form a syntax tree. |
+| `glc check main.gl` | Check one file and its imports without building an executable. |
+| `glc run main.gl Ada` | Build a temporary executable and pass it `Ada`. |
+| `glc build main.gl --release -o demo` | Build an optimized executable called `demo`. Without `-o`, the executable goes next to the source. |
+| `glc lex main.gl` | Show the pieces the compiler reads, such as names and numbers. |
+| `glc parse main.gl` | Show how those pieces form a syntax tree. |
 
 ### Native objects
 
 An object file contains compiled code that still needs to be linked with other code. For example, this builds the standalone example from the Gale source folder without the usual Gale runtime:
 
 ```sh
-galec build tests/standalone/hello.gl --no-runtime --no-std -o target/standalone-hello
+glc build tests/standalone/hello.gl --no-runtime --no-std -o target/standalone-hello
 target/standalone-hello
 ```
 
@@ -1481,7 +1479,7 @@ target/standalone-hello
 Hello, Gale!
 ```
 
-This example calls the operating system's `write` function. It still needs system libraries. These options belong to `galec`, not `glc`:
+This example calls the operating system's `write` function. It still needs system libraries. These options apply to single files:
 
 | Option | Meaning |
 |---|---|

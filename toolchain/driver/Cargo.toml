@@ -1,18 +1,13 @@
 [package]
-name = "galec"
-description = "Gale project manager (glc) and single-file compiler (galec)"
-default-run = "galec"
+name = "glc"
+description = "Gale compiler and project manager"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "galec"
-path = "src/main.rs"
-
-[[bin]]
 name = "glc"
-path = "src/bin/glc.rs"
+path = "src/main.rs"
 test = false
 bench = false
 

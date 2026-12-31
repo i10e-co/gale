@@ -57,9 +57,7 @@ elif [ "$prefix" = "$HOME/.local" ]; then
 fi
 if [ "$profile" = release ]; then
     [ ! -L "$bundle" ] || die "refusing to install through $bundle"
-    for file in "$release" "$bundle/galec"; do
-        if [ -L "$file" ] || [ -d "$file" ]; then die "expected a regular file at $file"; fi
-    done
+    if [ -L "$release" ] || [ -d "$release" ]; then die "expected a regular file at $release"; fi
 fi
 
 if [ "$llvm" = no ]; then
@@ -70,7 +68,7 @@ elif [ -z "${LLVM_SYS_231_PREFIX:-}" ]; then
         export LLVM_SYS_231_PREFIX
     fi
 fi
-set -- build --locked -p galec --bins --target-dir "$target"
+set -- build --locked -p glc --target-dir "$target"
 if [ "$profile" = release ]; then set -- "$@" --release; fi
 if [ "$llvm" = no ]; then set -- "$@" --no-default-features; fi
 (CDPATH= cd "$repo" && cargo "$@")
@@ -78,13 +76,10 @@ if [ "$llvm" = no ]; then set -- "$@" --no-default-features; fi
 
 mkdir -p "$bin"
 tmp=$(mktemp -d "$bin/.gale-install.XXXXXXXX")
-trap 'rm -f "$tmp/glc" "$tmp/galec" "$tmp/link"; rmdir "$tmp"' EXIT
+trap 'rm -f "$tmp/glc" "$tmp/link"; rmdir "$tmp"' EXIT
 if [ "$profile" = release ]; then
-    # glc discovers galec beside its canonical executable, not via PATH.
     mkdir -p "$bundle"
     install -m 755 "$target/release/glc" "$tmp/glc"
-    install -m 755 "$target/release/galec" "$tmp/galec"
-    mv -f "$tmp/galec" "$bundle/galec"
     mv -f "$tmp/glc" "$release"
     source=$release
 else

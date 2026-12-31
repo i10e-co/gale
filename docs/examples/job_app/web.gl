@@ -1,4 +1,4 @@
-// glc embed dist site.gl, then galec build web.gl -o reports
+// glc embed dist site.gl, then glc build web.gl -o reports
 import { env } from "std/process"
 import { NetError } from "std/net"
 import { serve } from "std/server"

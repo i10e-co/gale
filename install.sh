@@ -138,8 +138,8 @@ install_release() {
     fi
     # Verify the entire compile, link and run path *before* switching versions.
     # Never run a project from the directory in which the user pasted the command.
-    unset GLC GALEC GALE_BACKEND GALE_SANITIZE
-    [ -x "$candidate/galec" ] && [ -x "$candidate/lib/rustlib/host/bin/rust-lld" ] || die 'Incomplete installation.'
+    unset GLC GALE_BACKEND GALE_SANITIZE
+    [ -x "$candidate/glc" ] && [ -x "$candidate/lib/rustlib/host/bin/rust-lld" ] || die 'Incomplete installation.'
     (cd "$tmp" && "$candidate/glc" init hello >/dev/null && cd hello &&
         [ "$("$candidate/glc" run -- Ada)" = 'Hello, Ada!' ]) ||
         die 'Gale could not run a test program on this computer. The previous command has not changed.'

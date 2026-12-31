@@ -1,7 +1,7 @@
 # How Gale builds a program
 
 1. [syntax](syntax/src/) reads Gale source. [check](check/src/) resolves names and produces a typed program.
-2. [galec](galec/src/) selects one backend. Both consume the same typed program and produce machine code for the host.
+2. [glc](driver/src/) selects one backend. Both consume the same typed program and produce machine code for the host.
 3. The linker combines the program with its matching [Gale runtime](../runtime/) and system libraries.
 
 | Backend | Code | When to use it |

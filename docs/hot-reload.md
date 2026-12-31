@@ -12,10 +12,10 @@ Run `glc dev` **without a filename**. A `[tasks]` entry named `dev` is a
 separate command (`glc run dev`); it does not enable hot reload. If you see
 ``unknown command `dev` ``, check `command -v glc` and `glc --help`. A previous
 installation can have the same version number but a different command list.
-From the Gale source checkout, `cargo build --locked -p galec --release --bins`
-rebuilds the matching pair on Apple silicon. Run `/path/to/gale/target/release/glc dev`
+From the Gale source checkout, `cargo build --locked -p glc --release --bins`
+rebuilds `glc` on Apple silicon. Run `/path/to/gale/target/release/glc dev`
 from your application, or use the [source installer](../README.md#build-gale-from-source)
-to update the installed pair. Rebuilding alone does not update a copied installation.
+to update the installed command. Rebuilding alone does not update a copied installation.
 
 For example, `glc init clock` and replace `clock/src/main.gl` with:
 

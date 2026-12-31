@@ -19,8 +19,7 @@ import time
 
 
 def compile_app(glc, backend, source, exe):
-    compiler = glc.with_name("galec")
-    subprocess.run([compiler, "build", source, "--backend", backend, "-o", exe], check=True, timeout=30)
+    subprocess.run([glc, "build", source, "--backend", backend, "-o", exe], check=True, timeout=30)
 
 
 def lifecycle(glc, backend, root):

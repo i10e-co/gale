@@ -100,7 +100,7 @@ On changes to compiler lowering, C bindings or SDK modules, run the same program
 | LLVM, live allocations after 1,000 dynamic JSON calls | 1,000 | 0 |
 | Native, same check | 0 | 0 |
 
-Reproduce with `import { isInteractive } from "std/terminal"`, `import { print } from "std/io"` and `export function main(): void { if (!isInteractive()) print("pipe") }`. Build each backend with `--release --backend native` or `--release --backend llvm`; compare `wc -c` and `nm`. The rendering and editor symbols disappeared. With an empty pkg-config search directory the terminal and command probes built; the JSON import failed with a module-specific missing-dependency message. Re-enabling packages made both ownership probes pass. The external-object regression is in `toolchain/galec/tests/objects.rs`.
+Reproduce with `import { isInteractive } from "std/terminal"`, `import { print } from "std/io"` and `export function main(): void { if (!isInteractive()) print("pipe") }`. Build each backend with `--release --backend native` or `--release --backend llvm`; compare `wc -c` and `nm`. The rendering and editor symbols disappeared. With an empty pkg-config search directory the terminal and command probes built; the JSON import failed with a module-specific missing-dependency message. Re-enabling packages made both ownership probes pass. The external-object regression is in `toolchain/driver/tests/objects.rs`.
 
 `cargo test --workspace` passed at that revision. The initial application migration required one external object. It confirmed that a compiler-only terminal import no longer compiled an editor.
 

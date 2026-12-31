@@ -32,16 +32,23 @@ class Workflow(unittest.TestCase):
         self.assertEqual(result.returncode, code, f"{args}: {result.stdout}{result.stderr}")
         return result
 
-    def test_independently_built_tool_requires_a_trusted_compiler_path(self):
+    def test_copied_tool_handles_projects_and_single_files_without_a_sibling(self):
         import shutil
 
         self.cli("init", "app")
         exe = self.root / "separate"
         shutil.copy2(self.glc, exe)
         self.alias = exe
-        self.assertIn("GALEC", self.cli("check", cwd=self.root / "app", GALEC="./galec", code=1).stderr)
-        result = self.cli("check", cwd=self.root / "app", GALEC=str(self.glc.with_name("galec")))
-        self.assertIn("Checked app", result.stdout)
+        app = self.root / "app"
+        self.assertEqual(self.cli("check", cwd=app).stdout, "Checked app 0.1.0\n")
+        self.cli("build", cwd=app)
+        self.assertEqual(self.cli("run", "--", "arg.gl", cwd=app).stdout, "Hello, arg.gl!\n")
+        source = "app/src/main.gl"
+        for command in ("check", "lex", "parse"):
+            self.assertTrue(self.cli(command, source).stdout)
+        self.cli("build", "-o", "demo", source)
+        self.assertTrue((self.root / "demo").is_file())
+        self.assertEqual(self.cli("run", source, "--", "--release").stdout, "Hello, --release!\n")
 
     def test_init_rejects_symlinks_without_partial_sources(self):
         outside = self.root / "other"
@@ -166,7 +173,7 @@ sample = "glc run -- notes.txt"
 literal = "/bin/echo $HOME; *"
 """)
         self.cli("check", cwd=app)
-        # Invoke the renamed tool, with no glc on PATH. The task must use this pair.
+        # Invoke the renamed tool, with no glc on PATH. The task must use this executable.
         result = self.cli("run", "sample", cwd=app / "src", PATH="/usr/bin:/bin")
         self.assertEqual(result.stdout, "Hello, notes.txt!\n")
         self.assertEqual(self.cli("run", "literal", "extra", "--flag", cwd=app).stdout, "$HOME; * extra --flag\n")

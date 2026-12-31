@@ -1,4 +1,4 @@
-//! Common build path for single-source galec and project-based glc.
+//! Common build path for single files and projects.
 mod bootstrap;
 use std::path::{Path, PathBuf};
 

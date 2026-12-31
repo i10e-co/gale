@@ -1,16 +1,19 @@
 import { print, eprint } from "std/io"
 import { packageName, packageVersion } from "std/package"
-import { args, env, executablePath, exit } from "std/process"
-import { join, parent } from "std/path"
-import { execute, exists, setGlc } from "./os"
+import { args, executablePath, exit } from "std/process"
+import { execute, setGlc } from "./os"
 import { embed } from "./embed"
 import { init } from "./init"
 import { discover, validateGraph } from "./project"
-import { Compiler, build, suite } from "./build"
+import { Compiler, build, suite, driver } from "./build"
 import { format } from "./format"
 import { doc } from "./doc"
 
-const help = `glc — Gale projects
+const help = `glc — Gale compiler and project manager
+
+  glc build|run|check FILE.gl [OPTIONS]       Compile a single file and its imports
+  glc lex|parse FILE.gl                       Print tokens or syntax tree
+  glc help file                               Show single-file compiler options
 
   glc init [directory] [--name NAME] [--lib]  Create an app or library without overwriting files
   glc codecs FILE.gl                          Print JSON codecs and schemas for public records
@@ -32,18 +35,6 @@ Explicit fmt files are relative to the caller, or to the selected manifest if pr
 Build, run, test, bench and install accept --backend llvm|gust. LLVM is the default when enabled.
 Gust (alias native) targets Apple silicon macOS. Only execute trusted projects.`
 
-function compilerPath(glc: string): string throws string {
-  if (glc == "") throw "cannot locate glc"
-  // Installed pairs always travel together. A separately built glc can use
-  // an explicit compiler, never an implicit PATH or workspace executable.
-  let compiler = join(parent(glc), "galec")
-  if (!exists(compiler)) {
-    compiler = env("GALEC") ?? ""
-    if (!compiler.startsWith("/")) throw "galec not found beside glc; install both tools or set GALEC to an absolute path"
-  }
-  return compiler
-}
-
 function run(argv: string[]): void throws string {
   const cmd = argv.first() ?? "--help"
   if (cmd == "--version" || cmd == "-V") {
@@ -58,11 +49,6 @@ function run(argv: string[]): void throws string {
     try embed(argv.slice(1, argv.length))
     return
   }
-  if (cmd == "codecs") {
-    if (argv.length != 2) throw "usage: glc codecs FILE.gl"
-    try execute([try compilerPath(executablePath()), "codecs", argv[1]], "", true, false)
-    return
-  }
   if (cmd == "init") {
     try init(argv.slice(1, argv.length))
     return
@@ -75,7 +61,7 @@ function run(argv: string[]): void throws string {
   let task: string | null = null
   let release = cmd == "bench" || cmd == "install"
   let iterations = cmd == "bench" ? 5 : 0
-  // Let galec choose the host default unless the user overrides it.
+  // Let the compiler choose the host default unless the user overrides it.
   let backend = ""
   let forwarded: string[] = []
   for (let i = 1; i < argv.length; i++) {
@@ -118,31 +104,31 @@ function run(argv: string[]): void throws string {
     try doc(project)
     return
   }
-  const glc = executablePath()
-  if (glc == "") throw "cannot locate glc"
   if (task != null) {
+    const glc = executablePath()
+    if (glc == "") throw "cannot locate glc"
     const words = project.tasks.get(task)
     if (words == null) throw "unknown task `" + task + "`; use glc run -- ARGS to pass application arguments"
     try setGlc(glc)
     // A task like "glc run -- notes.txt" uses this installation even if renamed.
     let command = words.concat(forwarded)
     if (command[0] == "glc") command[0] = glc
-    catch (execute(command, project.root, true, false)) {
+    catch (execute(command, project.root, true)) {
       error => { throw "cannot start task `" + task + "`: " + error }
     }
     return
   }
   try validateGraph(project)
-  const compiler = try compilerPath(glc)
   if (cmd == "dev") {
     if (project.library) throw "dev needs an application, not a library"
-    let command = [compiler, "dev", project.root]
+    let command = ["dev", project.root]
     if (backend != "") command = command.concat(["--backend", backend])
     command.push("--")
-    try execute(command.concat(forwarded), "", true, false)
+    const status = try driver(command.concat(forwarded))
+    if (status != 0) exit(status)
     return
   }
-  const cc: Compiler = { path: compiler, backend, release }
+  const cc: Compiler = { backend, release }
   if (cmd == "test" || cmd == "check" || cmd == "bench") try suite(cc, project, cmd, iterations)
   else try build(cc, project, cmd, output, forwarded)
 }

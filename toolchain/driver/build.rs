@@ -23,9 +23,9 @@ fn runtime(out: &Path, llvm: bool) -> PathBuf {
     let archive = dir.join("libgale.a");
     let mut ar = Command::new("ar");
     ar.arg("crs").arg(&archive);
-    for module in [os, "core", "values", "task", "fs", "terminal", "pty", "command", "net", "http"] {
+    for module in [os, "entry", "core", "values", "task", "fs", "terminal", "pty", "command", "net", "http"] {
         let path = PathBuf::from(format!("../../runtime/{module}.gl"));
-        let prog = check::check_object(&path, &source, module == os || module == "core");
+        let prog = check::check_object(&path, &source, module == os || matches!(module, "entry" | "core"));
         // fs.gl reads the modern Darwin stat and dirent layouts. Intel Macs
         // keep the older layouts under the unsuffixed names. Only adjust the
         // runtime's imports, never symbols in a user's extern "C" block.
@@ -69,9 +69,9 @@ fn main() {
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
     if cfg!(feature = "portable") {
         let origin = if cfg!(target_os = "macos") { "@loader_path" } else { "$ORIGIN" };
-        println!("cargo:rustc-link-arg-bin=galec=-Wl,-rpath,{origin}/lib");
+        println!("cargo:rustc-link-arg-bin=glc=-Wl,-rpath,{origin}/lib");
     }
-    // Bootstrap the tools with the same backend that galec selects by default.
+    // Bootstrap the tools with the same backend that glc selects by default.
     let archive = runtime(&out, bootstrap::USE_LLVM);
     println!("cargo:rustc-env=GALE_TOOL_ARCHIVE={}", archive.display());
     println!("cargo:rerun-if-changed=../../tools/glc/gale.toml");

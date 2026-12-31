@@ -304,10 +304,6 @@ def main():
         tree = fixtures(work, None if args.contracts_only else args.wisp)
         if prior and tree != prior["protocol"]["wisp_tree_sha256"]:
             raise SystemExit("Not comparable: Wisp changed; supply the matching snapshot with --wisp PATH")
-        # The original Rust CLI embedded the compiler. Gale glc invokes a
-        # sibling compiler whose identity is now part of the measurement.
-        tools = {b: p.with_name("galec") for b, p in compilers.items()}
-        tool_hash = {k: sha(p) for k, p in tools.items() if p.is_file()}
         compilers_hash = {k: sha(p) for k, p in compilers.items()}
         checks = {b: contracts(work, glc, b, env) for b, glc in compilers.items()}
         if args.contracts_only:
@@ -315,7 +311,6 @@ def main():
         report = {
             "utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "glc_sha256": compilers_hash,
-            "galec_sha256": tool_hash,
             "host": {
                 "cpu": output("sysctl", "-n", "machdep.cpu.brand_string"),
                 "arch": platform.machine(),
@@ -345,8 +340,6 @@ def main():
         for backend, compiler in compilers.items():
             if sha(compiler) != report["glc_sha256"][backend]:
                 raise SystemExit(f"{compiler} changed during run")
-            if backend in tool_hash and sha(tools[backend]) != tool_hash[backend]:
-                raise SystemExit(f"{tools[backend]} changed during run")
     args.out.write_text(json.dumps(report, indent=2) + "\n")
     if prior:
         compare(prior, report)

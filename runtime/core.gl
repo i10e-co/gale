@@ -252,7 +252,7 @@ export function gale_exit(code: int): never {
   unsafe { exit(i32(code & 255)) }
 }
 
-export function main(argc: i32, argv: int): i32 {
+export function gale_start(argc: i32, argv: int): i32 {
   unsafe {
     storeInt(epoch(), monotonic())
     storeInt(argcSlot(), int(argc))

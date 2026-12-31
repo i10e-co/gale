@@ -24,7 +24,7 @@ typed program (program.rs + typed.rs)
 system linker + embedded Gale runtime archive ──► executable
 ```
 
-Each stage reads only the output of the stage before it. Code generation never looks at the syntax tree. The checker never calls a back end. A back end is the part that turns the typed program into machine code. `galec` selects one with `--backend`. LLVM is the default. Gust (`--backend gust`, alias `native`) targets Apple silicon macOS. See [external calls and intrinsics](../interop/).
+Each stage reads only the output of the stage before it. Code generation never looks at the syntax tree. The checker never calls a back end. A back end is the part that turns the typed program into machine code. `glc` selects one with `--backend`. LLVM is the default. Gust (`--backend gust`, alias `native`) targets Apple silicon macOS. See [external calls and intrinsics](../interop/).
 
 ### The repository
 
@@ -51,8 +51,8 @@ Each crate in `toolchain/` has the name of the step that it does:
 | `check` | Manifests, dependency resolution, names, imports, types and the safety rules | `syntax`, `serde`, `toml`, `semver` |
 | `native` | Typed program to executable: the compiler's optimizer and AArch64 code generator | `check` |
 | `llvm` | Typed program to executable through LLVM, enabled by default | `check`, `inkwell` |
-| `galec` | Source compilation and runtime bootstrap | `syntax`, `check`, `native`, `tempfile`, `llvm` by default |
-| `language-server` | `gale-query` and build-time packaging for the Gale server | `syntax`, `check`, `serde`, `serde_json`, `galec` (build only) |
+| `glc` | Source compilation and runtime bootstrap | `syntax`, `check`, `native`, `tempfile`, `llvm` by default |
+| `language-server` | `gale-query` and build-time packaging for the Gale server | `syntax`, `check`, `serde`, `serde_json`, `glc` (build only) |
 
 The server does not load a code generator. It calls compiler queries for errors, completion, hover, definitions and the outline.
 
@@ -383,7 +383,7 @@ The crate `native` turns the typed program into AArch64 assembly for macOS. Gust
 2. The passes in `opt/` make the MIR faster.
 3. `arm64.rs` turns the MIR into assembly text.
 
-Then `as` assembles the text and `ld` links the resulting object with the runtime. `lib.rs` runs these steps. `galec build --backend gust --emit-asm` keeps the assembly in a `.s` file.
+Then `as` assembles the text and `ld` links the resulting object with the runtime. `lib.rs` runs these steps. `glc build --backend gust --emit-asm` keeps the assembly in a `.s` file.
 
 ### MIR
 
@@ -504,13 +504,15 @@ The script `bench/run.py` also compares the outputs of the two back ends on each
 
 Register each embedded `std/<name>.gl` in `std_modules!` in `check/src/resolve.rs`. Only operations needing compiler lowering use intrinsics. `extern "C"` describes the calling convention between independently compiled Gale modules and for declared system services. `interop/c/gale.h` documents the matching source ABI for optional external objects; these are never discovered automatically.
 
-`toolchain/galec/build.rs` uses the checker and code generators as build dependencies, not an installed compiler. It emits nine objects per enabled host backend and creates a fresh `libgale.a` under Cargo's private `OUT_DIR`. The platform and core objects omit the implicit prelude. The compiler embeds these archives. `galec::compile` extracts only the selected archive in a private directory for each link. `--emit-object` and `--no-runtime` omit it. See [standalone hello](../tests/standalone/hello.gl) and the [archive checks](../toolchain/galec/tests/objects.rs).
+`toolchain/driver/build.rs` uses the checker and code generators as build dependencies, not an installed compiler. It emits runtime objects per enabled host backend and creates a fresh `libgale.a` under Cargo's private `OUT_DIR`. The platform, entry and core objects omit the implicit prelude. The compiler embeds these archives. `glc::compile` extracts only the selected archive in a private directory for each link. `--emit-object` and `--no-runtime` omit it. See [standalone hello](../tests/standalone/hello.gl) and the [archive checks](../toolchain/driver/tests/objects.rs).
 
 `toolchain/runtime.rs` drives the system linker. Apple silicon uses the SDK, `as` and `ld`; the fallback driver handles other hosts and sanitizer linkage. HTTP uses macOS Security/CoreFoundation or Linux OpenSSL. JSON has no network or foreign parser dependency.
 
-`glc` and `gale-lsp` are regular Gale projects. Their `#![no_main]` targets let Cargo package the Gale objects. On Linux, even an empty Rust target can pull in allocator glue, startup hooks and unwinding tables. For these two binaries only, [`bootstrap::tool`](../toolchain/galec/src/bootstrap.rs) directs the compiler driver through a [build-time input filter](../toolchain/galec/linux-link/ld.bfd). It drops rustc-generated inputs **before** invoking the system linker, preserving the system startup files, Gale object and matching `libgale.a`. The `--gale-tool` marker makes an accidental bypass a link error. Neither application builds nor the compiler and query helper use this filter. [The Linux gate](../tests/linux-llvm.sh) checks the resulting symbols, dynamic dependencies and the actual archive used by the installed compiler.
+`glc` links the Gale project manager and Rust compiler into a single executable. The [Rust entry point](../toolchain/driver/src/main.rs) handles single files directly and calls `gale_start` for project commands. The [Gale build module](../tools/glc/src/build.gl) calls back through `glc_compile` with borrowed, NUL-terminated arguments. The driver returns a status without launching another compiler. The application `main` lives in [its own archive member](../runtime/entry.gl) so the linker skips it when Rust provides `main`.
 
-`check/src/project.rs` reads `gale.toml` independently of the CLI. Project commands validate the dependency graph; import resolution binds `pkg/alias` to the library entry from the nearest manifest to the importing file. `galec` and editor type checking use the same resolver. Only `glc run NAME` starts an explicitly declared task.
+`gale-lsp` uses a `#![no_main]` target to let Cargo package the Gale server. On Linux, even an empty Rust target can pull in allocator glue, startup hooks and unwinding tables. For the editor server only, [`bootstrap::tool`](../toolchain/driver/src/bootstrap.rs) directs the compiler driver through a [build-time input filter](../toolchain/driver/linux-link/ld.bfd). It drops rustc-generated inputs **before** invoking the system linker, preserving the system startup files, Gale object and matching `libgale.a`. The `--gale-tool` marker makes an accidental bypass a link error. Neither application builds nor the compiler and query helper use this filter. [The Linux gate](../tests/linux-llvm.sh) checks the resulting symbols, dynamic dependencies and the actual archive used by the installed compiler.
+
+`check/src/project.rs` reads `gale.toml` independently of the CLI. Project commands validate the dependency graph; import resolution binds `pkg/alias` to the library entry from the nearest manifest to the importing file. `glc` and editor type checking use the same resolver. Only `glc run NAME` starts an explicitly declared task.
 
 ### Objects
 
@@ -551,7 +553,7 @@ The VS Code extension uses a TextMate grammar for colors. The Zed extension uses
 |---|---|
 | `cargo test -p syntax` | The lexer and the parser, and `tests/syntax/accept` and `tests/syntax/reject` |
 | `cargo test -p check` | The examples, `tests/run` and the standard library have no type errors. Each `tests/check/reject` file gives its error |
-| `cargo test -p galec` | Builds and runs `tests/run` and `docs/examples`, and compares the output |
+| `cargo test -p glc` | Builds and runs `tests/run` and `docs/examples`, and compares the output |
 | `cargo test -p language-server` | Completion, hover and the outline, and a full language server session |
 | `npm test` in `editors/vscode` and `editors/tree-sitter` | The two grammars |
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Only for the two no_main Cargo targets. Drop rustc's archive references and
+# Only for the no_main editor server target. Drop rustc's archive references and
 # allocator glue before ld resolves symbols; /DISCARD/ alone retains libgcc_s
 # imports from Rust unwind tables. Preserve the driver's startup files, flags,
 # and the Gale application object and runtime archive, in their original order.

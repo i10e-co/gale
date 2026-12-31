@@ -1,4 +1,4 @@
-"""From the repository root: python3 tests/assets.py target/debug/galec"""
+"""From the repository root: python3 tests/assets.py target/debug/glc"""
 
 from pathlib import Path
 from subprocess import run

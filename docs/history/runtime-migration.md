@@ -12,11 +12,11 @@ Historical notes from before the public preview. Some checks require private rev
 |---|---|---|
 | 0 | [Pinned ABI inventory](../../bench/runtime-inventory.tsv) and [original measurements](../../bench/runtime-baseline.json) | `python3 bench/runtime_inventory.py` verifies the original 104 exports including `main`, 60 intrinsic operations and three types. `--current` reports zero Rust runtime lines and exports. |
 | 1 | [Gale JSON](../../std/json.gl), including typed errors, reusable documents and the original helpers | `tests/run/json*.gl`; 92,262 differential cases per backend matched the Rust reference. |
-| 2 | [Memory primitives](../../std/memory.gl), native records, inline arrays, native exports and no-prelude compilation | `tests/run/inline_layout.gl` builds an arena and binary records. `inline_os.gl` binds a pipe. `tests/check/reject` and `toolchain/galec/tests/objects.rs` cover misuse and ABI compatibility. |
+| 2 | [Memory primitives](../../std/memory.gl), native records, inline arrays, native exports and no-prelude compilation | `tests/run/inline_layout.gl` builds an arena and binary records. `inline_os.gl` binds a pipe. `tests/check/reject` and `toolchain/driver/tests/objects.rs` cover misuse and ABI compatibility. |
 | 3–4 | [Entry and ownership](../../runtime/core.gl), [values](../../runtime/values.gl), [decimal formatting](../../runtime/decimal.gl), Darwin/Linux bindings and OS resources | `tests/standalone/hello.gl` prints `Hello, Gale!` without a runtime. Numeric differential: 89,879 matches per macOS backend. |
 | 5–6 | Gale standard modules, [threading and channels](../../runtime/task.gl), [command execution](../../runtime/command.gl) and [terminal](../../runtime/terminal.gl) | `tests/run/task_ownership.gl` covers temporary owners, nested shutdown and unread values; `memory_atomic.gl` checks contention. Wisp drives real pseudoterminals and child cancellation. |
 | 7 | [Bounded HTTP/1.1](../../std/http.gl), cancellable streaming and origin-bound reuse, with no libcurl | `tests/run/http*.gl`, `tests/http_tls.py` and `tests/http_stream_secure.py` exercise local peers, certificate rejection, hostname checks and reuse. Wisp requires clean provider and HTTP completion before releasing tools. |
-| 8 | [Bootstrap](../../toolchain/galec/build.rs) produces one fresh archive per enabled backend | The object tests compare each of nine archive members byte-for-byte to the freshly compiled Gale objects. They also check standalone output and exclusion of unrelated services in a terminal-only probe. |
+| 8 | [Bootstrap](../../toolchain/driver/build.rs) produces one fresh archive per enabled backend | The object tests compare each of nine archive members byte-for-byte to the freshly compiled Gale objects. They also check standalone output and exclusion of unrelated services in a terminal-only probe. |
 | 9 | [Project manager](../../tools/glc/src/main.gl), `fmt`, `doc`, `test`, `bench`, `install` and [editor server](../../tools/lsp/src/main.gl) | Both are ordinary `gale.toml` packages. `glc` invokes `galec`; `gale-lsp` invokes `gale-query` for compiler analysis. The installable tools do not require Rust or Cargo on PATH. |
 
 **Boundary.** The compiler still emits machine operations, layout-dependent copy/drop code and calls into Gale. Twenty new primitives cover memory, layout, callbacks, atomics and word arithmetic. `clock`, `sleep`, `Channel.sender` and `Shared.clone` no longer need special lowering. The header `runtime/gale.h` declares the optional foreign ABI. The generated Tree-sitter C parser belongs to the editor grammar, not the compiler or runtime. `serde_json` in the compiler query helper is not the implementation of `std/json`.
@@ -284,7 +284,7 @@ That remains the normal experience. Systems capabilities live behind explicit un
 
 **Goal:** Make Gale capable of running without the Rust runtime.
 
-This is the hardest and most consequential phase. Currently, `toolchain/galec/build.rs` builds `libglrs_runtime.a`, `toolchain/galec/src/lib.rs` embeds and extracts it, and `toolchain/runtime.rs` links it into every generated executable. Replace the implementation with Gale.
+This is the hardest and most consequential phase. Currently, `toolchain/driver/build.rs` builds `libglrs_runtime.a`, `toolchain/driver/src/lib.rs` embeds and extracts it, and `toolchain/runtime.rs` links it into every generated executable. Replace the implementation with Gale.
 
 ### Proposed runtime structure
 

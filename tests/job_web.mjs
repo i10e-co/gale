@@ -20,14 +20,13 @@ function build(dir) {
   const run = (tool, ...args) => execFileSync(tool, args, {
     cwd: dir, stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, NODE_ENV: 'production' },
   })
-  const galec = join(compiler, 'galec')
   const glc = join(compiler, 'glc')
   for (const name of readdirSync(example)) {
     if (name === 'App.tsx' || (name.endsWith('.gl') && !['bindings.gl', 'site.gl'].includes(name))) {
       cpSync(join(example, name), file(name))
     }
   }
-  write('client.ts', run(galec, 'run', 'client.gl'))
+  write('client.ts', run(glc, 'run', 'client.gl'))
   // Isolate even implicit tooling caches from the supplied dependency tree.
   cpSync(deps, file('node_modules'), { recursive: true, verbatimSymlinks: true })
   write('index.html', '<!doctype html><div id="app"></div><script type="module" src="/main.tsx"></script>')
@@ -40,7 +39,7 @@ createRoot(document.getElementById('app')!).render(<App />)`)
   execFileSync(process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit'], { cwd: dir, stdio: 'inherit' })
   console.log(run(process.execPath, 'node_modules/vite/bin/vite.js', 'build').toString())
   run(glc, 'embed', 'dist', 'site.gl')
-  run(galec, 'build', 'web.gl', '--release', '-o', 'reports')
+  run(glc, 'build', 'web.gl', '--release', '-o', 'reports')
   return file('reports')
 }
 

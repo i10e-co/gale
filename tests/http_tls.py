@@ -1,6 +1,6 @@
 """Offline TLS test for Secure Transport (macOS) and OpenSSL (Linux). From the repository root:
 
-galec build tests/http_tls.gl --backend llvm --release -o target/http_tls
+glc build tests/http_tls.gl --backend llvm --release -o target/http_tls
 python3 tests/http_tls.py target/http_tls
 """
 

@@ -1,21 +1,20 @@
 # RPC verification and loopback baselines
 
 Run from the repository root with Python 3.10+ (standard library only),
-loopback sockets enabled, and a matching `galec` and `glc` in the same
-folder. Rebuild after changes to the runtime or standard library: the
+loopback sockets enabled, and a current `glc` executable. Rebuild after changes to the runtime or standard library: the
 compiler embeds them. The commands below use existing tools and cached
 Cargo dependencies. See the [platform prerequisites](../README.md).
 
 ```sh
 # Apple silicon macOS, no LLVM required
-cargo build --locked --offline -p galec --bins --no-default-features
-python3 tests/rpc.py target/debug/galec --backend native
+cargo build --locked --offline -p glc --bins --no-default-features
+python3 tests/rpc.py target/debug/glc --backend native
 
 # Linux or Apple silicon macOS with LLVM 23.1
 # Set LLVM_SYS_231_PREFIX to the existing LLVM prefix, e.g. on Linux:
 # export LLVM_SYS_231_PREFIX=$(llvm-config-23 --prefix)
-cargo build --locked --offline -p galec --bins --features llvm
-python3 tests/rpc.py target/debug/galec --backend llvm
+cargo build --locked --offline -p glc --bins --features llvm
+python3 tests/rpc.py target/debug/glc --backend llvm
 ```
 
 [The runner](../tests/rpc.py) checks the wrong-output compiler diagnostic,
@@ -27,7 +26,7 @@ HTTP over IPv4 loopback. It checks OpenAPI paths, validation, auth and
 concurrent writes, embeds a tiny dashboard stub, and checks job isolation,
 stream reconnect, stale decisions and cancellation. The long-running servers
 are terminated after testing, not checked for leaks at exit. This is not a
-browser test. Run `python3 tests/assets.py target/debug/galec` separately for
+browser test. Run `python3 tests/assets.py target/debug/glc` separately for
 binary embedding and symlink cases on the platform's default backend.
 
 CI runs the correctness suite with the existing compiler builds in the
@@ -37,8 +36,8 @@ CI runs the correctness suite with the existing compiler builds in the
 ## Measuring end-to-end latency
 
 ```sh
-python3 tests/rpc.py target/debug/galec --backend native --benchmark
-python3 tests/rpc.py target/debug/galec --backend llvm --benchmark
+python3 tests/rpc.py target/debug/glc --backend native --benchmark
+python3 tests/rpc.py target/debug/glc --backend llvm --benchmark
 ```
 
 `--benchmark` builds Gale programs with `--release` even when using a debug
