@@ -20,7 +20,8 @@ pub fn kit() -> Option<PathBuf> {
     if !cfg!(feature = "portable") {
         return None;
     }
-    let lib = env::current_exe().ok()?.parent()?.join("lib");
+    // macOS may return the installation symlink, not the executable in the kit.
+    let lib = env::current_exe().ok()?.canonicalize().ok()?.parent()?.join("lib");
     lib.join(LINKER).is_file().then_some(lib)
 }
 
