@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use syntax::parse;
 
 fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
 fn gl_files(dir: &str) -> Vec<PathBuf> {

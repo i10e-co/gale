@@ -17,8 +17,8 @@ use inkwell::targets::{CodeModel, FileType, InitializationConfig, RelocMode, Tar
 
 use check::Program;
 
-#[path = "../../runtime.rs"]
-mod runtime;
+#[path = "../../../linker.rs"]
+mod linker;
 
 #[derive(Default)]
 pub struct BuildOptions {
@@ -48,7 +48,7 @@ fn machine(release: bool, baseline_cpu: bool) -> Result<TargetMachine, String> {
     Target::initialize_native(&InitializationConfig::default())?;
     let triple = if cfg!(target_os = "macos") {
         let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" };
-        inkwell::targets::TargetTriple::create(&format!("{arch}-apple-macosx{}", runtime::deployment_target()))
+        inkwell::targets::TargetTriple::create(&format!("{arch}-apple-macosx{}", linker::deployment_target()))
     } else {
         TargetMachine::get_default_triple()
     };
@@ -163,7 +163,7 @@ fn compile(prog: &Program, opts: &BuildOptions, dev: bool) -> Result<Vec<String>
     }
     // Sanitizer linkage is optional; it does not instrument the embedded archive.
     let sanitize = env::var("GALE_SANITIZE").ok().filter(|s| !s.is_empty());
-    runtime::build(
+    linker::build(
         prog,
         &opts.output,
         &opts.objects,

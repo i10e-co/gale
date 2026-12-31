@@ -17,15 +17,15 @@ default = ["llvm"]
 portable = ["llvm", "llvm/portable", "native/portable"]
 
 [dependencies]
-syntax = { path = "../syntax" }
-check = { path = "../check" }
-llvm = { path = "../llvm", optional = true }
-native = { path = "../native" }
+syntax = { path = "../frontend/syntax" }
+check = { path = "../frontend/check" }
+llvm = { path = "../backend/llvm", optional = true }
+native = { path = "../backend/native" }
 tempfile = "3"
 
 # Bootstrap the runtime with this very compiler. Neither a stage-zero binary
 # nor the Cargo target directory is a trusted input to this build.
 [build-dependencies]
-check = { path = "../check" }
-native = { path = "../native" }
-llvm = { path = "../llvm", optional = true }
+check = { path = "../frontend/check" }
+native = { path = "../backend/native" }
+llvm = { path = "../backend/llvm", optional = true }

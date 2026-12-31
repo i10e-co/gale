@@ -10,5 +10,5 @@ portable = ["llvm", "llvm/portable"]
 
 [dependencies]
 llvm = { path = "../llvm", optional = true }
-syntax = { path = "../syntax" }
-check = { path = "../check" }
+syntax = { path = "../../frontend/syntax" }
+check = { path = "../../frontend/check" }

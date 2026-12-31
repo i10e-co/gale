@@ -95,7 +95,7 @@ glc --version
 cargo test --locked --workspace
 ```
 
-Alternatively `cargo install --locked --path toolchain/glc` installs `glc`. For a Gust-only build without LLVM on Apple silicon macOS, use `./install.sh --gust-only` or add `--no-default-features` to the Cargo commands above. In that build Gust is the default. The C interop test needs `cc`.
+Alternatively `cargo install --locked --path toolchain/driver` installs `glc`. For a Gust-only build without LLVM on Apple silicon macOS, use `./install.sh --gust-only` or add `--no-default-features` to the Cargo commands above. In that build Gust is the default. The C interop test needs `cc`.
 
 **Linux:** Install stable Rust, LLVM 23.1 development files, GNU `cc` and binutils, and OpenSSL development files for HTTP. Run `./install.sh` as above. It looks for `llvm-config-23` or `llvm-config` unless `LLVM_SYS_231_PREFIX` is set. For direct Cargo builds, including editor packaging, export `LLVM_SYS_231_PREFIX=$(llvm-config-23 --prefix)`. The installed pair needs the shared LLVM library and system link tools, not Cargo or a Rust installation.
 
@@ -255,11 +255,12 @@ interop/              external calls, compiler intrinsics and the C adapter head
 tools/glc/            project CLI, formatter, documentation, tests, benchmarks, installation
 tools/lsp/            editor protocol and document management in Gale
 toolchain/            the Rust crates
-  syntax/             text to syntax tree: lexer, parser, error messages
-  check/              syntax tree to typed program: names, imports, types, safety rules
-  native/             Gust: Gale’s optimizer and ARM64 code generator
-  llvm/               typed program to executable, through LLVM
-  driver/              compiler CLI and host runtime bootstrap
+  frontend/syntax/    text to syntax tree: lexer, parser, error messages
+  frontend/check/     syntax tree to typed program: names, imports, types, safety rules
+  backend/native/     Gust: Gale’s optimizer and ARM64 code generator
+  backend/llvm/       typed program to executable, through LLVM
+  linker.rs           system linker integration
+  driver/             compiler CLI and host runtime bootstrap
   language-server/    compiler queries for incomplete programs, packaging for gale-lsp
 editors/
   tree-sitter/        the Tree-sitter grammar that Zed uses

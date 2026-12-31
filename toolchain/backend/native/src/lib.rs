@@ -20,8 +20,8 @@ use std::process::{Command, Stdio};
 
 use check::Program;
 
-#[path = "../../runtime.rs"]
-mod runtime;
+#[path = "../../../linker.rs"]
+mod linker;
 
 #[derive(Default)]
 pub struct BuildOptions {
@@ -60,21 +60,21 @@ pub fn build(prog: &Program, opts: &BuildOptions) -> Result<(), String> {
     if opts.emit_asm {
         fs::write(opts.output.with_extension("s"), &em.out).map_err(|e| e.to_string())?;
     }
-    runtime::build(prog, &opts.output, &opts.objects, opts.runtime.as_deref(), opts.emit_object, None, |obj| {
+    linker::build(prog, &opts.output, &opts.objects, opts.runtime.as_deref(), opts.emit_object, None, |obj| {
         assemble(obj, &em.out)
     })
 }
 
 fn assemble(obj: &Path, assembly: &str) -> Result<(), String> {
     #[cfg(feature = "portable")]
-    if runtime::kit().is_some() {
+    if linker::kit().is_some() {
         return llvm::assemble(obj, assembly);
     }
     // Feed the assembler directly so the standalone API never needs a
     // predictable scratch path next to its caller's output.
     let mut assembler = Command::new("as")
         .args(["-arch", "arm64"])
-        .env("MACOSX_DEPLOYMENT_TARGET", runtime::deployment_target())
+        .env("MACOSX_DEPLOYMENT_TARGET", linker::deployment_target())
         .arg("-o")
         .arg(obj)
         .arg("-")

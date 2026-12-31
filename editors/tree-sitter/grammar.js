@@ -3,7 +3,7 @@
  *
  * Editors use this grammar for colors, the outline, bracket matching and
  * indentation. The compiler does not use it: the real parser is
- * toolchain/syntax/src/parser.rs. Keep the two in step.
+ * toolchain/frontend/syntax/src/parser.rs. Keep the two in step.
  *
  * Statements end at `;`, at a new line, or before `}`. This grammar does
  * not track new lines, so statements have no separator. Precedence picks

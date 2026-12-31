@@ -86,7 +86,7 @@ def check(*args):
 
 def style():
     check("cargo", "fmt", "--all", "--check")
-    for crate in ("toolchain/llvm", "editors/zed"):
+    for crate in ("toolchain/backend/llvm", "editors/zed"):
         check("cargo", "fmt", "--manifest-path", f"{crate}/Cargo.toml", "--check")
     check("cargo", "clippy", "--workspace", "--locked", "--all-targets", "--features", "llvm", "--", "-D", "warnings")
     # Include new local files, but not ignored builds, intentional errors or

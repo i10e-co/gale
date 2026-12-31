@@ -16,7 +16,7 @@ use crate::types::{self, GenericId, Ty, TypeId};
 macro_rules! std_modules {
     ($($name:literal),* $(,)?) => {
         pub const STD: &[(&str, &str)] = &[
-            $((concat!("std/", $name), include_str!(concat!("../../../std/", $name, ".gl")))),*
+            $((concat!("std/", $name), include_str!(concat!("../../../../std/", $name, ".gl")))),*
         ];
     };
 }

@@ -12,6 +12,6 @@ portable = ["inkwell/llvm23-1-no-llvm-linking", "inkwell/no-libffi-linking", "de
 
 [dependencies]
 llvm-sys = { version = "231", optional = true, features = ["disable-alltargets-init"] }
-syntax = { path = "../syntax" }
-check = { path = "../check" }
+syntax = { path = "../../frontend/syntax" }
+check = { path = "../../frontend/check" }
 inkwell = { version = "0.11", default-features = false, features = ["llvm23-1-prefer-dynamic", "target-aarch64", "target-x86"] }

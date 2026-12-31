@@ -4,7 +4,7 @@
 
 | Declaration | Meaning | Follow the implementation |
 |---|---|---|
-| `extern "intrinsic" { … }` | The compiler knows how to translate this operation. | [`print` in std/io.gl](../std/io.gl) → [Gust](../toolchain/native/src/intrinsics.rs) or [LLVM](../toolchain/llvm/src/functions.rs). A backend can emit instructions or call the runtime. |
+| `extern "intrinsic" { … }` | The compiler knows how to translate this operation. | [`print` in std/io.gl](../std/io.gl) → [Gust](../toolchain/backend/native/src/intrinsics.rs) or [LLVM](../toolchain/backend/llvm/src/functions.rs). A backend can emit instructions or call the runtime. |
 | `extern "C" { … }` | A function with this name and calling convention is supplied at link time. | [`std/command`](../std/command.gl) calls `gale_command_run_streaming` in [Gale's runtime](../runtime/command.gl). The [Linux bindings](../runtime/linux.gl) call `__errno_location` in the system C library. |
 | `type T = extern "C" { … }` | Lay out fields in declaration order with C-compatible alignment and padding. No function is called. | [`PollFd` in runtime/terminal.gl](../runtime/terminal.gl) describes data shared with the OS. |
 
@@ -21,4 +21,4 @@ cc -O2 -I interop/c -c adapter.c -o adapter.o
 glc build app.gl --link-object adapter.o
 ```
 
-The [interop tests](../toolchain/driver/tests/objects.rs) include a complete adapter. The [generated Tree-sitter C parser](../editors/tree-sitter/src/parser.c) is unrelated: editors use it for syntax highlighting. The [compiler parser](../toolchain/syntax/src/parser.rs) is written in Rust.
+The [interop tests](../toolchain/driver/tests/objects.rs) include a complete adapter. The [generated Tree-sitter C parser](../editors/tree-sitter/src/parser.c) is unrelated: editors use it for syntax highlighting. The [compiler parser](../toolchain/frontend/syntax/src/parser.rs) is written in Rust.
