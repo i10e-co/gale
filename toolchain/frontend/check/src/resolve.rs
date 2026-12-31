@@ -24,7 +24,8 @@ macro_rules! std_modules {
 std_modules! {
     "prelude", "io", "math", "memory", "process", "task", "shared", "pool",
     "bytes", "utf8", "command", "fs", "path", "time", "terminal", "pty", "net", "http", "json",
-    "server", "assets", "codec", "rpc", "rpcDocs", "rpcClient", "reflect",
+    "server", "assets", "codec", "rpc", "rpcDocs", "rpcClient", "reflect", "durable",
+    "durable/adapters/sqlite",
 }
 
 /// Reads a source file. The language server gives the text of open
@@ -967,12 +968,11 @@ impl<'p> Resolver<'p> {
 /// `std/io` for a file at `.../std/io.gl` whose name is a standard library
 /// module. The compiler's own sources of the standard library are such files.
 fn std_module_of(path: &Path) -> Option<String> {
-    let dir = path.parent()?.file_name()?;
-    if dir != "std" || path.extension()? != "gl" {
+    if path.extension()? != "gl" {
         return None;
     }
-    let key = format!("std/{}", path.file_stem()?.to_str()?);
-    STD.iter().any(|(k, _)| *k == key).then_some(key)
+    let module = path.with_extension("");
+    STD.iter().find(|(key, _)| module.ends_with(key)).map(|(key, _)| key.to_string())
 }
 
 fn import_dir(from: &str) -> &Path {

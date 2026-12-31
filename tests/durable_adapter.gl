@@ -1,0 +1,73 @@
+// Application-defined adapter for a scripted recovery. No database dependency.
+import { Adapter, DurableError, Event, Run, open, withIdempotencyKey } from "std/durable"
+import { Mutex } from "std/task"
+
+type State = { locked: bool, result: string, calls: int }
+
+function journal(state: Mutex<State>): Adapter {
+  const saved: Event = { kind: "step", name: "read", input: "Ada", key: "", wakeMs: 0, confirmed: true, output: "cached" }
+  const pending: Event = { kind: "keyed", name: "send", input: "cached", key: "original", wakeMs: 0, confirmed: false, output: "" }
+  const unexpected: DurableError = { message: "unexpected operation" }
+  return {
+    start: (id, workflow, version, input) => unexpected,
+    snapshot: (id) => {
+      if (id != "existing") return unexpected
+      const result = state.lock((inout s) => s.result)
+      return { state: result == "" ? "ready" : "completed", result }
+    },
+    history: (id) => [saved, pending],
+    signal: (id, name, payload) => unexpected,
+    cancel: (id) => unexpected,
+    exclusive: (drive) => {
+      state.lock((inout s) => { assert(!s.locked); s.locked = true })
+      const error = drive()
+      state.lock((inout s) => { s.locked = false })
+      return error
+    },
+    next: (workflow, version) => {
+      assert(workflow == "welcome" && version == 2)
+      if (state.lock((inout s) => s.result) != "") return null
+      return { id: "existing", input: "Ada", length: 2, uncertain: false }
+    },
+    begin: (id, pos, kind, name, input) => {
+      assert(id == "existing")
+      return { event: pos == 0 ? saved : pending, created: false }
+    },
+    confirm: (id, pos, output) => {
+      assert(pos == 1 && output == "sent")
+      const count = state.lock((inout s) => { assert(s.locked); s.calls++; return s.calls })
+      // Storage errors are not suspension, even with the same message.
+      if (count == 1) return { message: "waiting" }
+      return null
+    },
+    resume: (id, pos, event) => unexpected,
+    finish: (id, status, result) => {
+      assert(status == "completed")
+      state.lock((inout s) => { s.result = result })
+      return null
+    }
+  }
+}
+
+function welcome(run: Run, user: string): string throws DurableError {
+  const profile = try run.step("read", user, () => { assert(false); return "" })
+  return try run.effect("send", profile, withIdempotencyKey, (key) => {
+    assert(key == "original")
+    return "sent"
+  })
+}
+
+export function main(): void throws DurableError {
+  const initial: State = { locked: false, result: "", calls: 0 }
+  const state = new Mutex(initial)
+  let store = open(journal(state))
+  try store.bind("welcome", 2, (run, input) => catch (welcome(run, input)) { e => e })
+  const handle = try store.openRun("existing")
+  assert((try handle.history()).length == 2)
+  let interrupted = false
+  catch (store.driveUntilIdle()) { e => { interrupted = e.message.includes("waiting") } }
+  assert(interrupted && !state.lock((inout s) => s.locked))
+  try store.driveUntilIdle()
+  assert((try handle.result()) == "sent")
+  assert(state.lock((inout s) => !s.locked && s.calls == 2))
+}

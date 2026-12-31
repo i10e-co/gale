@@ -1,0 +1,32 @@
+import { sqlite } from "std/durable/adapters/sqlite"
+import { open, Run, DurableError, Outcome, withIdempotencyKey } from "std/durable"
+import { writeAtomic } from "std/fs"
+import { print } from "std/io"
+
+// A local mailbox: retrying a key replaces the same file, not a second letter.
+function deliver(message: string, key: string): Outcome {
+  const path = "letter-" + key + ".txt"
+  const error = writeAtomic(path, message)
+  if (error != "") return { message: error }
+  return path
+}
+
+function onboard(run: Run, user: string): string throws DurableError {
+  const profile = try run.step("profile", user, () => {
+    print("Looking up profile")
+    return user.toUpperCase()
+  })
+  try run.sleep("welcome-delay", 2000)
+  const message = "Welcome, " + profile + "!"
+  return try run.effect("send", message, withIdempotencyKey, (key) => deliver(message, key))
+}
+
+export function main(): void throws DurableError {
+  let db = open(try sqlite("work.db"))
+  const workflow = try db.bind("onboard", 1, (run, user) => catch (onboard(run, user)) { e => e })
+  const handle = try workflow.start("signup:ada", "Ada")
+  try db.driveUntilIdle()
+  const state = try handle.status()
+  print(state)
+  if (state == "completed") print(try handle.result())
+}

@@ -63,9 +63,11 @@ jobs:
       - name: Run the handbook examples
         if: matrix.check == 'style'
         run: GLC=target/release/glc python3 tests/test_handbook.py
-      - name: Verify RPC and PTYs on Apple silicon
+      - name: Verify RPC, durable execution and PTYs on Apple silicon
         if: matrix.check == 'style'
         run: |
           python3 tests/rpc.py target/release/glc --backend native
           python3 tests/dev.py target/release/glc --backend native
+          python3 tests/durable.py target/release/glc --backend native
+          python3 tests/durable.py target/release/glc --backend llvm
           python3 tests/pty.py target/release/glc --backend native

@@ -53,6 +53,10 @@ sed -E 's/[0-9a-f]{64}  gale-/00000000000000000000000000000000000000000000000000
     bash "$work/offline kit/install.sh" --name gale-test --prefix "$work/new location" --no-modify-path
     [[ $("$work/new location/bin/gale-test" run -- Ada) = 'Hello, Ada!' ]]
     mv "$work/curl" "$work/bin/curl"
+    # Verify that the kit includes the adapter and can link without an SDK.
+    glc run "$root/tests/durable_adapter.gl"
+    glc build "$root/docs/examples/durable.gl" -o welcome
+    [[ $(./welcome) = $'Looking up profile\nsleeping' ]]
     glc run "$root/tests/run/fs.gl"
     glc run "$root/tests/run/http_loopback.gl"
     glc run "$root/tests/standalone/hello.gl" --no-std --no-runtime

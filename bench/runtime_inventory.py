@@ -279,6 +279,9 @@ def declarations(root, abi):
             else:
                 if m := re.search(r"\bfunction (\w+)", line):
                     caller = m[1]
+                # Embedded SQL and other strings are not calls to runtime symbols.
+                if abi == "gale":
+                    line = re.sub(r'"(?:\\.|[^"\\])*"', "", line)
                 for name in re.findall(rf"(?<!function )\b({abi}_\w+)\(", line):
                     users[name].append(f"std/{path.stem}.{caller}:{i}")
     header = root / f"runtime/{abi}.h"

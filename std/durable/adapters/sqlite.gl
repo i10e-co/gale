@@ -1,0 +1,261 @@
+// Embedded, single-driver workflows. No database pointer escapes into a Gale
+// value: transactions own their connection, even on a throwing return path.
+import { address, addressOf, bytesAddress } from "std/memory"
+import { fromByte } from "std/bytes"
+import { cwd } from "std/fs"
+import { Adapter, DurableError, Event, Failure, Intent, Next, Resumption, Snapshot } from "std/durable"
+
+extern "C" {
+  function sqlite3_open_v2(path: int, out: int, flags: i32, vfs: int): i32
+  function sqlite3_close(db: int): i32
+  function sqlite3_busy_timeout(db: int, ms: i32): i32
+  function sqlite3_errmsg(db: int): int
+  function sqlite3_prepare_v2(db: int, sql: int, n: i32, out: int, tail: int): i32
+  function sqlite3_bind_text(stmt: int, index: i32, data: int, n: i32, destroy: int): i32
+  function sqlite3_step(stmt: int): i32
+  function sqlite3_column_count(stmt: int): i32
+  function sqlite3_column_text(stmt: int, index: i32): int
+  function sqlite3_column_bytes(stmt: int, index: i32): i32
+  function sqlite3_finalize(stmt: int): i32
+  function realpath(path: int, resolved: int): int
+  function free(p: int): void
+  function strlen(p: int): int
+  function gale_str_new(p: int, n: int): string
+}
+
+function fault(message: string): DurableError { return { message } }
+function databaseError(db: int): DurableError {
+  unsafe {
+    const p = sqlite3_errmsg(db)
+    return fault("durable: " + gale_str_new(p, strlen(p)))
+  }
+}
+function connect(path: string, create: bool, timeout: i32): int throws DurableError {
+  if (path == "" || path.includes(fromByte(0))) throw fault("invalid database path")
+  let db = 0
+  unsafe {
+    const flags: i32 = create ? 6 : 2
+    if (sqlite3_open_v2(bytesAddress(path), address(addressOf(&db)), flags, 0) != 0 || sqlite3_busy_timeout(db, timeout) != 0) {
+      const error = databaseError(db)
+      sqlite3_close(db)
+      throw error
+    }
+  }
+  return db
+}
+
+type Query = { sql: string, args: string[] }
+function q(sql: string, args: string[]): Query { return { sql, args } }
+function query(db: int, cmd: Query): string[][] throws DurableError {
+  let stmt = 0
+  let rows: string[][] = []
+  unsafe {
+    const sql = cmd.sql
+    if (sqlite3_prepare_v2(db, bytesAddress(sql), -1, address(addressOf(&stmt)), 0) != 0) throw databaseError(db)
+    for (let i = 0; i < cmd.args.length; i++) {
+      const arg = cmd.args[i]
+      // SQLITE_TRANSIENT: SQLite copies the bytes before the borrow ends.
+      if (arg.length > 2147483647 || sqlite3_bind_text(stmt, i32(i + 1), bytesAddress(arg), i32(arg.length), -1) != 0) {
+        const error = databaseError(db)
+        sqlite3_finalize(stmt)
+        throw error
+      }
+    }
+    const count = sqlite3_column_count(stmt)
+    let rc = sqlite3_step(stmt)
+    while (rc == 100) {
+      let row: string[] = []
+      for (let i = 0; i < int(count); i++) {
+        const p = sqlite3_column_text(stmt, i32(i))
+        if (p == 0) {
+          sqlite3_finalize(stmt)
+          throw fault("missing journal value")
+        }
+        row.push(gale_str_new(p, int(sqlite3_column_bytes(stmt, i32(i)))))
+      }
+      rows.push(row)
+      rc = sqlite3_step(stmt)
+    }
+    if (sqlite3_finalize(stmt) != 0 || rc != 101) throw databaseError(db)
+  }
+  return rows
+}
+function batch(db: int, commands: Query[]): string[][] throws DurableError {
+  if (commands.length > 1) try query(db, q("BEGIN IMMEDIATE", []))
+  let rows: string[][] = []
+  for (const cmd of commands) rows = try query(db, cmd)
+  if (commands.length > 1) try query(db, q("COMMIT", []))
+  return rows
+}
+function execute(path: string, commands: Query[], create: bool): string[][] throws DurableError {
+  const db = try connect(path, create, 5000)
+  const rows = catch (batch(db, commands)) { e => {
+    unsafe { sqlite3_close(db) } // rolls back any incomplete transaction
+    throw e
+  } }
+  unsafe { sqlite3_close(db) }
+  return rows
+}
+function tx(path: string, commands: Query[]): string[][] throws DurableError {
+  return try execute(path, commands, false)
+}
+
+function initialize(file: string): string throws DurableError {
+  const dir = cwd()
+  if (file == "" || file == ":memory:" || dir == "") throw fault("expected persistent file")
+  const path = file.startsWith("/") ? file : dir + "/" + file
+  // A future incompatible schema must not silently replay an older journal.
+  const schema = try execute(path, [
+    q("CREATE TABLE IF NOT EXISTS gale_format(slot INTEGER PRIMARY KEY CHECK(slot=1), version INTEGER NOT NULL)", []),
+    q("INSERT OR IGNORE INTO gale_format VALUES(1,1)", []),
+    q("SELECT version FROM gale_format WHERE slot=1", [])
+  ], true)
+  if (schema.length != 1 || schema[0][0] != "1") throw fault("unsupported durable schema")
+  try execute(path, [
+    q("CREATE TABLE IF NOT EXISTS gale_runs(id TEXT PRIMARY KEY, workflow TEXT NOT NULL, version INTEGER NOT NULL, input TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'ready', result TEXT NOT NULL DEFAULT '', wake INTEGER NOT NULL DEFAULT 0, waiting TEXT NOT NULL DEFAULT '')", []),
+    q("CREATE INDEX IF NOT EXISTS gale_ready ON gale_runs(workflow,version,state,wake)", []),
+    q("CREATE TABLE IF NOT EXISTS gale_events(id TEXT, pos INTEGER, kind TEXT NOT NULL, name TEXT NOT NULL, input TEXT NOT NULL, token TEXT NOT NULL, wake INTEGER NOT NULL, output TEXT, PRIMARY KEY(id,pos))", []),
+    q("CREATE TABLE IF NOT EXISTS gale_signals(seq INTEGER PRIMARY KEY, id TEXT NOT NULL, name TEXT NOT NULL, payload TEXT NOT NULL)", []),
+    q("CREATE INDEX IF NOT EXISTS gale_inbox ON gale_signals(id,name,seq)", [])
+  ], false)
+  // Resolve symlinks before deriving the separate driver lock path.
+  unsafe {
+    const p = realpath(bytesAddress(path), 0)
+    if (p == 0) throw fault("cannot resolve database path")
+    const canonical = gale_str_new(p, strlen(p))
+    free(p)
+    return canonical
+  }
+}
+
+function start(path: string, id: string, workflow: string, version: int, input: string): void throws DurableError {
+  const rows = try tx(path, [
+    q("INSERT INTO gale_runs(id,workflow,version,input) VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING", [id, workflow, string(version), input]),
+    q("SELECT workflow,version,input FROM gale_runs WHERE id=?", [id])
+  ])
+  if (rows.length != 1) throw fault("missing run after start")
+  const row = rows[0]
+  if (row[0] != workflow || row[1] != string(version) || row[2] != input) throw fault("run ID conflict")
+}
+function snapshot(path: string, id: string): Snapshot throws DurableError {
+  const rows = try tx(path, [q("SELECT state,result FROM gale_runs WHERE id=?", [id])])
+  if (rows.length == 0) throw fault("unknown run")
+  return { state: rows[0][0], result: rows[0][1] }
+}
+function event(row: string[]): Event {
+  return { name: row[0], kind: row[1], input: row[2], confirmed: row[3] == "1", output: row[4], key: row[5], wakeMs: parseInt(row[6]) ?? 0 }
+}
+const fields = "name,kind,input,output IS NOT NULL,coalesce(output,''),token,wake"
+const active = "state IN ('ready','sleeping','waiting')"
+const uncertain = "EXISTS(SELECT 1 FROM gale_events e WHERE e.id=gale_runs.id AND kind='unsafe' AND output IS NULL)"
+function history(path: string, id: string): Event[] throws DurableError {
+  const rows = try tx(path, [q("SELECT " + fields + " FROM gale_events WHERE id=? ORDER BY pos", [id])])
+  return rows.map(event)
+}
+function signal(path: string, id: string, name: string, payload: string): void throws DurableError {
+  const rows = try tx(path, [
+    q("INSERT INTO gale_signals(id,name,payload) SELECT id,?,? FROM gale_runs WHERE id=? AND " + active, [name, payload, id]),
+    q("UPDATE gale_runs SET state='ready' WHERE id=? AND state='waiting' AND waiting=?", [id, name]),
+    q("SELECT id FROM gale_runs WHERE id=? AND " + active, [id])
+  ])
+  if (rows.length == 0) throw fault("run not active")
+}
+function cancel(path: string, id: string): void throws DurableError {
+  try tx(path, [q("UPDATE gale_runs SET state=CASE WHEN " + uncertain + " THEN 'unknown' ELSE 'cancelled' END WHERE id=? AND " + active, [id])])
+}
+
+// Epoch milliseconds (std/time is process-relative). Use SQLite's stable
+// 'now' within each statement; never recompute a recorded deadline.
+const now = "CAST(round((julianday('now')-2440587.5)*86400000) AS INTEGER)"
+function terminate(path: string, id: string, state: string, message: string): void throws DurableError {
+  try tx(path, [q("UPDATE gale_runs SET state=CASE WHEN " + uncertain + " THEN 'unknown' ELSE ? END,result=? WHERE id=? AND state='ready'", [state, message, id])])
+}
+function settle(path: string, id: string, pos: string, value: string): void throws DurableError {
+  try tx(path, [q("UPDATE gale_events SET output=? WHERE id=? AND pos=? AND output IS NULL", [value, id, pos])])
+}
+function resume(path: string, id: string, pos: string, saved: Event): Resumption {
+  if (saved.kind == "wait") {
+    const name = saved.name
+    // Consume the oldest matching signal and confirm its payload together.
+    // Registering the wait in this transaction prevents lost wakeups.
+    const rows = catch (tx(path, [
+      q("UPDATE gale_events SET output=(SELECT payload FROM gale_signals WHERE id=? AND name=? ORDER BY seq LIMIT 1) WHERE id=? AND pos=?", [id, name, id, pos]),
+      q("DELETE FROM gale_signals WHERE seq=(SELECT seq FROM gale_signals WHERE id=? AND name=? ORDER BY seq LIMIT 1)", [id, name]),
+      q("UPDATE gale_runs SET state='waiting',waiting=? WHERE id=? AND state='ready' AND EXISTS(SELECT 1 FROM gale_events WHERE id=? AND pos=? AND output IS NULL)", [name, id, id, pos]),
+      q("SELECT output FROM gale_events WHERE id=? AND pos=? AND output IS NOT NULL", [id, pos])
+    ])) { e => { return e } }
+    if (rows.length == 0) return null
+    return rows[0][0]
+  }
+  const rows = catch (tx(path, [
+    q("UPDATE gale_events SET output='' WHERE id=? AND pos=? AND wake<=" + now, [id, pos]),
+    q("UPDATE gale_runs SET state='sleeping',wake=? WHERE id=? AND state='ready' AND EXISTS(SELECT 1 FROM gale_events WHERE id=? AND pos=? AND output IS NULL)", [string(saved.wakeMs), id, id, pos]),
+    q("SELECT output FROM gale_events WHERE id=? AND pos=? AND output IS NOT NULL", [id, pos])
+  ])) { e => { return e } }
+  if (rows.length == 0) return null
+  return ""
+}
+function begin(path: string, id: string, pos: string, kind: string, name: string, input: string): Intent throws DurableError {
+  const rows = try tx(path, [
+    q("INSERT INTO gale_events(id,pos,kind,name,input,token,wake) SELECT id,?,?,?,?,CASE WHEN ?='keyed' THEN lower(hex(randomblob(16))) ELSE '' END,CASE WHEN ?='sleep' THEN " + now + "+? ELSE 0 END FROM gale_runs WHERE id=? AND state='ready' ON CONFLICT(id,pos) DO NOTHING", [pos, kind, name, input, kind, kind, input, id]),
+    q("SELECT " + fields + ",changes() FROM gale_events WHERE id=? AND pos=? AND EXISTS(SELECT 1 FROM gale_runs WHERE id=? AND state='ready')", [id, pos, id])
+  ])
+  if (rows.length == 0) throw fault("inactive")
+  return { event: event(rows[0]), created: rows[0][7] == "1" }
+}
+function next(path: string, workflow: string, version: int): Next {
+  const rows = catch (tx(path, [
+    q("UPDATE gale_runs SET state='ready' WHERE workflow=? AND version=? AND state='sleeping' AND wake<=" + now, [workflow, string(version)]),
+    q("SELECT id,input,(SELECT coalesce(max(pos)+1,0) FROM gale_events WHERE id=gale_runs.id)," + uncertain + " FROM gale_runs WHERE workflow=? AND version=? AND state='ready' ORDER BY wake,rowid LIMIT 1", [workflow, string(version)])
+  ])) { e => { return e } }
+  if (rows.length == 0) return null
+  const row = rows[0]
+  const length = parseInt(row[2])
+  if (length == null) return fault("invalid journal length")
+  return { id: row[0], input: row[1], length, uncertain: row[3] == "1" }
+}
+
+// A dedicated SQLite lock file gives one local driver, released by the OS
+// on death, without holding a writer lock on the workflow database.
+function exclusive(path: string, drive: () => Failure): Failure {
+  const lock = catch (connect(path + ".driver", true, 0)) { e => { return e } }
+  catch (query(lock, q("BEGIN IMMEDIATE", []))) { e => {
+    unsafe { sqlite3_close(lock) }
+    return fault("cannot acquire driver: " + e.message)
+  } }
+  const error = drive()
+  unsafe { sqlite3_close(lock) }
+  return error
+}
+
+export function sqlite(file: string): Adapter throws DurableError {
+  const path = try initialize(file)
+  return {
+    start: (id, workflow, version, input) => {
+      catch (start(path, id, workflow, version, input)) { e => { return e } }
+      return null
+    },
+    snapshot: (id) => catch (snapshot(path, id)) { e => e },
+    history: (id) => catch (history(path, id)) { e => e },
+    signal: (id, name, payload) => {
+      catch (signal(path, id, name, payload)) { e => { return e } }
+      return null
+    },
+    cancel: (id) => {
+      catch (cancel(path, id)) { e => { return e } }
+      return null
+    },
+    exclusive: (drive) => exclusive(path, drive),
+    next: (workflow, version) => next(path, workflow, version),
+    begin: (id, pos, kind, name, input) => catch (begin(path, id, string(pos), kind, name, input)) { e => e },
+    confirm: (id, pos, output) => {
+      catch (settle(path, id, string(pos), output)) { e => { return e } }
+      return null
+    },
+    resume: (id, pos, saved) => resume(path, id, string(pos), saved),
+    finish: (id, state, result) => {
+      catch (terminate(path, id, state, result)) { e => { return e } }
+      return null
+    }
+  }
+}

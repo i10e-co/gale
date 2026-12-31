@@ -61,7 +61,14 @@ def darwin_imports(lib, notices):
         "4f96f1402e1950b1764ac6accd0d2b9c1ca197b7783caae5e838fd0a4b474028",
     )
     zig_import("LICENSE", notices / "zig.txt", "5c537d6853e005298a285d508cff9ac7192cea23576c840d485b2b586a7ff177")
-    # The only other system imports are the TLS functions declared by Gale.
+    source = (ROOT / "std/durable/adapters/sqlite.gl").read_text()
+    symbols = re.findall(r"^  function (sqlite3_\w+)\(", source, re.M)
+    (lib / "sqlite3.tbd").write_text(
+        "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\n"
+        "install-name: '/usr/lib/libsqlite3.dylib'\n"
+        "exports:\n  - targets: [ arm64-macos, x86_64-macos ]\n"
+        f"    symbols: [ {', '.join('_' + symbol for symbol in symbols)} ]\n...\n"
+    )
     source = (ROOT / "runtime/http_stream.gl").read_text()
     for framework, prefix in (("Security", "SSL|Sec"), ("CoreFoundation", "CF")):
         symbols = re.findall(rf"^  function ((?:{prefix})\w+)\(", source, re.M)

@@ -1,0 +1,72 @@
+import { sqlite } from "std/durable/adapters/sqlite"
+import { open, Run, DurableError, withIdempotencyKey, stopIfUncertain } from "std/durable"
+import { args, env } from "std/process"
+import { writeAtomic, readOptional } from "std/fs"
+import { sleepMs } from "std/time"
+import { print } from "std/io"
+import { cancellationToken, cancel, spawn } from "std/task"
+
+// The harness kills the process at selected boundaries, never via a Gale exit.
+function checkpoint(stage: string): void {
+  if (env("HOLD") == stage) {
+    assert(writeAtomic("paused", stage) == "")
+    while (true) sleepMs(100)
+  }
+}
+function record(file: string, value: string): void {
+  assert(writeAtomic(file, readOptional(file).data + value + "\n") == "")
+}
+function flow(r: Run, input: string): string throws DurableError {
+  if (input == "bench") return try r.step("unit", input, () => "done")
+  const change = env("CHANGE") ?? ""
+  if (change == "short") return "truncated"
+  const profile = try r.step(change == "name" ? "changed" : "fetch", change == "input" ? "new" : input, () => {
+    record("fetches", input)
+    checkpoint("fetch")
+    return "profile:" + input
+  })
+  if (input == "fail") throw { message: "explicit failure" }
+  if (input == "timer") try r.sleep("delay", 1500)
+  if (input == "wait") {
+    const a = try r.waitFor("ok")
+    const b = try r.waitFor("ok")
+    return a + ":" + b
+  }
+  const policy = input == "unsafe" ? stopIfUncertain : withIdempotencyKey
+  const receipt = try r.effect("send", profile, policy, (key) => {
+    if (input == "unsafe") assert(key == "")
+    else assert(key != "")
+    record("attempts", key)
+    // Stand-in for a service that deduplicates by the supplied key.
+    if (key == "" || !readOptional("sent").data.includes(key)) record("sent", key)
+    checkpoint("sent")
+    return profile + ":receipt"
+  })
+  checkpoint("confirmed")
+  return receipt
+}
+export function main(): void throws DurableError {
+  const a = args()
+  let db = open(try sqlite("work.db"))
+  const version = a[0] == "other" ? 2 : 1
+  const w = try db.bind("test", version, (r, s) => catch (flow(r, s)) { e => e })
+  if (a[0] == "bench") {
+    for (let i = 0; i < (parseInt(a[1]) ?? 0); i++) try w.start(string(i), "bench")
+    try db.driveUntilIdle()
+    return
+  }
+  const h = a[0] == "run" || a[0] == "serve" || a[0] == "start" ? try w.start("id", a[1]) : try db.openRun("id")
+  if (a[0] == "signal") try h.signal(a[1], a[2])
+  if (a[0] == "cancel") try h.cancel()
+  if (a[0] == "serve") {
+    const token = cancellationToken()
+    spawn(() => { sleepMs(2500); cancel(token) })
+    try db.serve(token)
+  }
+  if (a[0] == "run" || a[0] == "other" || a[0] == "drive") try db.driveUntilIdle()
+  checkpoint("idle")
+  const state = try h.status()
+  print(state)
+  if (state == "completed") print(try h.result())
+  for (const e of try h.history()) print(`${e.kind}:${e.confirmed}:${e.wakeMs}`)
+}

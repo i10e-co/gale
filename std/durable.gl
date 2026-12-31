@@ -1,0 +1,233 @@
+// Replay is independent of storage. Adapters implement these atomic journal
+// operations, not workflow callbacks. See docs/durable.md for invariants.
+import { Mutex, CancellationToken, isCancelled } from "std/task"
+import { sleepMs } from "std/time"
+
+export type DurableError = { message: string }
+export type Outcome = string | DurableError
+function fault(message: string): DurableError { return { message } }
+export type Event = { name: string, kind: string, input: string, confirmed: bool, output: string, key: string, wakeMs: int }
+export type EffectPolicy = "withIdempotencyKey" | "stopIfUncertain"
+export const withIdempotencyKey: EffectPolicy = "withIdempotencyKey"
+export const stopIfUncertain: EffectPolicy = "stopIfUncertain"
+
+export type Snapshot = { state: string, result: string }
+export type Ready = { id: string, input: string, length: int, uncertain: bool }
+export type Intent = { event: Event, created: bool }
+export type JournalResult<T> = T | DurableError
+export type Failure = DurableError | null
+export type Next = Ready | null | DurableError
+export type Resumption = string | null | DurableError
+
+export type Adapter = {
+  start: (id: string, workflow: string, version: int, input: string) => Failure,
+  snapshot: (id: string) => JournalResult<Snapshot>,
+  history: (id: string) => JournalResult<Event[]>,
+  signal: (id: string, name: string, payload: string) => Failure,
+  cancel: (id: string) => Failure,
+  exclusive: (drive: () => Failure) => Failure,
+  next: (workflow: string, version: int) => Next,
+  begin: (id: string, position: int, kind: string, name: string, input: string) => JournalResult<Intent>,
+  confirm: (id: string, position: int, output: string) => Failure,
+  resume: (id: string, position: int, event: Event) => Resumption,
+  finish: (id: string, state: string, result: string) => Failure
+}
+
+function check(error: Failure): void throws DurableError {
+  if (error != null) throw error
+}
+function unwrap<T>(result: JournalResult<T>): T throws DurableError {
+  return match (result) {
+    value as T => value,
+    error as DurableError => { throw error }
+  }
+}
+
+export type Handle = { adapter: Adapter, id: string }
+export type Workflow = { adapter: Adapter, name: string, version: int }
+export type Run = { handle: Handle, cursor: Mutex<Cursor> }
+type Cursor = { position: int, busy: bool, stopped: bool, error: string, suspended: bool }
+type Binding = { workflow: Workflow, invoke: (Run, string) => Outcome }
+export type DurableStore = { adapter: Adapter, bindings: Binding[] }
+
+export function open(adapter: Adapter): DurableStore {
+  return { adapter, bindings: [] }
+}
+
+impl Workflow {
+  function start(self, id: string, input: string): Handle throws DurableError {
+    if (id == "") throw fault("missing run ID")
+    try check(self.adapter.start(id, self.name, self.version, input))
+    return { adapter: self.adapter, id }
+  }
+}
+impl Handle {
+  function status(self): string throws DurableError { return (try unwrap(self.adapter.snapshot(self.id))).state }
+  function result(self): string throws DurableError {
+    const row = try unwrap(self.adapter.snapshot(self.id))
+    if (row.state != "completed") throw fault(row.state + ": " + row.result)
+    return row.result
+  }
+  function history(self): Event[] throws DurableError { return try unwrap(self.adapter.history(self.id)) }
+  function signal(self, name: string, payload: string): void throws DurableError {
+    try check(self.adapter.signal(self.id, name, payload))
+  }
+  function cancel(self): void throws DurableError { try check(self.adapter.cancel(self.id)) }
+}
+
+function terminate(h: Handle, state: string, message: string): void throws DurableError {
+  try check(h.adapter.finish(h.id, state, message))
+}
+function replay(run: Run, pos: int, kind: string, name: string, input: string, action: (string) => Outcome): string throws DurableError {
+  const h = run.handle
+  const intent = try unwrap(h.adapter.begin(h.id, pos, kind, name, input))
+  const saved = intent.event
+  if (saved.kind != kind || saved.name != name || saved.input != input) {
+    try terminate(h, "diverged", "operation mismatch at " + string(pos))
+    throw fault("diverged")
+  }
+  if (saved.confirmed) return saved.output
+  if (kind == "keyed" && saved.key == "") throw fault("missing idempotency key")
+  if (kind == "wait" || kind == "sleep") {
+    return match (h.adapter.resume(h.id, pos, saved)) {
+      value as string => value,
+      error as DurableError => { throw error },
+      null => {
+        // A concurrent signal may already have returned the run to ready.
+        run.cursor.lock((inout c) => { c.suspended = true })
+        throw fault(kind == "wait" ? "waiting" : "sleeping")
+      }
+    }
+  }
+  if (kind == "unsafe" && !intent.created) {
+    try terminate(h, "unknown", "unconfirmed effect")
+    throw fault("unknown")
+  }
+  // The intent is committed, and no journal transaction spans user code.
+  const outcome = action(saved.key)
+  return match (outcome) {
+    value as string => {
+      try check(h.adapter.confirm(h.id, pos, value))
+      value
+    },
+    error as DurableError => {
+      try terminate(h, kind == "step" ? "failed" : "unknown", error.message)
+      throw error
+    }
+  }
+}
+function operation(run: Run, kind: string, name: string, input: string, action: (string) => Outcome): string throws DurableError {
+  const pos = run.cursor.lock((inout c) => {
+    if (c.busy || c.stopped) return -1
+    c.busy = true
+    return c.position
+  })
+  if (pos < 0) throw fault("nested or inactive run")
+  const value = catch (replay(run, pos, kind, name, input, action)) { e => {
+    run.cursor.lock((inout c) => { c.stopped = true; c.error = e.message })
+    throw e
+  } }
+  run.cursor.lock((inout c) => {
+    c.busy = false
+    c.position += 1
+  })
+  return value
+}
+impl Run {
+  function step(self, name: string, input: string, repeatable: () => Outcome): string throws DurableError {
+    return try operation(self, "step", name, input, (key) => repeatable())
+  }
+  function effect(self, name: string, input: string, policy: EffectPolicy, send: (string) => Outcome): string throws DurableError {
+    const kind = match (policy) {
+      "withIdempotencyKey" => "keyed",
+      "stopIfUncertain" => "unsafe"
+    }
+    return try operation(self, kind, name, input, send)
+  }
+  function sleep(self, name: string, ms: int): void throws DurableError {
+    if (ms < 0 || ms > 3153600000000) throw fault("invalid delay")
+    try operation(self, "sleep", name, string(ms), (key) => "")
+  }
+  function waitFor(self, name: string): string throws DurableError {
+    return try operation(self, "wait", name, "", (key) => "")
+  }
+}
+
+function driveOne(binding: Binding): bool throws DurableError {
+  const w = binding.workflow
+  const item = match (w.adapter.next(w.name, w.version)) {
+    null => { return false },
+    error as DurableError => { throw error },
+    ready as Ready => ready
+  }
+  const h: Handle = { adapter: w.adapter, id: item.id }
+  // A driver died between committing the intent and confirming the effect.
+  // Classify it even if the workflow code has since changed.
+  if (item.length < 0 || item.id == "") throw fault("invalid ready run")
+  if (item.uncertain) {
+    try terminate(h, "unknown", "unconfirmed effect")
+    return true
+  }
+  const initial: Cursor = { position: 0, busy: false, stopped: false, error: "", suspended: false }
+  const run: Run = { handle: h, cursor: new Mutex(initial) }
+  const outcome = binding.invoke(run, item.input)
+  const end = run.cursor.lock((inout c) => {
+    const saved = c
+    c.stopped = true
+    return saved
+  })
+  if (end.stopped || end.busy) {
+    // Suspension, cancellation and recorded failures already changed state.
+    // A still-ready run indicates a storage failure unless the run suspended.
+    if (!end.suspended && (try h.status()) == "ready") throw fault("journal interrupted: " + end.error)
+    return true
+  }
+  if (end.position < item.length) {
+    try terminate(h, "diverged", "workflow ended before journal")
+    return true
+  }
+  match (outcome) {
+    value as string => { try terminate(h, "completed", value) },
+    error as DurableError => { try terminate(h, "failed", error.message) }
+  }
+  return true
+}
+function drain(bindings: Binding[], token: CancellationToken | null): void throws DurableError {
+  let progress = true
+  while (progress) {
+    progress = false
+    for (const binding of bindings) {
+      if (token != null && isCancelled(token)) return
+      if (try driveOne(binding)) progress = true
+    }
+  }
+}
+function drive(store: DurableStore, token: CancellationToken | null): void throws DurableError {
+  try check(store.adapter.exclusive(() => {
+    catch (drain(store.bindings, token)) { e => { return e } }
+    return null
+  }))
+}
+impl DurableStore {
+  function bind(inout self, name: string, version: int, invoke: (Run, string) => Outcome): Workflow throws DurableError {
+    if (name == "" || version < 1) throw fault("invalid workflow")
+    for (const b of self.bindings) {
+      if (b.workflow.name == name && b.workflow.version == version) throw fault("duplicate binding")
+    }
+    const workflow: Workflow = { adapter: self.adapter, name, version }
+    self.bindings.push({ workflow, invoke })
+    return workflow
+  }
+  function openRun(self, id: string): Handle throws DurableError {
+    const h: Handle = { adapter: self.adapter, id }
+    try h.status()
+    return h
+  }
+  function driveUntilIdle(self): void throws DurableError { try drive(self, null) }
+  function serve(self, token: CancellationToken): void throws DurableError {
+    while (!isCancelled(token)) {
+      try drive(self, token)
+      sleepMs(100)
+    }
+  }
+}

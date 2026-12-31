@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Linux host gate. Requires stable Rust, LLVM 23.1, GNU cc/binutils, Python 3
-# and OpenSSL (including development files). Run with bash tests/linux-llvm.sh.
+# OpenSSL (including development files) and libsqlite3.so.0. Run with bash tests/linux-llvm.sh.
 # Optionally pass a trusted application directory to exercise its integration task.
 set -euo pipefail
 if (( $# > 1 )); then echo "usage: $0 [project-directory]" >&2; exit 2; fi
@@ -105,6 +105,7 @@ grep -F 'libssl.so' "$work/tls.dynamic"
 python3 tests/http_tls.py "$work/tls"
 probe secure "$glc" build tests/http_stream_secure.gl --backend llvm
 python3 tests/http_stream_secure.py "$work/secure"
+python3 tests/durable.py "$glc" --backend llvm
 python3 tests/rpc.py "$glc" --backend llvm
 python3 tests/dev.py "$glc" --backend llvm
 python3 tests/pty.py "$glc" --backend llvm
