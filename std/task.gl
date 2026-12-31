@@ -1,4 +1,5 @@
 // Tasks that run at the same time, and the tools they use to share data.
+import { address, addressOf, functionAddress, load, pointer } from "std/memory"
 import { sleepMs } from "std/time"
 
 export function sleep(ms: int): void { sleepMs(ms) }
@@ -53,4 +54,42 @@ export extern "intrinsic" {
 impl<T> Channel<T> {
   // A copy of the handle for another task, not a copy of the queue.
   function sender(self): Channel<T> { return self }
+}
+
+// Unlike spawn (joined at process exit), scoped workers must all finish
+// before their supervisor returns to its caller. No global task registry.
+extern "C" {
+  function pthread_create(thread: int, attr: int, start: int, arg: int): i32
+  function pthread_join(thread: int, result: int): i32
+}
+function enterWorker(arg: int): int {
+  unsafe {
+    const run = load(pointer<() => void>(arg))
+    run()
+  }
+  return 0
+}
+export function withWorkers(count: int, worker: (int) => void, supervise: () => void): bool {
+  if (count < 1) return false
+  const start = new Channel<int>()
+  let entry = () => {
+    const index = start.receive()
+    if (index >= 0) worker(index)
+  }
+  let threads: int[] = []
+  unsafe {
+    // Freeze the borrowed closure until every reader has joined. Gate the
+    // workers so a partial pthread_create failure never starts user work.
+    const arg = address(addressOf(&entry))
+    for (let i = 0; i < count; i++) {
+      let thread = 0
+      if (pthread_create(address(addressOf(&thread)), 0, functionAddress(enterWorker), arg) != 0) break
+      threads.push(thread)
+    }
+    const started = threads.length == count
+    for (let i = 0; i < threads.length; i++) start.send(started ? i : -1)
+    if (started) supervise()
+    for (const thread of threads) assert(pthread_join(thread, 0) == 0)
+    return started
+  }
 }

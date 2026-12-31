@@ -9,6 +9,8 @@ import sys
 import tempfile
 import time
 
+import durable_lifecycle
+
 
 def test(root, exe):
     def run(*args, change="", error=""):
@@ -126,7 +128,7 @@ def test(root, exe):
     case = directory("failure")
     assert run("run", "fail")[0] == run("drive")[0] == "failed"
     with sqlite3.connect(case / "work.db") as sql:
-        sql.execute("UPDATE gale_format SET version=2")
+        sql.execute("UPDATE gale_format SET version=999")
     run("drive", error="unsupported durable schema")
     case = directory("serve")
     assert run("serve", "timer")[0] == "completed"
@@ -194,3 +196,21 @@ if __name__ == "__main__":
             assert b"libsqlite3" not in subprocess.check_output([*inspect, adapter])
             print("PASS: application-defined journal, retry after interruption, no SQLite dependency")
             test(root, exe)
+            lifecycle = root / "lifecycle"
+            subprocess.run(
+                [
+                    opts.compiler,
+                    "build",
+                    "tests/durable_lifecycle.gl",
+                    "--release",
+                    "--backend",
+                    opts.backend,
+                    "-o",
+                    lifecycle,
+                ],
+                check=True,
+            )
+            resolver = durable_lifecycle.instrument(root, opts.compiler, opts.backend)
+            cases = root / "cases"
+            cases.mkdir()
+            durable_lifecycle.exercise(cases, lifecycle, resolver)

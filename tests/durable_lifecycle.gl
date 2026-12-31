@@ -1,0 +1,209 @@
+// Driven from fresh processes by durable_lifecycle.py. Each run owns its
+// marker files. The receiver's applied record is independent of the journal.
+import {
+  open, Run, DurableError, Attempt, Outcome, retry, transient, retryAfter, permanent, uncertain,
+  stopIfUncertain, withIdempotencyKey, completed, notExecuted, abandoned
+} from "std/durable"
+import { sqlite } from "std/durable/adapters/sqlite"
+import { args, env } from "std/process"
+import { Mutex, Channel, cancellationToken, isCancelled, cancel, spawn } from "std/task"
+import { sleepMs, millis } from "std/time"
+import { writeAtomic, readOptional } from "std/fs"
+import { print } from "std/io"
+import { runCancellable } from "std/command"
+import { streamCancellable, readChunk, sendCancellable } from "std/http"
+
+function mark(file: string, value: string): void { assert(writeAtomic(file, value) == "") }
+function record(file: string, value: string): void { mark(file, readOptional(file).data + value + "\n") }
+function gate(name: string): void {
+  mark(name, "entered")
+  const deadline = millis() + 30000
+  while (readOptional("release").data == "") { assert(millis() < deadline); sleepMs(2) }
+}
+type Counts = { active: int, peak: int, done: int }
+type Gates = { counts: Mutex<Counts>, arrived: Channel<int>, proceed: Channel<int> }
+function barrier(g: Gates): string {
+  g.counts.lock((inout c) => {
+    c.active++
+    if (c.active > c.peak) c.peak = c.active
+  })
+  g.arrived.send(1)
+  g.proceed.receive()
+  g.counts.lock((inout c) => { c.active -= 1; c.done++ })
+  return "done"
+}
+function external(r: Run, input: string): Outcome {
+  const token = r.cancellationToken()
+  if (input == "command") {
+    const child = catch (runCancellable(["/bin/sh", "-c", "echo $$ > child; exec /bin/sleep 30"], 40, "", token)) { e => { return { message: e.message } } }
+    assert(child.interrupted)
+  } else if (input == "http") {
+    const response = catch (streamCancellable({ method: "GET", url: env("URL") ?? "", body: "", headers: [], timeoutSeconds: 20 }, token)) { e => { return { message: e.message } } }
+    while (true) {
+      const chunk = catch (readChunk(response.body)) { e => null }
+      if (chunk == null) break
+      mark("stream", "reading")
+    }
+  } else {
+    mark(input, "running")
+    while (!isCancelled(token)) sleepMs(1)
+  }
+  assert(isCancelled(token))
+  mark("observed", "cancelled")
+  if (input == "command") return { message: "uncertain" }
+  return "late success"
+}
+function attempt(mode: string, key: string): Attempt {
+  const count = readOptional("requests").data.split("\n").length
+  record("requests", "request:" + key)
+  if (mode == "interrupted" && count == 1) gate("inflight")
+  if (mode == "remote-key") {
+    const reply = catch (sendCancellable({
+      method: "POST", url: env("URL") ?? "", body: "article", headers: ["Idempotency-Key: " + key], timeoutSeconds: 4
+    }, cancellationToken())) { e => { return uncertain("lost response") } }
+    return reply.body
+  }
+  if (mode == "permanent") return permanent("no permission")
+  if (mode == "exhaust") return transient("provider busy")
+  if (mode == "throttle" || mode == "elapsed") return retryAfter(60000, "slow down")
+  if (mode == "keyed" || mode == "unsafe") {
+    if (key == "" || !readOptional("applied").data.includes(key)) record("applied", "applied:" + key)
+    if (count == 1) return uncertain("lost response")
+    return "receipt"
+  }
+  if (count < 3) return transient("retry")
+  return "ok"
+}
+function work(r: Run, input: string, g: Gates): string throws DurableError {
+  if (input == "race") {
+    try r.effect("first", "", stopIfUncertain, (key) => {
+      g.arrived.send(1)
+      g.proceed.receive()
+      return "sent"
+    })
+    return try r.step("second", "", () => { mark("second", "called"); return "ok" })
+  }
+  if (input == "barrier") return try r.step("barrier", "", () => barrier(g))
+  if (input == "sleep") { try r.sleep("day", 86400000); return "awake" }
+  if (input == "wait") return try r.waitFor("resume")
+  if (input == "fail") throw { message: "expected" }
+  if (input == "slow" || input == "other") {
+    const value = try r.step("blocked", input, () => {
+      record(input + "-calls", "call")
+      gate(input)
+      assert(!isCancelled(r.cancellationToken()))
+      return input
+    })
+    return value
+  }
+  if (input == "fast") return try r.step("now", input, () => { record("fast", "fast"); return "ok" })
+  if (input == "cancel" || input == "http" || input == "command" || input == "confirm") {
+    if (input == "command" || input == "confirm") try r.effect("external", input, stopIfUncertain, (key) => external(r, input))
+    else try r.step("external", input, () => external(r, input))
+    return try r.step("later", "", () => { mark("later", "unexpected"); return "bad" })
+  }
+  if (input == "publish") {
+    const body = try r.step("prepare", "", () => { record("prepared", "prepared"); return "article" })
+    const receipt = try r.effect("publish", body, stopIfUncertain, (key) => {
+      if (env("PAUSE") == "before") gate("before")
+      record("published", "applied")
+      if (env("PAUSE") == "after") gate("after")
+      if (env("PAUSE") == "error") return { message: "unknown" }
+      return "issued"
+    })
+    return try r.step("verify", receipt, () => { record("verified", receipt); return receipt })
+  }
+  let p = retry(3)
+  p.initialDelayMs = 60
+  p.maxDelayMs = 120
+  p.jitter = input == "throttle"
+  if (input == "elapsed") p.maxElapsedMs = 1000
+  if (input == "invalid") p.maxAttempts = 0
+  if (env("POLICY") == "changed") p.multiplier = 1.0
+  if (input == "keyed" || input == "unsafe" || input == "remote-key") {
+    const safety = input == "unsafe" ? stopIfUncertain : withIdempotencyKey
+    return try r.effectWithRetry("send", input, safety, p, (key) => attempt(input, key))
+  }
+  return try r.stepWithRetry("request", input, p, () => attempt(input, ""))
+}
+export function main(): void throws DurableError {
+  const a = args()
+  let db = open(try sqlite("work.db"))
+  const counts: Counts = { active: 0, peak: 0, done: 0 }
+  const g: Gates = { counts: new Mutex(counts), arrived: new Channel<int>(), proceed: new Channel<int>() }
+  const w = try db.durableWorkflow("job", 1, (r, input) => catch (work(r, input, g)) { e => e })
+  if (a[0] == "start") { try w.start(a[1], a[2]); return }
+  if (a[0] == "drive") { try db.driveUntilIdleWith(parseInt(a[1]) ?? 0); return }
+  if (a[0] == "serial") { try db.driveUntilIdle(); return }
+  if (a[0] == "shutdown") {
+    const stop = cancellationToken()
+    spawn(() => {
+      while (readOptional("shutdown").data == "") sleepMs(1)
+      cancel(stop)
+      mark("stopping", "yes")
+    })
+    try db.serveWith(stop, 2)
+    return
+  }
+  if (a[0] == "race") {
+    const h = try w.start("0", "race")
+    spawn(() => {
+      g.arrived.receive()
+      g.proceed.send(1)
+      catch (h.cancel()) { e => { panic(e.message) } }
+    })
+    try db.driveUntilIdle()
+    return
+  }
+  if (a[0] == "local") {
+    const h = try w.start("a", "cancel")
+    spawn(() => {
+      while (readOptional("cancel").data == "") sleepMs(1)
+      catch (h.cancel()) { e => { panic(e.message) } }
+    })
+    try db.driveUntilIdle()
+    assert(try h.cancellationRequested())
+    return
+  }
+  if (a[0] == "barrier") {
+    for (let i = 0; i < 100; i++) try w.start(string(i), "barrier")
+    spawn(() => {
+      for (let round = 0; round < 25; round++) {
+        for (let i = 0; i < 4; i++) g.arrived.receive()
+        for (let i = 0; i < 4; i++) g.proceed.send(1)
+      }
+    })
+    try db.driveUntilIdleWith(4)
+    assert(g.counts.lock((inout c) => c.peak == 4 && c.done == 100 && c.active == 0))
+    return
+  }
+  if (a[0] == "sleepers") {
+    for (let i = 0; i < 1000; i++) try w.start(string(i), "sleep")
+    try db.driveUntilIdleWith(4)
+    const fast = try w.start("fast", "fast")
+    try db.driveUntilIdleWith(4)
+    assert((try fast.result()) == "ok")
+    return
+  }
+  const h = try db.openRun(a[1])
+  if (a[0] == "cancel") try h.cancel()
+  if (a[0] == "signal") try h.signal("resume", "ok")
+  if (a[0] == "inspect") {
+    const effect = try h.uncertainEffect()
+    print(`${effect.id}:${effect.revision}:${effect.name}:${effect.input}:${effect.policy}`)
+  }
+  if (a[0] == "resolve") {
+    const decision = a[4] == "retry" ? notExecuted("not found") : a[4] == "abandon" ? abandoned("no proof") : completed(a[4], "verified")
+    try h.resolve(a[2], parseInt(a[3]) ?? 0, decision)
+  }
+  if (a[0] == "audit") {
+    for (const entry of try h.resolutions()) {
+      assert(entry.atMs > 0)
+      print(`${entry.revision}:${entry.kind}:${entry.evidence}`)
+    }
+  }
+  if (a[0] == "ops") {
+    for (const op of try h.operations()) print(`${op.attempts}:${op.maxAttempts}:${op.nextRetryMs}:${op.failure}:${op.message}`)
+  }
+  print(try h.status())
+}

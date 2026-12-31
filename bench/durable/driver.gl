@@ -1,0 +1,55 @@
+// Each process opens a previously seeded journal. Measure admission including
+// contention for the connection, not just time inside SQLite.
+import { open, DurableError, Run } from "std/durable"
+import { sqlite } from "std/durable/adapters/sqlite"
+import { args } from "std/process"
+import { Mutex } from "std/task"
+import { nanos, sleepMs } from "std/time"
+import { print } from "std/io"
+
+function job(r: Run, mode: string): string throws DurableError {
+  if (mode == "sleep") {
+    try r.sleep("tomorrow", 86400000)
+    return "awake"
+  }
+  return try r.step("work", mode, () => {
+    if (mode == "io") sleepMs(40)
+    let x = 1
+    if (mode == "cpu") {
+      for (let i = 0; i < 3000000; i++) x = (x * 48271) % 2147483647
+    }
+    return string(x)
+  })
+}
+
+export function main(): void throws DurableError {
+  const a = args()
+  const n = parseInt(a[1]) ?? 0
+  let journal = try sqlite("runs.db")
+  const admit = journal.begin
+  const empty: int[] = []
+  const times = new Mutex(empty)
+  journal.begin = (id, pos, request) => {
+    const start = nanos()
+    const permission = admit(id, pos, request)
+    const elapsed = nanos() - start
+    times.lock((inout values) => { values.push(elapsed) })
+    return permission
+  }
+  let db = open(journal)
+  const w = try db.durableWorkflow("bench", 1, job)
+  if (a[0] != "drive") {
+    for (let i = 0; i < n; i++) try w.start(string(i), a[0])
+    return
+  }
+  const start = nanos()
+  try db.driveUntilIdleWith(n)
+  print(nanos() - start)
+  times.lock((inout values) => {
+    values.sort()
+    if (values.length > 0) {
+      print(values[values.length / 2])
+      print(values[values.length * 95 / 100])
+    }
+  })
+}

@@ -343,13 +343,17 @@ export function main(): void {
 
 `open(adapter)` creates a workflow store with a [pluggable journal](durable.md#implementing-an-adapter). `durableWorkflow(name, version, callback)` registers a workflow; `start(id, input)` creates or recovers its run. Use `openRun`, `driveUntilIdle` or `serve` on the store. A `Run` journals `step`, `effect`, `sleep` and `waitFor`; a `Handle` supports `status`, `result`, `history`, `signal` and `cancel`. Use `step` only for repeatable work. For external effects choose `withIdempotencyKey` or `stopIfUncertain` explicitly. This does not guarantee exactly-once delivery.
 
+Drivers are serial unless you use `driveUntilIdleWith(limit)` or `serveWith(stop, limit)` (1–64). `handle.cancel()` persists a stop and signals `run.cancellationToken()`; stopping a driver just drains it. `stepWithRetry` and `effectWithRetry` accept a `retry(n)` policy and classified failures. Use `snapshot`, `operations`, `cancellationRequested`, `uncertainEffect`, `resolve` and `resolutions` for inspection and reconciliation. See [recovery rules and examples](durable.md#driving-independent-runs).
+
 ## std/durable/adapters/sqlite
 
-`sqlite(path)` initializes a persistent SQLite journal and returns an `Adapter`. Use `open(try sqlite("work.db"))`. Importing the core alone does not link SQLite.
+`sqlite(path)` initializes a persistent SQLite journal and returns an `Adapter`. Use `open(try sqlite("work.db"))`. Importing the core alone does not link SQLite. [Stop old clients and back up format-1 journals before opening them](durable.md#sqlite-storage-and-migration).
 
 ## std/task
 
 `spawn(f)` runs a function on a new thread. The function gets copies of the values it uses. At its end, the program waits for all tasks.
+
+`withWorkers(count, worker, supervise)` starts a scoped group with worker indices 0 through `count - 1`. It runs `supervise()` on the caller and joins all workers before returning `true`. Invalid counts or thread creation failure return `false` without running either callback. Arrange for all workers to exit; joining does not cancel them.
 
 `cancellationToken()` creates a `CancellationToken`. Copies share a one-way flag. `cancel(token)` requests cancellation, even if called multiple times. `isCancelled(token)` checks the flag. Cancellation is cooperative: check it in long-running loops or pass the token to `std/command.runCancellable(argv, seconds, overrideEnv, token)` or `std/http.sendCancellable(request, token)`. A pre-cancelled token prevents launch or transfer. An interrupted command uses the normal interrupt cleanup and result (code 130). When the HTTP request notices cancellation it throws `HttpError` with `message: "cancelled"`. A blocking system call can delay this check. Cancellation does not undo effects. Use a new token for independent work.
 

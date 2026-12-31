@@ -1,7 +1,8 @@
 // Replay is independent of storage. Adapters implement these atomic journal
 // operations, not workflow callbacks. See docs/durable.md for invariants.
-import { Mutex, CancellationToken, isCancelled } from "std/task"
-import { sleepMs } from "std/time"
+import { Mutex, CancellationToken, isCancelled, cancellationToken, cancel, Channel, withWorkers } from "std/task"
+import { pow } from "std/math"
+import { sleepMs, nanos } from "std/time"
 
 export type DurableError = { message: string }
 export type Outcome = string | DurableError
@@ -11,9 +12,34 @@ export type EffectPolicy = "withIdempotencyKey" | "stopIfUncertain"
 export const withIdempotencyKey: EffectPolicy = "withIdempotencyKey"
 export const stopIfUncertain: EffectPolicy = "stopIfUncertain"
 
+export type RetryPolicy = {
+  maxAttempts: int, initialDelayMs: int, maxDelayMs: int, multiplier: float, jitter: bool, maxElapsedMs: int
+}
+export function retry(maxAttempts: int): RetryPolicy {
+  return { maxAttempts, initialDelayMs: 1000, maxDelayMs: 60000, multiplier: 2.0, jitter: true, maxElapsedMs: 600000 }
+}
+export type Classified = { kind: string, message: string, minimumMs: int }
+export type Attempt = string | Classified | DurableError
+export function transient(message: string): Classified { return { kind: "transient", message, minimumMs: 0 } }
+export function retryAfter(ms: int, message: string): Classified { return { kind: "transient", message, minimumMs: ms } }
+export function permanent(message: string): Classified { return { kind: "permanent", message, minimumMs: 0 } }
+export function uncertain(message: string): Classified { return { kind: "uncertain", message, minimumMs: 0 } }
+export type Resolution = { kind: string, output: string, evidence: string }
+export function completed(output: string, evidence: string): Resolution { return { kind: "completed", output, evidence } }
+export function notExecuted(evidence: string): Resolution { return { kind: "notExecuted", output: "", evidence } }
+export function abandoned(reason: string): Resolution { return { kind: "abandoned", output: "", evidence: reason } }
+export type Audit = { operation: string, revision: int, kind: string, atMs: int, evidence: string }
+export type Operation = {
+  id: string, name: string, input: string, policy: string, revision: int, startedAt: int,
+  attempts: int, maxAttempts: int, maxElapsedMs: int, nextRetryMs: int, failure: string, message: string
+}
+export type Admission = { kind: string, name: string, input: string, policy: RetryPolicy | null }
+export type Rejection = { failure: Classified, delayMs: int, terminal: string }
+
 export type Snapshot = { state: string, result: string }
 export type Ready = { id: string, input: string, length: int, uncertain: bool }
-export type Intent = { event: Event, created: bool }
+export type Intent = { event: Event, created: bool, attempt: int }
+export type Permission = Intent | null | DurableError
 export type JournalResult<T> = T | DurableError
 export type Failure = DurableError | null
 export type Next = Ready | null | DurableError
@@ -26,9 +52,15 @@ export type Adapter = {
   signal: (id: string, name: string, payload: string) => Failure,
   cancel: (id: string) => Failure,
   exclusive: (drive: () => Failure) => Failure,
-  next: (workflow: string, version: int) => Next,
-  begin: (id: string, position: int, kind: string, name: string, input: string) => JournalResult<Intent>,
-  confirm: (id: string, position: int, output: string) => Failure,
+  next: (workflow: string, version: int, exclude: string[]) => Next,
+  begin: (id: string, position: int, admission: Admission) => Permission,
+  reject: (id: string, position: int, attempt: int, rejection: Rejection) => Failure,
+  stopped: (ids: string[]) => JournalResult<string[]>,
+  operations: (id: string) => JournalResult<Operation[]>,
+  unresolved: (id: string) => JournalResult<Operation>,
+  audit: (id: string) => JournalResult<Audit[]>,
+  resolve: (id: string, operation: string, revision: int, decision: Resolution) => Failure,
+  confirm: (id: string, position: int, attempt: int, output: string) => Failure,
   resume: (id: string, position: int, event: Event) => Resumption,
   finish: (id: string, state: string, result: string) => Failure
 }
@@ -43,50 +75,102 @@ function unwrap<T>(result: JournalResult<T>): T throws DurableError {
   }
 }
 
-export type Handle = { adapter: Adapter, id: string }
-export type Workflow = { adapter: Adapter, name: string, version: int }
-export type Run = { handle: Handle, cursor: Mutex<Cursor> }
-type Cursor = { position: int, busy: bool, stopped: bool, error: string, suspended: bool }
+export type Handle = { registry: Registry, adapter: Adapter, id: string }
+export type Workflow = { registry: Registry, adapter: Adapter, name: string, version: int }
+export type Run = { token: CancellationToken, handle: Handle, cursor: Mutex<Cursor> }
+type Cursor = { position: int, busy: bool, stopped: bool, error: string, recorded: bool }
 type Binding = { workflow: Workflow, invoke: (Run, string) => Outcome }
-export type DurableStore = { adapter: Adapter, bindings: Binding[] }
+export type DurableStore = { registry: Registry, adapter: Adapter, bindings: Binding[] }
 
 export function open(adapter: Adapter): DurableStore {
-  return { adapter, bindings: [] }
+  const empty: Active[] = []
+  return { registry: new Mutex(empty), adapter, bindings: [] }
 }
 
 impl Workflow {
   function start(self, id: string, input: string): Handle throws DurableError {
     if (id == "") throw fault("missing run ID")
     try check(self.adapter.start(id, self.name, self.version, input))
-    return { adapter: self.adapter, id }
+    return { registry: self.registry, adapter: self.adapter, id }
   }
 }
 impl Handle {
-  function status(self): string throws DurableError { return (try unwrap(self.adapter.snapshot(self.id))).state }
+  function snapshot(self): Snapshot throws DurableError { return try unwrap(self.adapter.snapshot(self.id)) }
+  function status(self): string throws DurableError { return (try self.snapshot()).state }
   function result(self): string throws DurableError {
-    const row = try unwrap(self.adapter.snapshot(self.id))
-    if (row.state != "completed") throw fault(row.state + ": " + row.result)
+    const row = try self.snapshot()
+    if (row.state != "completed") throw fault(row.state)
     return row.result
   }
   function history(self): Event[] throws DurableError { return try unwrap(self.adapter.history(self.id)) }
   function signal(self, name: string, payload: string): void throws DurableError {
     try check(self.adapter.signal(self.id, name, payload))
   }
-  function cancel(self): void throws DurableError { try check(self.adapter.cancel(self.id)) }
+  function cancel(self): void throws DurableError {
+    try check(self.adapter.cancel(self.id))
+    notify(self.registry, [self.id])
+  }
+  function cancellationRequested(self): bool throws DurableError {
+    return (try unwrap(self.adapter.stopped([self.id]))).length != 0
+  }
+  function operations(self): Operation[] throws DurableError { return try unwrap(self.adapter.operations(self.id)) }
+  function resolutions(self): Audit[] throws DurableError { return try unwrap(self.adapter.audit(self.id)) }
+  function uncertainEffect(self): Operation throws DurableError {
+    return try unwrap(self.adapter.unresolved(self.id))
+  }
+  function resolve(self, operation: string, revision: int, decision: Resolution): void throws DurableError {
+    if (decision.kind != "completed" && decision.kind != "notExecuted" && decision.kind != "abandoned") throw fault("invalid resolution")
+    if (decision.kind == "abandoned" && decision.evidence == "") throw fault("abandonment requires a reason")
+    try check(self.adapter.exclusive(() => self.adapter.resolve(self.id, operation, revision, decision)))
+  }
 }
 
 function terminate(h: Handle, state: string, message: string): void throws DurableError {
   try check(h.adapter.finish(h.id, state, message))
 }
-function replay(run: Run, pos: int, kind: string, name: string, input: string, action: (string) => Outcome): string throws DurableError {
+const maxDuration = 3153600000000
+function validate(p: RetryPolicy): void throws DurableError {
+  if (p.maxAttempts < 1 || p.maxAttempts > 1000000) throw fault("maxAttempts must be 1..1000000 including the first attempt")
+  if (p.initialDelayMs < 1 || p.maxDelayMs < p.initialDelayMs || p.maxDelayMs > maxDuration) throw fault("expected 1 <= initialDelayMs <= maxDelayMs <= 3153600000000")
+  if (!(p.multiplier >= 1.0 && p.multiplier <= 1000.0)) throw fault("multiplier must be 1..1000")
+  if (p.maxElapsedMs < 1 || p.maxElapsedMs > maxDuration) throw fault("maxElapsedMs must be 1..3153600000000")
+}
+function reject(kind: string, policy: RetryPolicy, attempt: int, failure: Classified): Rejection {
+  let terminal = ""
+  let delay = 0
+  if (kind == "unsafe") terminal = "unknown"
+  else if (failure.kind == "permanent") terminal = "failed"
+  else if ((failure.kind != "transient" && failure.kind != "uncertain") || failure.minimumMs < 0 || failure.minimumMs > maxDuration) {
+    terminal = kind == "step" ? "failed" : "unknown"
+  } else if (attempt >= policy.maxAttempts) terminal = "exhausted"
+  else {
+    const scaled = float(policy.initialDelayMs) * pow(policy.multiplier, float(attempt - 1))
+    delay = scaled >= float(policy.maxDelayMs) ? policy.maxDelayMs : int(scaled)
+    if (policy.jitter) delay = 1 + ((hashOf(string(nanos())) & 9223372036854775807) % delay)
+    if (failure.minimumMs > delay) delay = failure.minimumMs
+  }
+  return { failure, delayMs: delay, terminal }
+}
+
+function replay(run: Run, pos: int, kind: string, name: string, input: string, policy: RetryPolicy | null, action: (string) => Attempt): string throws DurableError {
   const h = run.handle
-  const intent = try unwrap(h.adapter.begin(h.id, pos, kind, name, input))
+  const admission: Admission = { kind, name, input, policy }
+  const intent = match (h.adapter.begin(h.id, pos, admission)) {
+    error as DurableError => { throw error },
+    allowed as Intent => allowed,
+    null => {
+      run.cursor.lock((inout c) => { c.recorded = true })
+      throw fault("admission denied")
+    }
+  }
   const saved = intent.event
   if (saved.kind != kind || saved.name != name || saved.input != input) {
     try terminate(h, "diverged", "operation mismatch at " + string(pos))
+    run.cursor.lock((inout c) => { c.recorded = true })
     throw fault("diverged")
   }
   if (saved.confirmed) return saved.output
+  if (intent.attempt < 1) throw fault("missing attempt authorization")
   if (kind == "keyed" && saved.key == "") throw fault("missing idempotency key")
   if (kind == "wait" || kind == "sleep") {
     return match (h.adapter.resume(h.id, pos, saved)) {
@@ -94,37 +178,48 @@ function replay(run: Run, pos: int, kind: string, name: string, input: string, a
       error as DurableError => { throw error },
       null => {
         // A concurrent signal may already have returned the run to ready.
-        run.cursor.lock((inout c) => { c.suspended = true })
+        run.cursor.lock((inout c) => { c.recorded = true })
         throw fault(kind == "wait" ? "waiting" : "sleeping")
       }
     }
   }
   if (kind == "unsafe" && !intent.created) {
     try terminate(h, "unknown", "unconfirmed effect")
+    run.cursor.lock((inout c) => { c.recorded = true })
     throw fault("unknown")
   }
   // The intent is committed, and no journal transaction spans user code.
   const outcome = action(saved.key)
   return match (outcome) {
     value as string => {
-      try check(h.adapter.confirm(h.id, pos, value))
+      try check(h.adapter.confirm(h.id, pos, intent.attempt, value))
       value
     },
+    failure as Classified => {
+      if (policy == null) throw fault("missing retry policy")
+      const rejection = reject(kind, policy, intent.attempt, failure)
+      try check(h.adapter.reject(h.id, pos, intent.attempt, rejection))
+      run.cursor.lock((inout c) => { c.recorded = true })
+      throw fault("operation rejected")
+    },
     error as DurableError => {
-      try terminate(h, kind == "step" ? "failed" : "unknown", error.message)
+      const failure: Classified = { kind: "unclassified", message: error.message, minimumMs: 0 }
+      const terminal = kind == "step" ? "failed" : "unknown"
+      try check(h.adapter.reject(h.id, pos, intent.attempt, { failure, delayMs: 0, terminal }))
+      run.cursor.lock((inout c) => { c.recorded = true })
       throw error
     }
   }
 }
-function operation(run: Run, kind: string, name: string, input: string, action: (string) => Outcome): string throws DurableError {
+function operation(run: Run, kind: string, name: string, input: string, policy: RetryPolicy | null, action: (string) => Attempt): string throws DurableError {
   const pos = run.cursor.lock((inout c) => {
     if (c.busy || c.stopped) return -1
     c.busy = true
     return c.position
   })
   if (pos < 0) throw fault("nested or inactive run")
-  const value = catch (replay(run, pos, kind, name, input, action)) { e => {
-    run.cursor.lock((inout c) => { c.stopped = true; c.error = e.message })
+  const value = catch (replay(run, pos, kind, name, input, policy, action)) { e => {
+    run.cursor.lock((inout c) => { c.busy = false; c.stopped = true; c.error = e.message })
     throw e
   } }
   run.cursor.lock((inout c) => {
@@ -134,79 +229,200 @@ function operation(run: Run, kind: string, name: string, input: string, action: 
   return value
 }
 impl Run {
+  function cancellationToken(self): CancellationToken { return self.token }
+  function stepWithRetry(self, name: string, input: string, policy: RetryPolicy, action: () => Attempt): string throws DurableError {
+    try validate(policy)
+    return try operation(self, "step", name, input, policy, (key) => action())
+  }
+  function effectWithRetry(self, name: string, input: string, safety: EffectPolicy, policy: RetryPolicy, action: (string) => Attempt): string throws DurableError {
+    try validate(policy)
+    return try operation(self, safety == withIdempotencyKey ? "keyed" : "unsafe", name, input, policy, action)
+  }
   function step(self, name: string, input: string, repeatable: () => Outcome): string throws DurableError {
-    return try operation(self, "step", name, input, (key) => repeatable())
+    return try operation(self, "step", name, input, null, (key) => repeatable())
   }
   function effect(self, name: string, input: string, policy: EffectPolicy, send: (string) => Outcome): string throws DurableError {
     const kind = match (policy) {
       "withIdempotencyKey" => "keyed",
       "stopIfUncertain" => "unsafe"
     }
-    return try operation(self, kind, name, input, send)
+    return try operation(self, kind, name, input, null, (key) => send(key))
   }
   function sleep(self, name: string, ms: int): void throws DurableError {
     if (ms < 0 || ms > 3153600000000) throw fault("invalid delay")
-    try operation(self, "sleep", name, string(ms), (key) => "")
+    try operation(self, "sleep", name, string(ms), null, (key) => "")
   }
   function waitFor(self, name: string): string throws DurableError {
-    return try operation(self, "wait", name, "", (key) => "")
+    return try operation(self, "wait", name, "", null, (key) => "")
   }
 }
 
-function driveOne(binding: Binding): bool throws DurableError {
+function invoke(binding: Binding, item: Ready, token: CancellationToken): void throws DurableError {
   const w = binding.workflow
-  const item = match (w.adapter.next(w.name, w.version)) {
-    null => { return false },
-    error as DurableError => { throw error },
-    ready as Ready => ready
-  }
-  const h: Handle = { adapter: w.adapter, id: item.id }
+  const h: Handle = { registry: w.registry, adapter: w.adapter, id: item.id }
   // A driver died between committing the intent and confirming the effect.
   // Classify it even if the workflow code has since changed.
   if (item.length < 0 || item.id == "") throw fault("invalid ready run")
   if (item.uncertain) {
     try terminate(h, "unknown", "unconfirmed effect")
-    return true
+    return
   }
-  const initial: Cursor = { position: 0, busy: false, stopped: false, error: "", suspended: false }
-  const run: Run = { handle: h, cursor: new Mutex(initial) }
+  const initial: Cursor = { position: 0, busy: false, stopped: false, error: "", recorded: false }
+  const run: Run = { token, handle: h, cursor: new Mutex(initial) }
   const outcome = binding.invoke(run, item.input)
   const end = run.cursor.lock((inout c) => {
     const saved = c
     c.stopped = true
     return saved
   })
-  if (end.stopped || end.busy) {
-    // Suspension, cancellation and recorded failures already changed state.
-    // A still-ready run indicates a storage failure unless the run suspended.
-    if (!end.suspended && (try h.status()) == "ready") throw fault("journal interrupted: " + end.error)
-    return true
+  if (end.busy) {
+    // Misuse: even a detached operation must not outlive driver ownership.
+    while (run.cursor.lock((inout c) => c.busy)) sleepMs(1)
+    throw fault("operation outlived workflow callback")
   }
+  if (end.recorded) return
+  if (end.stopped) throw fault("journal interrupted: " + end.error)
   if (end.position < item.length) {
     try terminate(h, "diverged", "workflow ended before journal")
-    return true
+    return
   }
   match (outcome) {
     value as string => { try terminate(h, "completed", value) },
     error as DurableError => { try terminate(h, "failed", error.message) }
   }
-  return true
 }
-function drain(bindings: Binding[], token: CancellationToken | null): void throws DurableError {
-  let progress = true
-  while (progress) {
-    progress = false
-    for (const binding of bindings) {
-      if (token != null && isCancelled(token)) return
-      if (try driveOne(binding)) progress = true
+// The coordinator alone selects runs and reserves IDs. The same bounded
+// registry also routes cancellation for handles derived from this store.
+type Active = { id: string, token: CancellationToken }
+type Registry = Mutex<Active[]>
+type Job = { binding: Binding, item: Ready, token: CancellationToken }
+type Done = { id: string, error: Failure }
+type Pool = { jobs: Channel<Job | null>, done: Channel<Done>, limit: int, ticking: Mutex<bool>, stop: CancellationToken }
+
+function notify(registry: Registry, ids: string[]): void {
+  registry.lock((inout active) => {
+    for (const entry of active) {
+      if (ids.some((id) => id == entry.id)) cancel(entry.token)
+    }
+  })
+}
+function worker(pool: Pool): void {
+  while (true) {
+    const job = pool.jobs.receive()
+    if (job == null) return
+    let error: Failure = null
+    catch (invoke(job.binding, job.item, job.token)) { e => { error = e } }
+    pool.done.send({ id: job.item.id, error })
+  }
+}
+function release(registry: Registry, done: Done): void {
+  registry.lock((inout active) => {
+    const index = active.findIndex((entry) => entry.id == done.id)
+    assert(index >= 0)
+    active.removeAt(index)
+  })
+}
+// Wake the coordinator for remote cancellation and newly ready work. Only
+// one tick can be outstanding, even while the journal is blocked or idle.
+function tick(pool: Pool): void {
+  while (!isCancelled(pool.stop)) {
+    sleepMs(10)
+    pool.ticking.lock((inout pending) => {
+      if (!pending) pool.done.send({ id: "", error: null })
+      pending = true
+    })
+  }
+}
+function dispatch(store: DurableStore, pool: Pool, token: CancellationToken | null): void throws DurableError {
+  let index = 0
+  let waiting = false
+  while (true) {
+    const done = waiting ? pool.done.receive() : pool.done.tryReceive()
+    waiting = false
+    if (done != null) {
+      if (done.id != "") {
+        release(store.registry, done)
+        try check(done.error)
+        continue
+      }
+      pool.ticking.lock((inout pending) => { pending = false })
+      const activeIds = store.registry.lock((inout active) => active.map((entry) => entry.id))
+      if (activeIds.length > 0) notify(store.registry, try unwrap(store.adapter.stopped(activeIds)))
+    }
+    const ids = store.registry.lock((inout active) => active.map((entry) => entry.id))
+    if (token != null && isCancelled(token)) {
+      if (ids.length == 0) return
+      waiting = true
+      continue
+    }
+    if (ids.length == pool.limit) {
+      waiting = true
+      continue
+    }
+    let admitted = false
+    for (let i = 0; i < store.bindings.length; i++) {
+      const binding = store.bindings[index]
+      index = (index + 1) % store.bindings.length
+      const w = binding.workflow
+      match (store.adapter.next(w.name, w.version, ids)) {
+        null => {},
+        error as DurableError => { throw error },
+        item as Ready => {
+          if (ids.some((id) => id == item.id)) throw fault("adapter returned an active run")
+          const flag = cancellationToken()
+          if (token != null && isCancelled(token)) break
+          store.registry.lock((inout active) => { active.push({ id: item.id, token: flag }) })
+          const job: Job = { binding, item, token: flag }
+          pool.jobs.send(job)
+          admitted = true
+        }
+      }
+      if (admitted) break
+    }
+    if (!admitted) {
+      if (ids.length == 0) return
+      waiting = true
     }
   }
 }
-function drive(store: DurableStore, token: CancellationToken | null): void throws DurableError {
-  try check(store.adapter.exclusive(() => {
-    catch (drain(store.bindings, token)) { e => { return e } }
-    return null
-  }))
+function drain(store: DurableStore, pool: Pool, token: CancellationToken | null): Failure {
+  let failure: Failure = null
+  catch (dispatch(store, pool, token)) { e => { failure = e } }
+  // Even a journal error cannot release ownership under a live callback.
+  while (true) {
+    const ids = store.registry.lock((inout active) => active.map((entry) => entry.id))
+    if (ids.length == 0) return failure
+    match (store.adapter.stopped(ids)) {
+      stopped as string[] => { notify(store.registry, stopped) },
+      error as DurableError => { failure = error }
+    }
+    const done = pool.done.receive()
+    if (done.id == "") pool.ticking.lock((inout pending) => { pending = false })
+    else release(store.registry, done)
+  }
+  return failure
+}
+function drive(store: DurableStore, token: CancellationToken | null, limit: int): void throws DurableError {
+  if (limit < 1 || limit > 64) throw fault("concurrency must be between 1 and 64")
+  const pool: Pool = { jobs: new Channel<Job | null>(), done: new Channel<Done>(), limit, ticking: new Mutex(false), stop: cancellationToken() }
+  const result = new Channel<Done>()
+  const started = withWorkers(limit + 1, (i) => {
+    if (i == limit) tick(pool)
+    else worker(pool)
+  }, () => {
+    let failure: Failure = null
+    while (true) {
+      if (token != null && isCancelled(token)) break
+      failure = store.adapter.exclusive(() => drain(store, pool, token))
+      if (failure != null || token == null) break
+      sleepMs(100)
+    }
+    cancel(pool.stop)
+    for (let i = 0; i < limit; i++) pool.jobs.send(null)
+    result.send({ id: "", error: failure })
+  })
+  if (!started) throw fault("cannot start durable workers")
+  try check(result.receive().error)
 }
 impl DurableStore {
   function durableWorkflow(inout self, name: string, version: int, invoke: (Run, string) => Outcome): Workflow throws DurableError {
@@ -214,20 +430,17 @@ impl DurableStore {
     for (const b of self.bindings) {
       if (b.workflow.name == name && b.workflow.version == version) throw fault("duplicate binding")
     }
-    const workflow: Workflow = { adapter: self.adapter, name, version }
+    const workflow: Workflow = { registry: self.registry, adapter: self.adapter, name, version }
     self.bindings.push({ workflow, invoke })
     return workflow
   }
   function openRun(self, id: string): Handle throws DurableError {
-    const h: Handle = { adapter: self.adapter, id }
+    const h: Handle = { registry: self.registry, adapter: self.adapter, id }
     try h.status()
     return h
   }
-  function driveUntilIdle(self): void throws DurableError { try drive(self, null) }
-  function serve(self, token: CancellationToken): void throws DurableError {
-    while (!isCancelled(token)) {
-      try drive(self, token)
-      sleepMs(100)
-    }
-  }
+  function driveUntilIdle(self): void throws DurableError { try drive(self, null, 1) }
+  function driveUntilIdleWith(self, concurrency: int): void throws DurableError { try drive(self, null, concurrency) }
+  function serve(self, token: CancellationToken): void throws DurableError { try drive(self, token, 1) }
+  function serveWith(self, token: CancellationToken, concurrency: int): void throws DurableError { try drive(self, token, concurrency) }
 }

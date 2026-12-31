@@ -1,0 +1,56 @@
+// Publish a batch of drafts to an HTTP service without idempotency support.
+// Usage and operator commands: docs/durable.md. No arguments => no network.
+import { open, Run, DurableError, retry, transient, permanent, stopIfUncertain, completed, notExecuted, abandoned } from "std/durable"
+import { sqlite } from "std/durable/adapters/sqlite"
+import { sendCancellable } from "std/http"
+import { args } from "std/process"
+import { print } from "std/io"
+
+function publish(run: Run, url: string): string throws DurableError {
+  const token = run.cancellationToken()
+  const draft = try run.stepWithRetry("fetch", url, retry(4), () => {
+    const response = catch (sendCancellable({
+      method: "GET", url, headers: [], body: "", timeoutSeconds: 15
+    }, token)) { e => { return transient("draft unavailable") } }
+    if (response.status >= 500) return transient("draft server unavailable")
+    if (response.status != 200) return permanent("draft rejected")
+    return response.body
+  })
+  const target = url + "/publish"
+  const receipt = try run.effect("publish", target + "\n" + draft, stopIfUncertain, (key) => {
+    const response = catch (sendCancellable({
+      method: "POST", url: target, body: draft, headers: ["Content-Type: text/plain"], timeoutSeconds: 30
+    }, token)) { e => { return { message: "no acknowledgement" } } }
+    if (response.status != 201) return { message: "verify publication" }
+    return response.body
+  })
+  return try run.step("index", receipt, () => "published: " + receipt)
+}
+export function main(): void throws DurableError {
+  const a = args()
+  if (a.length == 0) { print("batch URL ... | drive | inspect ID | cancel ID | resolve ID OP REV ACTION EVIDENCE [RECEIPT]"); return }
+  let db = open(try sqlite("publications.db"))
+  const jobs = try db.durableWorkflow("publish", 1, publish)
+  if (a[0] == "batch" || a[0] == "drive") {
+    for (let i = 1; i < a.length; i++) try jobs.start(a[i], a[i])
+    try db.driveUntilIdleWith(4)
+    return
+  }
+  if (a.length < 2) throw { message: "expected ID (draft URL)" }
+  const h = try db.openRun(a[1])
+  if (a[0] == "cancel") try h.cancel()
+  if (a[0] == "resolve") {
+    if (a.length < 6) throw { message: "expected ID OP REV ACTION EVIDENCE [RECEIPT]" }
+    const rev = parseInt(a[3]) ?? 0
+    if (a[4] == "published" && a.length == 7) try h.resolve(a[2], rev, completed(a[6], a[5]))
+    else if (a[4] == "absent") try h.resolve(a[2], rev, notExecuted(a[5]))
+    else if (a[4] == "abandon") try h.resolve(a[2], rev, abandoned(a[5]))
+    else throw { message: "expected published with receipt, absent or abandon" }
+  }
+  const state = try h.status()
+  print(state)
+  if (state == "unknown") {
+    const op = try h.uncertainEffect()
+    print(`${op.name} ${op.id} ${op.revision}`)
+  }
+}

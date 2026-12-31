@@ -24,17 +24,24 @@ function journal(state: Mutex<State>): Adapter {
       state.lock((inout s) => { s.locked = false })
       return error
     },
-    next: (workflow, version) => {
+    stopped: (ids) => [],
+    operations: (id) => unexpected,
+    unresolved: (id) => unexpected,
+    audit: (id) => unexpected,
+    resolve: (id, operation, revision, decision) => unexpected,
+    reject: (id, pos, attempt, rejection) => unexpected,
+    next: (workflow, version, exclude) => {
+      if (exclude.length > 0) return null
       assert(workflow == "welcome" && version == 2)
       if (state.lock((inout s) => s.result) != "") return null
       return { id: "existing", input: "Ada", length: 2, uncertain: false }
     },
-    begin: (id, pos, kind, name, input) => {
+    begin: (id, pos, request) => {
       assert(id == "existing")
-      return { event: pos == 0 ? saved : pending, created: false }
+      return { event: pos == 0 ? saved : pending, created: false, attempt: 1 }
     },
-    confirm: (id, pos, output) => {
-      assert(pos == 1 && output == "sent")
+    confirm: (id, pos, attempt, output) => {
+      assert(attempt == 1 && pos == 1 && output == "sent")
       const count = state.lock((inout s) => { assert(s.locked); s.calls++; return s.calls })
       // Storage errors are not suspension, even with the same message.
       if (count == 1) return { message: "waiting" }
