@@ -39,7 +39,7 @@ section { margin-top: 2.5rem; }
 code, .command { font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace; }
 .command > span { color: var(--gale-sky); user-select: none; }
 .command code { user-select: all; overflow-wrap: anywhere; }
-button, .docs { display: inline-flex; align-items: center; justify-content: center; gap: .55rem; }
+button, nav a { display: inline-flex; align-items: center; justify-content: center; gap: .55rem; }
 button {
   border: 0;
   min-width: 7rem;
@@ -56,22 +56,32 @@ button:hover { filter: brightness(1.08); }
 button:focus-visible { outline-color: var(--gale-white); }
 button.copied { background: var(--gale-seafoam); }
 [role=status] { padding: .8rem 0 1.6rem; font-size: .875rem; color: var(--muted); }
-a { color: var(--gale-accent); text-decoration: none; font-weight: 550; }
-a:hover { text-decoration: underline; text-underline-offset: .2em; }
-.docs { background: var(--gale-accent); color: var(--gale-background); padding: .75rem 1.2rem; border-radius: .65rem; }
-.docs:hover { filter: brightness(.93); text-decoration: none; }
+nav { display: flex; justify-content: center; gap: .75rem; }
+nav a {
+  padding: .75rem 1rem;
+  border: 1px solid var(--gale-accent);
+  border-radius: .65rem;
+  color: var(--gale-accent);
+  text-decoration: none;
+  font-weight: 550;
+}
+nav a:first-child { background: var(--gale-accent); color: var(--gale-background); }
+nav a:hover { filter: brightness(.93); }
 .start { max-width: 28rem; margin-inline: auto; text-align: left; font-size: .925rem; }
-.start div, li { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
+li { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
 h2 { font-size: 1rem; letter-spacing: -.02em; }
 ol { list-style: none; margin: .75rem 0 0; padding: 0; }
 li { padding: .75rem 0; border-top: 1px solid var(--rule); color: var(--muted); text-align: right; }
 li code { color: var(--gale-text); font-weight: 500; white-space: nowrap; }
-footer { margin-top: 2rem; font-size: .875rem; color: var(--muted); }
-footer a { white-space: nowrap; }
+footer { margin-top: 1.5rem; }
+footer a { display: inline-grid; place-items: center; width: 44px; height: 44px; color: var(--gale-text); }
+footer a:hover { color: var(--gale-accent); }
+@media (max-width: 33rem) {
+  nav { flex-direction: column; max-width: 20rem; margin-inline: auto; }
+}
 @media (max-width: 44rem) {
   .command { flex-wrap: wrap; padding: 1rem; font-size: .9rem; gap: .5rem; }
   .command code { flex: 1; }
   button { width: 100%; margin-top: .5rem; }
   .start { font-size: .85rem; }
-  footer { line-height: 2; }
 }
