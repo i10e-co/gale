@@ -1,3 +1,70 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Gale — i10e</title>
-<style>body{margin:0;background:radial-gradient(ellipse at top right,#a5caff25,transparent 60%),#101216;color:#f5f6fa;font:1.2rem/1.6 system-ui;display:grid;min-height:100svh;place-items:center}main{width:min(82%,46rem)}small,a{color:#a5caff}h1{font-size:clamp(5rem,16vw,10rem);line-height:1;letter-spacing:-.075em;margin:.25em 0}p{max-width:34ch;color:#c4cad4;font-size:clamp(1.25rem,3vw,1.6rem)}a{display:inline-block;margin-top:1rem;text-underline-offset:.35em}</style>
-<main><small>i10e / Gale</small><h1>Gale</h1><p>A statically typed language for writing native programs with familiar TypeScript syntax.</p><a href="./handbook/">Gale handbook</a> · <a href="https://github.com/i10e-co/wisp-releases">Explore Wisp, built with Gale ↗</a></main></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gale — A native language with TypeScript-inspired syntax</title>
+  <meta name="description" content="Install Gale on macOS, Linux or Windows through WSL. Use glc to run a single file or build a native application.">
+  <link rel="icon" href="./gale.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./site.css">
+</head>
+<body>
+  <main>
+    <h1><img src="./gale.svg" width="108" height="108" alt="">Gale</h1>
+    <p class="tagline">TypeScript-inspired syntax. Native executables.</p>
+    <section aria-label="Install Gale">
+      <div class="command">
+        <span aria-hidden="true">$</span>
+        <code>curl -fsSL https://gale.i10e.co/install.sh | sh</code>
+        <button type="button" aria-label="Copy installation command">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <rect x="8" y="8" width="13" height="13" rx="3"/>
+            <path d="M15 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1"/>
+          </svg>
+          <span>Copy</span>
+        </button>
+      </div>
+      <p role="status">macOS · Linux · Windows via WSL</p>
+    </section>
+    <a class="docs" href="./docs/">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/>
+      </svg>
+      Documentation <span aria-hidden="true">→</span>
+    </a>
+    <section class="start" aria-labelledby="start">
+      <div><h2 id="start">In a new terminal</h2><a href="https://github.com/i10e-co/gale">GitHub ↗</a></div>
+      <ol>
+        <li><code>glc init hello</code> Create a project</li>
+        <li><code>cd hello</code> Open it</li>
+        <li><code>glc run -- Ada</code> Hello, Ada!</li>
+      </ol>
+    </section>
+    <footer><a href="./handbook/">Current handbook</a> · <a href="./install.sh">View installer</a> · <a href="https://wisp.i10e.co/">Wisp, built with Gale ↗</a></footer>
+  </main>
+  <script>
+    const button = document.querySelector('button');
+    const command = document.querySelector('.command code');
+    const statusLine = document.querySelector('[role=status]');
+    const platforms = statusLine.textContent;
+    let reset;
+    button.addEventListener('click', async () => {
+      clearTimeout(reset);
+      try {
+        await navigator.clipboard.writeText(command.textContent);
+        button.classList.add('copied');
+        button.querySelector('span').textContent = 'Copied';
+        statusLine.textContent = 'Copied. Paste into your terminal to install Gale.';
+      } catch {
+        window.getSelection().selectAllChildren(command);
+        statusLine.textContent = 'Copy the selected command and paste it into your terminal.';
+      }
+      reset = setTimeout(() => {
+        button.classList.remove('copied');
+        button.querySelector('span').textContent = 'Copy';
+        statusLine.textContent = platforms;
+      }, 4000);
+    });
+  </script>
+</body>
+</html>

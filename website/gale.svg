@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none" stroke-linecap="round" stroke-width="10">
+  <defs>
+    <linearGradient id="wind" x2="1" y2="1">
+      <stop stop-color="#4cbfdd"/>
+      <stop offset="1" stop-color="#6759de"/>
+    </linearGradient>
+  </defs>
+  <path stroke="url(#wind)" d="M10 37h41a12 12 0 1 0-12-12M22 54h52a15 15 0 1 0-14-21M10 71h38a10 10 0 1 1-10 10"/>
+</svg>

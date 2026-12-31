@@ -11,6 +11,7 @@ on:
       - 'docs/build-handbook.py'
       - 'docs/site/**'
       - 'website/**'
+      - 'tools/prepare-website.sh'
       - '.github/workflows/pages.yml'
   pull_request:
     paths:
@@ -18,6 +19,7 @@ on:
       - 'docs/build-handbook.py'
       - 'docs/site/**'
       - 'website/**'
+      - 'tools/prepare-website.sh'
       - 'tests/test_handbook.py'
       - '.github/workflows/pages.yml'
 
@@ -45,7 +47,7 @@ jobs:
           python3 docs/build-handbook.py --pages "$GITHUB_REPOSITORY" "${args[@]}"
           mkdir -p target/site/handbook
           mv target/site/index.html target/site/handbook/index.html
-          cp -R website/. target/site/
+          tools/prepare-website.sh
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request'
         with:
