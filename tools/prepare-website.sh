@@ -2,7 +2,7 @@
 # Stage only the public site and the installer and handbook from the same
 # tested release. Update the tag and both asset digests together on upgrades.
 set -eu
-release=https://github.com/i10e-co/gale/releases/download/v0.1.2
+release=https://github.com/i10e-co/gale/releases/download/v0.1.3
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 for asset in install.sh handbook.html; do
@@ -11,8 +11,8 @@ done
 (
     cd "$out"
     shasum -a 256 -c <<'HASHES'
-b80416daf1689fc22535ffb4db55b4dc635c87e5fe2bd968792ee5d10a70ef15  install.sh
-722f82bdee2c671f58acb90987d02034c5fe9ec0f46d874f635a56bbaf0da88b  handbook.html
+b4fca1cdaebd189bfaa9f968b693e88b30ab21a4116806a5188a18fbf3763bed  install.sh
+bfe45afcbc0af77c9c858af4ad3cc19726a33b3b1ca241fa758677843dd75fbe  handbook.html
 HASHES
     sh -n install.sh
     grep -Fxq "release_url='$release'" install.sh
