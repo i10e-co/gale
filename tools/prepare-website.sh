@@ -2,7 +2,7 @@
 # Update the tag and both digests together. Render the pinned lessons with
 # the current handbook design without modifying the downloadable release.
 set -eu
-tag=v0.1.3
+tag=v0.1.4
 release=https://github.com/i10e-co/gale/releases/download/$tag
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
@@ -11,8 +11,8 @@ curl -qfsSL --proto '=https' --retry 3 "https://raw.githubusercontent.com/i10e-c
 (
     cd "$out"
     shasum -a 256 -c <<'HASHES'
-b4fca1cdaebd189bfaa9f968b693e88b30ab21a4116806a5188a18fbf3763bed  install.sh
-42b5fdb835a911f3f4c5f7c7eeb2b2d65ba69ffac0f143e1691a113c910fa959  handbook.md
+ec34596d9b5b384669e610587e8783660c221c7d73f90ab4103d6afa39b5353c  install.sh
+e5fa465c00239e0e47d1de7eda95c3b356be9491dcfcfff9bfeb93e87049826f  handbook.md
 HASHES
     sh -n install.sh
     grep -Fxq "release_url='$release'" install.sh
