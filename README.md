@@ -5,9 +5,11 @@
 </picture>
 </h1>
 
-Gale is a statically typed language with TypeScript-inspired syntax. It compiles to native executables for macOS and Linux. On Windows, use WSL.
+**Simple by design. Fast by nature.**
 
-**Developer preview.** Language features, library APIs and tooling may change.
+A modern programming language that compiles directly to native machine code. Designed for humans to read and AI to write.
+
+**Developer preview.** Gale is statically typed and runs on macOS, Linux, and Windows via WSL. Language features, library APIs and tooling may change.
 
 ```gale
 import { print } from "std/io"
