@@ -1,6 +1,6 @@
 [package]
 name = "glc"
-version = "0.1.3"
+version = "0.1.4"
 kind = "bin"
 entry = "src/main.gl"
 

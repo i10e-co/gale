@@ -17,6 +17,12 @@ use crate::types::{self, FLOAT, GenericId, INT, Subst, Ty};
 #[derive(Debug, Clone)]
 enum Binding {
     Local(LocalId),
+    /// A local call name, not a reference that can escape its receiver.
+    Method {
+        receiver: LocalId,
+        function: FnId,
+        subst: Subst,
+    },
     /// A local whose type is narrower here, after a null check.
     Narrowed {
         local: LocalId,
@@ -268,7 +274,7 @@ impl<'r, 'p> Checker<'r, 'p> {
         let (outer_expr, ty) = {
             let ctx = &self.ctxs[level - 1];
             match &outer {
-                Binding::Local(l) => {
+                Binding::Local(l) | Binding::Method { receiver: l, .. } => {
                     let ty = ctx.locals[*l].ty.clone();
                     let place = Place { root: *l, projs: Vec::new(), ty: ty.clone() };
                     (Expr::new(ExprKind::Read(place), ty.clone(), Span::default()), ty)
@@ -286,8 +292,12 @@ impl<'r, 'p> Checker<'r, 'p> {
         let inner = ctx.locals.len() - 1;
         ctx.captures.push((inner, outer_expr));
         ctx.captured.insert(inner);
-        ctx.scopes[0].insert(name.to_string(), Binding::Local(inner));
-        Some(Binding::Local(inner))
+        let binding = match outer {
+            Binding::Method { function, subst, .. } => Binding::Method { receiver: inner, function, subst },
+            _ => Binding::Local(inner),
+        };
+        ctx.scopes[0].insert(name.to_string(), binding.clone());
+        Some(binding)
     }
 
     fn lookup(&mut self, name: &str) -> Option<Binding> {
@@ -327,9 +337,14 @@ impl<'r, 'p> Checker<'r, 'p> {
         Expr::new(ExprKind::Read(Place { root: id, projs: Vec::new(), ty: ty.clone() }), ty, span)
     }
 
-    fn read_binding(&self, b: &Binding, span: Span) -> Expr {
+    fn read_binding(&mut self, b: &Binding, span: Span) -> Expr {
         match b {
             Binding::Local(id) => self.read_local(*id, span),
+            Binding::Method { function, .. } => {
+                let name = &self.prog().fns[*function].name;
+                self.err(span, format!("`{name}` is a bound method; call it or wrap it in a lambda"));
+                Expr::error(span)
+            }
             Binding::Narrowed { local, ty } => {
                 let read = self.read_local(*local, span);
                 Expr::new(ExprKind::Narrow(Box::new(read)), ty.clone(), span)
@@ -433,9 +448,8 @@ impl<'r, 'p> Checker<'r, 'p> {
                 out.tail = Some(Box::new(v));
                 continue;
             }
-            let stmt = self.check_stmt(s);
-            let after = self.narrow_after(s, &stmt);
-            out.stmts.push(stmt);
+            self.check_stmt(s, &mut out.stmts);
+            let after = self.narrow_after(s, out.stmts.last().unwrap());
             for (name, b) in after {
                 self.bind(&name, b);
             }
@@ -461,9 +475,10 @@ impl<'r, 'p> Checker<'r, 'p> {
         }
     }
 
-    fn check_stmt(&mut self, s: &ast::Stmt) -> Stmt {
-        match &s.kind {
+    fn check_stmt(&mut self, s: &ast::Stmt, out: &mut Vec<Stmt>) {
+        let stmt = match &s.kind {
             StmtKind::Let(l) => self.check_let(l),
+            StmtKind::Destructure { mutable, names, init } => return self.destructure(*mutable, names, init, out),
             StmtKind::Expr(e) => Stmt::Expr(self.check_expr(e, None)),
             StmtKind::Return(value) => self.check_return(value.as_ref(), s.span),
             StmtKind::If { cond, then, else_ } => {
@@ -484,8 +499,7 @@ impl<'r, 'p> Checker<'r, 'p> {
                 self.push_scope();
                 let mut outer = Block::default();
                 if let Some(init) = init {
-                    let s = self.check_stmt(init);
-                    outer.stmts.push(s);
+                    self.check_stmt(init, &mut outer.stmts);
                 }
                 let c = match cond {
                     Some(c) => self.check_cond(c),
@@ -562,7 +576,8 @@ impl<'r, 'p> Checker<'r, 'p> {
                             format!("add `throws {shown}` after the return type"),
                         );
                     }
-                    return Stmt::Throw(v);
+                    out.push(Stmt::Throw(v));
+                    return;
                 };
                 Stmt::Throw(self.check_as(e, &t))
             }
@@ -573,7 +588,8 @@ impl<'r, 'p> Checker<'r, 'p> {
                 self.unsafe_depth -= 1;
                 Stmt::Block(b)
             }
-        }
+        };
+        out.push(stmt);
     }
 
     /// The body of `if`, `while` and `for`, which can be one statement or a block.
@@ -582,9 +598,10 @@ impl<'r, 'p> Checker<'r, 'p> {
             StmtKind::Block(b) => self.check_block(b, false, None),
             _ => {
                 self.push_scope();
-                let st = self.check_stmt(s);
+                let mut stmts = Vec::new();
+                self.check_stmt(s, &mut stmts);
                 self.pop_scope();
-                Block { stmts: vec![st], tail: None }
+                Block { stmts, tail: None }
             }
         }
     }
@@ -597,6 +614,47 @@ impl<'r, 'p> Checker<'r, 'p> {
         let out = f(self);
         self.pop_scope();
         out
+    }
+
+    // Evaluate the initializer once. Fields are ordinary locals; calls to
+    // methods all use the same hidden local, including `inout self` calls.
+    fn destructure(&mut self, mutable: bool, names: &[ast::Ident], init: &ast::Expr, out: &mut Vec<Stmt>) {
+        let value = self.check_expr(init, None);
+        let ty = value.ty.clone();
+        let receiver = self.new_local("$receiver", ty.clone(), mutable);
+        out.push(Stmt::Let(receiver, value));
+        let mut seen = HashSet::new();
+        for id in names {
+            let name = &id.name;
+            if !seen.insert(name) {
+                self.err(id.span, format!("duplicate binding `{name}`"));
+                continue;
+            }
+            let binding = match self.prog().lookup_methods(&ty, name).as_slice() {
+                [] => {
+                    let field = self.member_of(self.read_local(receiver, id.span), id, id.span);
+                    let local = self.new_local(name, field.ty.clone(), mutable);
+                    out.push(Stmt::Let(local, field));
+                    Binding::Local(local)
+                }
+                [(f, subst)] => {
+                    let def = &self.prog().fns[*f];
+                    if !def.has_self {
+                        self.err(id.span, format!("`{name}` has no `self` parameter"));
+                        continue;
+                    }
+                    if !mutable && def.params[0].mode == ParamMode::Inout {
+                        self.err(id.span, format!("`{name}` changes its receiver; destructure with `let`"));
+                    }
+                    Binding::Method { receiver, function: *f, subst: subst.clone() }
+                }
+                _ => {
+                    self.err(id.span, format!("more than one method `{name}` applies here"));
+                    continue;
+                }
+            };
+            self.bind(name, binding);
+        }
     }
 
     fn check_let(&mut self, l: &ast::Let) -> Stmt {
@@ -698,6 +756,7 @@ impl<'r, 'p> Checker<'r, 'p> {
                 };
                 let Some(b) = self.lookup(name) else { return (Vec::new(), Vec::new()) };
                 let (local, ty) = match &b {
+                    Binding::Method { .. } => return (Vec::new(), Vec::new()),
                     Binding::Local(l) => (*l, self.local(*l).ty.clone()),
                     Binding::Narrowed { local, ty } => (*local, ty.clone()),
                 };
@@ -981,6 +1040,61 @@ impl<'r, 'p> Checker<'r, 'p> {
         self.prog().files[f.file].path == "std/memory" && !matches!(f.name.as_str(), "sizeOf" | "alignOf" | "bitCast")
     }
 
+    /// When the callback explicitly returns the success/error union, lift
+    /// `f` to `(args) => catch (f(args)) { e => e }`. Never discard errors
+    /// or change the calling convention of a throwing function pointer.
+    fn result_callback(&mut self, f: FnId, def: &FnDef, expected: &Ty, span: Span) -> Option<Expr> {
+        let Ty::Fn(ft) = expected else { return None };
+        let error = def.throws.as_ref()?;
+        let variants = self.prog().variants(&ft.ret)?;
+        if def.kind != FnKind::Gale
+            || !def.generics.is_empty()
+            || def.params.len() != ft.params.len()
+            || def
+                .params
+                .iter()
+                .zip(&ft.params)
+                .any(|(p, (mode, ty))| p.mode != *mode || p.ty != *ty || matches!(p.ty, Ty::Ptr(_)))
+            || variants.len() != 2
+            || error == &def.ret
+            || !variants.contains(error)
+            || !variants.contains(&def.ret)
+        {
+            return None;
+        }
+        self.ctxs.push(FnCtx::default());
+        let mut params = Vec::new();
+        let mut args = Vec::new();
+        for p in &def.params {
+            let by_ref = p.mode == ParamMode::Inout;
+            let local = self.new_local(&p.name, p.ty.clone(), by_ref);
+            self.ctx().locals[local].by_ref = by_ref;
+            params.push(local);
+            args.push(if by_ref {
+                Arg::Inout(Place { root: local, projs: Vec::new(), ty: p.ty.clone() })
+            } else {
+                Arg::Value(self.read_local(local, span))
+            });
+        }
+        let err = self.new_local("$error", error.clone(), false);
+        let arm = Arm { pat: Pat::Bind(err), body: self.coerce(self.read_local(err, span), &ft.ret) };
+        let locals = self.ctxs.pop().unwrap().locals;
+        self.derived.record(self.current_fn, f, &[], self.file, span);
+        let callee = Callee::Fn { id: f, targs: vec![] };
+        let call = Expr::new(ExprKind::Call { callee, args }, def.ret.clone(), span);
+        let result = Expr::new(ExprKind::Catch { body: Box::new(call), arms: vec![arm] }, ft.ret.clone(), span);
+        let block = Block { stmts: vec![Stmt::Return(Some(result))], tail: None };
+        let id = self.r.prog.lambdas.len();
+        self.r.prog.lambdas.push(LambdaDef {
+            file: self.file,
+            body: Body { locals, params, block },
+            captures: vec![],
+            ty: expected.clone(),
+            span,
+        });
+        Some(Expr::new(ExprKind::Lambda(id), expected.clone(), span))
+    }
+
     fn fn_value(&mut self, f: FnId, expected: Option<&Ty>, span: Span) -> Expr {
         let def = self.prog().fns[f].clone();
         if self.unsafe_memory(&def) {
@@ -988,7 +1102,16 @@ impl<'r, 'p> Checker<'r, 'p> {
             return Expr::error(span);
         }
         if def.throws.is_some() {
-            self.err(span, format!("`{}` can throw an error, so it cannot be used as a value", def.name));
+            if let Some(t) = expected
+                && let Some(callback) = self.result_callback(f, &def, t, span)
+            {
+                return callback;
+            }
+            self.err_help(
+                span,
+                format!("`{}` can throw an error, so it cannot be used as a value here", def.name),
+                "use a callback returning the union of the result and error types, or handle the error with `catch`",
+            );
             return Expr::error(span);
         }
         if !matches!(def.kind, FnKind::Gale) {
@@ -1474,6 +1597,12 @@ impl<'r, 'p> Checker<'r, 'p> {
                         }
                         Some(Place { root: l, projs: Vec::new(), ty: self.local(l).ty.clone() })
                     }
+                    Binding::Method { .. } => {
+                        if write {
+                            self.err(e.span, format!("`{}` is a bound method, not a variable", id.name));
+                        }
+                        None
+                    }
                     Binding::Narrowed { .. } => {
                         if write {
                             self.err_help(
@@ -1790,30 +1919,45 @@ impl<'r, 'p> Checker<'r, 'p> {
     ) -> Expr {
         let args = &arguments.values;
         let call = match &callee.kind {
-            AK::Ident(id) if self.lookup(&id.name).is_none() => {
-                if let Some(t) = builtin_type(&id.name) {
-                    if !arguments.type_args.is_empty() {
-                        self.err(span, format!("`{}` takes no type arguments", id.name));
+            AK::Ident(id) => match self.lookup(&id.name) {
+                None => {
+                    if let Some(t) = builtin_type(&id.name) {
+                        if !arguments.type_args.is_empty() {
+                            self.err(span, format!("`{}` takes no type arguments", id.name));
+                        }
+                        return self.check_conversion(t, &id.name, args, span);
                     }
-                    return self.check_conversion(t, &id.name, args, span);
+                    match self.r.env.lookup(self.file, &id.name) {
+                        Some(Sym::Fn(f)) => self.call_fn(f, Subst::new(), None, arguments, expected, span),
+                        Some(Sym::Type(_)) => {
+                            self.err_help(
+                                callee.span,
+                                format!("`{}` is a type, not a function", id.name),
+                                format!("write `new {}(...)`, or an object literal `{{ ... }}`", id.name),
+                            );
+                            self.check_args_only(args);
+                            Expr::error(span)
+                        }
+                        _ => {
+                            let value = self.check_ident(id, None);
+                            self.call_value(value, arguments, span)
+                        }
+                    }
                 }
-                match self.r.env.lookup(self.file, &id.name) {
-                    Some(Sym::Fn(f)) => self.call_fn(f, Subst::new(), None, arguments, expected, span),
-                    Some(Sym::Type(_)) => {
-                        self.err_help(
-                            callee.span,
-                            format!("`{}` is a type, not a function", id.name),
-                            format!("write `new {}(...)`, or an object literal `{{ ... }}`", id.name),
-                        );
-                        self.check_args_only(args);
-                        Expr::error(span)
-                    }
-                    _ => {
-                        let value = self.check_ident(id, None);
-                        self.call_value(value, arguments, span)
-                    }
+                Some(Binding::Method { receiver, function, subst }) => {
+                    let arg = if self.prog().fns[function].params[0].mode == ParamMode::Inout {
+                        self.check_writable(receiver, &id.name, id.span);
+                        Arg::Inout(Place { root: receiver, projs: Vec::new(), ty: self.local(receiver).ty.clone() })
+                    } else {
+                        Arg::Value(self.read_local(receiver, id.span))
+                    };
+                    self.call_fn(function, subst, Some(arg), arguments, expected, span)
                 }
-            }
+                Some(b) => {
+                    let value = self.read_binding(&b, id.span);
+                    self.call_value(value, arguments, span)
+                }
+            },
             AK::Member { object, name, optional } => {
                 // `Type.function(...)` calls a function without `self`.
                 if let AK::Ident(tid) = &object.kind

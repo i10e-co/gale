@@ -341,7 +341,7 @@ export function main(): void {
 
 [Five-minute quickstart and recovery guarantees](durable.md) · [Runnable example](examples/durable.gl)
 
-`open(adapter)` creates a workflow store with a [pluggable journal](durable.md#implementing-an-adapter). `bind(name, version, callback)` registers a workflow; `start(id, input)` creates or recovers its run. Use `openRun`, `driveUntilIdle` or `serve` on the store. A `Run` journals `step`, `effect`, `sleep` and `waitFor`; a `Handle` supports `status`, `result`, `history`, `signal` and `cancel`. Use `step` only for repeatable work. For external effects choose `withIdempotencyKey` or `stopIfUncertain` explicitly. This does not guarantee exactly-once delivery.
+`open(adapter)` creates a workflow store with a [pluggable journal](durable.md#implementing-an-adapter). `durableWorkflow(name, version, callback)` registers a workflow; `start(id, input)` creates or recovers its run. Use `openRun`, `driveUntilIdle` or `serve` on the store. A `Run` journals `step`, `effect`, `sleep` and `waitFor`; a `Handle` supports `status`, `result`, `history`, `signal` and `cancel`. Use `step` only for repeatable work. For external effects choose `withIdempotencyKey` or `stopIfUncertain` explicitly. This does not guarantee exactly-once delivery.
 
 ## std/durable/adapters/sqlite
 

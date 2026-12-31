@@ -47,23 +47,23 @@ function flow(r: Run, input: string): string throws DurableError {
 }
 export function main(): void throws DurableError {
   const a = args()
-  let db = open(try sqlite("work.db"))
+  let { durableWorkflow, driveUntilIdle, openRun, serve } = open(try sqlite("work.db"))
   const version = a[0] == "other" ? 2 : 1
-  const w = try db.bind("test", version, (r, s) => catch (flow(r, s)) { e => e })
+  const w = try durableWorkflow("test", version, flow)
   if (a[0] == "bench") {
     for (let i = 0; i < (parseInt(a[1]) ?? 0); i++) try w.start(string(i), "bench")
-    try db.driveUntilIdle()
+    try driveUntilIdle()
     return
   }
-  const h = a[0] == "run" || a[0] == "serve" || a[0] == "start" ? try w.start("id", a[1]) : try db.openRun("id")
+  const h = a[0] == "run" || a[0] == "serve" || a[0] == "start" ? try w.start("id", a[1]) : try openRun("id")
   if (a[0] == "signal") try h.signal(a[1], a[2])
   if (a[0] == "cancel") try h.cancel()
   if (a[0] == "serve") {
     const token = cancellationToken()
     spawn(() => { sleepMs(2500); cancel(token) })
-    try db.serve(token)
+    try serve(token)
   }
-  if (a[0] == "run" || a[0] == "other" || a[0] == "drive") try db.driveUntilIdle()
+  if (a[0] == "run" || a[0] == "other" || a[0] == "drive") try driveUntilIdle()
   checkpoint("idle")
   const state = try h.status()
   print(state)

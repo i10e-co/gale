@@ -193,6 +193,11 @@ pub struct Stmt {
 #[derive(Debug, Clone, PartialEq)]
 pub enum StmtKind {
     Let(Let),
+    Destructure {
+        mutable: bool,
+        names: Vec<Ident>,
+        init: Expr,
+    },
     Expr(Expr),
     Return(Option<Expr>),
     If {

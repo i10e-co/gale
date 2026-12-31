@@ -1,0 +1,6 @@
+// error: `checked` can throw an error
+type Failure = { message: string }
+function checked(n: int): int throws Failure { return n }
+export function main(): void {
+  const callback: (int) => int | null = checked
+}

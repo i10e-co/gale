@@ -209,7 +209,7 @@ function drive(store: DurableStore, token: CancellationToken | null): void throw
   }))
 }
 impl DurableStore {
-  function bind(inout self, name: string, version: int, invoke: (Run, string) => Outcome): Workflow throws DurableError {
+  function durableWorkflow(inout self, name: string, version: int, invoke: (Run, string) => Outcome): Workflow throws DurableError {
     if (name == "" || version < 1) throw fault("invalid workflow")
     for (const b of self.bindings) {
       if (b.workflow.name == name && b.workflow.version == version) throw fault("duplicate binding")

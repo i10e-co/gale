@@ -6,7 +6,7 @@ Use `std/task` to keep working after a function returns. Use `std/durable` to ke
 
 ## Five-minute quickstart with SQLite
 
-Install Gale 0.1.3 or later. Use a private, writable directory on a local disk. SQLite 3.24+ comes with macOS; Linux needs `libsqlite3.so.0` (Debian/Ubuntu: `libsqlite3-0`). Only programs that import `std/durable/adapters/sqlite` directly or transitively link SQLite.
+Install Gale 0.1.4 or later. Use a private, writable directory on a local disk. SQLite 3.24+ comes with macOS; Linux needs `libsqlite3.so.0` (Debian/Ubuntu: `libsqlite3-0`). Only programs that import `std/durable/adapters/sqlite` directly or transitively link SQLite.
 
 From the root of the Gale source tree, using the installed compiler:
 
@@ -43,15 +43,15 @@ import { print } from "std/io"
 import { sqlite } from "std/durable/adapters/sqlite"
 
 export function main(): void throws DurableError {
-  let db = open(try sqlite("work.db"))
-  const workflow = try db.bind("onboard", 1, (run, user) => catch (onboard(run, user)) { e => e })
-  const handle = try workflow.start("signup:ada", "Ada")
-  try db.driveUntilIdle()
+  let { durableWorkflow, driveUntilIdle } = open(try sqlite("work.db"))
+  const onboardWorkflow = try durableWorkflow("onboard", 1, onboard)
+  const handle = try onboardWorkflow.start("signup:ada", "Ada")
+  try driveUntilIdle()
   print(try handle.status())
 }
 ```
 
-`bind` changes the store, hence `let`. Gale closures can't throw. Workflow and operation callbacks return `Outcome`, either a success string or a `DurableError` with a `message`. The `catch` adapter lets the named workflow use `try`. Propagate errors from run methods immediately, including suspension. Don't convert them into successful results or continue executing. Inputs, outputs and signal payloads are strings; use `std/json.stringify` and `decode<T>` for records. Keep their encoding stable.
+`durableWorkflow` registers the workflow on the same store that `driveUntilIdle` drives. Registration changes the store, hence `let`. Pass a named function returning `string throws DurableError` directly. Gale adapts it to the expected `Outcome` callback, returning either a success string or a `DurableError` with a `message`. Propagate errors from run methods immediately, including suspension. Don't convert them into successful results or continue executing. Inputs, outputs and signal payloads are strings; use `std/json.stringify` and `decode<T>` for records. Keep their encoding stable.
 
 ## What can run again?
 
@@ -68,7 +68,7 @@ The adapter commits the operation's intent before invoking the callback and reco
 
 ## Replay and upgrades
 
-- `start(id, input)` atomically inserts a run or returns the existing handle. The nonempty ID is unique within the adapter’s store. A different workflow, version or input for that ID is an error. `db.openRun(id)` needs no binding and never creates a run.
+- `start(id, input)` atomically inserts a run or returns the existing handle. The nonempty ID is unique within the adapter’s store. A different workflow, version or input for that ID is an error. `openRun(id)` needs no binding and never creates a run.
 - Bind each `(name, positive version)` once per store. Only matching versions run. Keep old bindings for unfinished runs; start changed workflows under a new version and new IDs. The SQLite adapter rejects newer database formats. There is no automatic workflow migration.
 - Every resumption runs the function from the top. Keep code outside operations deterministic. Record time, randomness and external reads in repeatable steps. Include **all** data affecting a callback in its input. Don't share `Run` with another task, nest operations, or retain it past the callback.
 - The journal checks position, kind (including effect policy), name and exact input, including sleep duration. Mismatches and early returns before the recorded tail stop as `diverged`. This can't detect changed code inside callbacks, unrecorded I/O or a changed final calculation. Completed runs never replay.

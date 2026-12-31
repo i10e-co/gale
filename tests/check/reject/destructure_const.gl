@@ -1,0 +1,7 @@
+// error: changes its receiver; destructure with `let`
+type Counter = { n: int }
+impl Counter { function increment(inout self): void { self.n += 1 } }
+export function main(): void {
+  const c: Counter = { n: 0 }
+  const { increment } = c
+}

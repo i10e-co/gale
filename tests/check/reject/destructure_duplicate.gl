@@ -1,0 +1,4 @@
+// error: duplicate binding `x`
+export function main(): void {
+  let { x, x } = { x: 1 }
+}

@@ -538,15 +538,18 @@ impl Rectangle {
 
 export function main(): void {
   const box: Rectangle = { width: 3, height: 4 }
-  print(box.area())
+  const { width, area } = box
+  print(width)
+  print(area())
 }
 ```
 
 ```text
+3
 12
 ```
 
-Declare `self` as `inout` if the method changes the value.
+Destructuring evaluates the initializer once. Fields like `width` are independent copies. Methods like `area` share one receiver within the declaration. Declare `self` as `inout` if the method changes the value, and destructure with `let` instead of `const`. A bound method is a local call name. To pass a read-only method as a callback, use `() => area()`.
 
 ### API reference
 
@@ -783,6 +786,8 @@ false
 ```
 
 The closure captures the value of `minimum` when it’s created. Later assignments don’t change that copy.
+
+If a callback explicitly returns the union of the success and error types, you can pass a named, non-generic throwing function directly. For example, where `(int, int) => int | string` is expected, `divide` from the error-handling example is shorthand for `(a, b) => catch (divide(a, b)) { e => e }`. The callback returns the error as a value.
 
 ### API reference
 

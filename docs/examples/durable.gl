@@ -22,10 +22,10 @@ function onboard(run: Run, user: string): string throws DurableError {
 }
 
 export function main(): void throws DurableError {
-  let db = open(try sqlite("work.db"))
-  const workflow = try db.bind("onboard", 1, (run, user) => catch (onboard(run, user)) { e => e })
-  const handle = try workflow.start("signup:ada", "Ada")
-  try db.driveUntilIdle()
+  let { durableWorkflow, driveUntilIdle } = open(try sqlite("work.db"))
+  const onboardWorkflow = try durableWorkflow("onboard", 1, onboard)
+  const handle = try onboardWorkflow.start("signup:ada", "Ada")
+  try driveUntilIdle()
   const state = try handle.status()
   print(state)
   if (state == "completed") print(try handle.result())

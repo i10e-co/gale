@@ -636,9 +636,9 @@ impl<'a> Parser<'a> {
         let start = self.peek().span;
         let kind = match &self.peek().kind {
             Tk::Kw(K::Let | K::Const) => {
-                let decl = self.parse_let()?;
+                let kind = self.parse_local()?;
                 self.end_stmt()?;
-                StmtKind::Let(decl)
+                kind
             }
             Tk::Kw(K::Return) => {
                 self.bump();
@@ -703,6 +703,25 @@ impl<'a> Parser<'a> {
         Ok(Stmt { kind, span: start.to(self.prev_span()) })
     }
 
+    fn parse_local(&mut self) -> PResult<StmtKind> {
+        if !matches!(self.nth(1).kind, Tk::Punct(P::LBrace)) {
+            return self.parse_let().map(StmtKind::Let);
+        }
+        let mutable = self.at_kw(K::Let);
+        self.bump();
+        self.bump();
+        let mut names = Vec::new();
+        loop {
+            names.push(self.expect_ident("a field or method name")?);
+            if !self.eat_p(P::Comma) || self.at_p(P::RBrace) {
+                break;
+            }
+        }
+        self.expect_p(P::RBrace, "after the names")?;
+        self.expect_p(P::Eq, "after a destructuring pattern")?;
+        Ok(StmtKind::Destructure { mutable, names, init: self.parse_expr()? })
+    }
+
     fn parse_let(&mut self) -> PResult<Let> {
         let start = self.peek().span;
         let mutable = self.at_kw(K::Let);
@@ -738,9 +757,9 @@ impl<'a> Parser<'a> {
         let init = if self.at_p(P::Semi) {
             None
         } else if matches!(self.peek().kind, Tk::Kw(K::Let | K::Const)) {
-            let decl = self.parse_let()?;
-            let span = decl.span;
-            Some(Box::new(Stmt { kind: StmtKind::Let(decl), span }))
+            let start = self.peek().span;
+            let kind = self.parse_local()?;
+            Some(Box::new(Stmt { kind, span: start.to(self.prev_span()) }))
         } else {
             let e = self.parse_expr()?;
             let span = e.span;

@@ -61,7 +61,7 @@ export function main(): void throws DurableError {
   const initial: State = { locked: false, result: "", calls: 0 }
   const state = new Mutex(initial)
   let store = open(journal(state))
-  try store.bind("welcome", 2, (run, input) => catch (welcome(run, input)) { e => e })
+  try store.durableWorkflow("welcome", 2, welcome)
   const handle = try store.openRun("existing")
   assert((try handle.history()).length == 2)
   let interrupted = false

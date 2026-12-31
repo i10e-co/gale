@@ -194,6 +194,14 @@ impl<'a> Collector<'a> {
     /// from the end of its declaration to that point.
     fn stmt(&mut self, s: &Stmt, scope_end: u32) {
         match &s.kind {
+            StmtKind::Destructure { mutable, names, init } => {
+                self.expr(init);
+                let members = self.guess(init).map(|t| members_of(self.module, self.src, &t)).unwrap_or_default();
+                for name in names {
+                    let ty = members.iter().find(|m| m.name == name.name).and_then(|m| m.ty.clone());
+                    self.add_variable(*mutable, name, ty, Span { start: s.span.end, end: scope_end });
+                }
+            }
             StmtKind::Let(l) => {
                 if let Some(e) = &l.init {
                     self.expr(e);

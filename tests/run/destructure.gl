@@ -1,0 +1,49 @@
+import { print } from "std/io"
+
+type Counter = { count: int, name: string }
+impl Counter {
+  function add(inout self, delta: int): void { self.count += delta }
+  function label(self): string { return `${self.name}: ${self.count}` }
+}
+function makeCounter(): Counter {
+  print("once")
+  return { count: 1, name: "visits" }
+}
+
+type Failure = { message: string }
+type Result = int | Failure
+function checked(n: int): int throws Failure {
+  if (n < 0) throw { message: "negative" }
+  return n + 1
+}
+function report(callback: (int) => Result, n: int): string {
+  return match (callback(n)) {
+    value as int => string(value),
+    err as Failure => err.message
+  }
+}
+
+export function main(): void {
+  let { count, add, label, } = makeCounter()
+  add(2)
+  print(label())
+  count += 10
+  print(count)
+  const read = () => label()
+  add(4)
+  print(read())
+  print(label())
+  const counter: Counter = { count: 9, name: "books" }
+  const { name, count } = counter
+  print(`${name}: ${count}`)
+  print(report(checked, 4))
+  print(report(checked, -1))
+}
+// out: once
+// out: visits: 3
+// out: 11
+// out: visits: 3
+// out: visits: 7
+// out: books: 9
+// out: 5
+// out: negative

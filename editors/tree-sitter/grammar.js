@@ -249,9 +249,14 @@ module.exports = grammar({
     _let_decl: ($) =>
       seq(
         choice('let', 'const'),
-        field('name', $.identifier),
-        optional(seq(':', field('type', $._type))),
-        optional(seq('=', field('value', $._expression))),
+        choice(
+          seq(
+            field('name', $.identifier),
+            optional(seq(':', field('type', $._type))),
+            optional(seq('=', field('value', $._expression))),
+          ),
+          seq('{', commaSep1(field('name', $.identifier)), '}', '=', field('value', $._expression)),
+        ),
       ),
 
     expression_statement: ($) => seq($._expression),
