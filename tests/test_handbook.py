@@ -12,7 +12,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
-build = runpy.run_path(str(DOCS / "build-handbook.py"))["build"]
+builder = runpy.run_path(str(DOCS / "build-handbook.py"))
+build = builder["build"]
 
 
 class Links(HTMLParser):
@@ -35,12 +36,29 @@ class Handbook(unittest.TestCase):
         self.assertEqual(build(False), (DOCS / "handbook.html").read_text())
         repo = "https://github.com/example/gale"
         site = build(False, repo=repo, release_tag="v1.2.3")
-        self.assertIn(f"curl -fsSL {repo}/releases/latest/download/install.sh | bash", site)
+        command = f"curl -fsSL {repo}/releases/download/v1.2.3/install.sh | bash"
+        guide = builder["agent_guide"]("1.2.3", repo)
+        self.assertIn(command, site)
+        self.assertIn(command, guide)
+        self.assertIn("glc 1.2.3", guide)
+        self.assertIn('href="../llms.txt"', site)
+        self.assertIn('Install Gale 1.2.3 for me using the instructions at https://gale.i10e.co/llms.txt', site)
+        self.assertIn('value="agent" checked>With Agent', site)
+        self.assertIn('value="manual">Manual', site)
         self.assertIn("<pre><code>glc 1.2.3</code></pre>", site)
         self.assertIn('href="#syntax-reference--type-notation"', site)
-        self.assertIn(f'href="{repo}/blob/main/docs/std.md', site)
-        self.assertEqual(re.findall(r'<article id="([^"]+)"', site)[:2], ["getting-started", "first-program"])
-        self.assertIn("Writing Gale", site)
+        self.assertIn('href="#prelude--arrays"', site)
+        pages = re.findall(r'<article id="([^"]+)"', site)
+        self.assertEqual(pages[:14], [
+            "getting-started", "variables", "types", "built-in-data-types", "control-flow", "functions",
+            "errors-and-logging", "schemas", "null", "generics", "modules", "io", "pool", "task",
+        ])
+        self.assertEqual(re.findall(r'<div class="group">([^<]+)</div>', site),
+                         ["Writing Gale", "Standard Libraries", "Reference", "On this page"])
+        self.assertEqual(re.findall(r'<h2 id="getting-started--([^"]+)"', site), ["installation", "hello-world"])
+        modules = re.findall(r'<div class="eyebrow">(std/[^<]+)</div>', site)
+        self.assertCountEqual(modules, ["std/" + path.stem for path in (ROOT / "std").glob("*.gl")
+                                        if path.stem != "prelude"] + ["std/durable/adapters/sqlite"])
         book = build(False, install_command="bash install.sh --offline-example")
         self.assertIn("bash install.sh --offline-example", book)
         self.assertNotIn('href="std.md', book)
@@ -57,7 +75,7 @@ class Handbook(unittest.TestCase):
     @unittest.skipUnless(os.getenv("GLC"), "set GLC to run the examples")
     def test_examples(self):
         glc = Path(os.environ["GLC"]).resolve()
-        chapters = (DOCS / "handbook.md").read_text().split("\n## ")
+        chapters = dict(part.split("\n", 1) for part in re.split(r"^## ", (DOCS / "handbook.md").read_text(), flags=re.M)[1:])
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
 
@@ -69,8 +87,8 @@ class Handbook(unittest.TestCase):
             root /= "hello"
             self.assertEqual(cli("run"), "Hello, Gale!\n")
             main = root / "src/main.gl"
-            for i, chapter in enumerate(chapters):
-                if i == 15:  # Multi-file project below.
+            for name, chapter in chapters.items():
+                if name == "Modules":  # Multi-file project below.
                     continue
                 for part in chapter.split("```gale\n")[1:]:
                     source, rest = part.split("```", 1)
@@ -79,18 +97,27 @@ class Handbook(unittest.TestCase):
                             source += "\nexport function main(): void {}\n"
                         else:
                             source = 'import { print } from "std/io"\nexport function main(): void {\n' + source + "}\n"
-                    with self.subTest(chapter=i, source=source):
+                    with self.subTest(chapter=name, source=source):
                         main.write_text(source)
                         command = re.search(r"```sh\nglc run (.*?)\n```", rest)
                         args = shlex.split(command[1]) if command else []
                         expected = re.search(r"```text\n(.*?)```", rest, re.S)
-                        stdin = "Rain\n\nSun\n" if i == 22 and "readLine" in source else ""
-                        self.assertEqual(cli("run", *args, stdin=stdin), expected[1] if expected else "")
+                        stdin = "Rain\n\nSun\n" if name == "IO" and "readLine" in source else ""
+                        if name == "Getting Started":
+                            cli("build")
+                            output = subprocess.check_output([root / ".gale/debug/hello"], text=True)
+                        elif "eprint(" in source:
+                            result = subprocess.run([glc, "run"], cwd=root, capture_output=True, text=True, check=True)
+                            self.assertEqual(result.stderr, "Counting 3 entries\n")
+                            output = result.stdout
+                        else:
+                            output = cli("run", *args, stdin=stdin)
+                        self.assertEqual(output, expected[1] if expected else "")
 
             root = Path(temp)
             cli("init", "words")
             root /= "words"
-            examples = re.findall(r"```gale\n(.*?)```", chapters[15], re.S)
+            examples = re.findall(r"```gale\n(.*?)```", chapters["Modules"], re.S)
             for path, source in zip(["src/count.gl", "tests/count.gl", "src/main.gl"], examples):
                 (root / path).write_text(source)
             (root / "notes.txt").write_text("Rain sun rain\nfog sun rain snow\n")
@@ -100,7 +127,7 @@ class Handbook(unittest.TestCase):
             library = root.parent / "tally"
             (library / "src").mkdir(parents=True)
             (root / "src/count.gl").rename(library / "src/lib.gl")
-            manifests = re.findall(r"```toml\n(.*?)```", chapters[15], re.S)
+            manifests = re.findall(r"```toml\n(.*?)```", chapters["Modules"], re.S)
             (library / "gale.toml").write_text(manifests[0])
             (root / "gale.toml").write_text(manifests[1])
             for path in [root / "src/main.gl", root / "tests/count.gl"]:

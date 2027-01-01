@@ -140,13 +140,13 @@ class Inline:
             elif p.startswith("`") and p.endswith("`") and len(p) > 1:
                 out.append(f"<code>{html.escape(p[1:-1])}</code>")
             else:
-                out.append(self.links(html.escape(p, quote=False)))
+                out.append(re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", self.links(html.escape(p, quote=False))))
         return "".join(out)
 
     def links(self, text: str) -> str:
         def repl(m):
             label, url = m.group(1), m.group(2)
-            if url.startswith("#"):
+            if url in self.chapter_links or url.startswith("#"):
                 url = self.chapter_links[url]
             elif self.repo and not url.startswith("http"):
                 url = urljoin(self.repo + "/blob/main/docs/", url)
@@ -170,6 +170,8 @@ def render_blocks(lines: list, inline: Inline) -> str:
         line = lines[i]
         if line.startswith("```"):
             lang = line[3:].strip()
+            if lang == "gl":
+                lang = "gale"
             body = []
             i += 1
             while i < len(lines) and not lines[i].startswith("```"):
@@ -230,67 +232,126 @@ def render_blocks(lines: list, inline: Inline) -> str:
     return "\n".join(out)
 
 
+def fragment(text):
+    return re.sub(r"[^a-z0-9 -]", "", text.lower()).replace(" ", "-")
+
+
+def add_libraries(pages, inline):
+    """Attach the standard library reference to its tutorials, one page per module."""
+    titles = {"The prelude": "Prelude", "io": "IO", "utf8": "UTF-8", "pty": "PTY", "fs": "FS",
+              "http": "HTTP", "json": "JSON", "rpc": "RPC", "rpcClient": "RPC Client",
+              "rpcDocs": "RPC Docs", "durable/adapters/sqlite": "SQLite Adapter"}
+    tutorials = {p["name"]: p for p in pages if p["part"] == "Standard Libraries"}
+    extra = []
+    for section in (HERE / "std.md").read_text().split("\n## ")[1:]:
+        module, text = section.split("\n", 1)
+        key = module.removeprefix("std/")
+        title = titles.get(key, key.capitalize())
+        page = tutorials.get(title)
+        if not page:
+            page = {"name": title, "part": "Standard Libraries", "lines": []}
+            extra.append(page)
+        page["module"] = module
+        if page["lines"]:
+            page["lines"] += ["### API reference", ""]
+        page["lines"] += text.strip().splitlines()
+        target = "#" + fragment(title)
+        inline.chapter_links["std.md#" + fragment(module)] = target
+        if title == "Prelude":
+            for heading in re.findall(r"^### (.*)", text, re.M):
+                inline.chapter_links["std.md#" + fragment(heading)] = target + "--" + slug(heading)
+    end = next(i for i, p in enumerate(pages) if p["part"] == "Reference")
+    pages[end:end] = sorted(extra, key=lambda page: page["name"])
+
+
 def parse(md: str, inline: Inline):
-    """Split the handbook into chapters grouped by part."""
-    lines = md.split("\n")
-    chapters = []
+    pages = []
     part = None
-    current = None
     in_code = False
-    for line in lines:
+    for line in md.splitlines():
         if line.startswith("```"):
             in_code = not in_code
         if not in_code and line.startswith("# "):
-            text = line[2:].strip()
-            if text.startswith("Part"):
-                part = re.sub(r"^Part \d+\.\s*", "", text)
-                current = None
-            continue
-        if not in_code and line.startswith("## "):
-            text = line[3:].strip()
-            m = re.match(r"^(\d+)\.\s*(.*)", text)
-            number, name = (m.group(1), m.group(2)) if m else ("", text)
-            current = {"number": number, "name": name, "part": part, "lines": []}
-            chapters.append(current)
-            continue
-        if current:
-            current["lines"].append(line)
-    # Markdown links include the chapter number and full name. Keep short
-    # reader URLs and resolve forward references before rendering any pages.
-    for c in chapters:
-        c["id"] = slug(c["name"])
-        name = re.sub(r"[^a-z0-9 -]", "", c["name"].lower()).replace(" ", "-")
-        inline.chapter_links[f"#{c['number']}-{name}"] = "#" + c["id"]
-    # Markdown fragment links use heading slugs. The reader prefixes them with the chapter ID.
-    for c in chapters:
-        for line in c["lines"]:
+            part = line[2:]
+        elif not in_code and line.startswith("## "):
+            pages.append({"name": line[3:], "part": part, "lines": []})
+        elif pages:
+            pages[-1]["lines"].append(line)
+
+    # Older verified releases use numbered chapters and link out to their own reference.
+    numbered = md.startswith("# Part 1.")
+    if not numbered:
+        add_libraries(pages, inline)
+    # Resolve links before rendering so the offline copy also supports forward links.
+    for page in pages:
+        if numbered:
+            number, page["name"] = page["name"].split(". ", 1)
+            page["part"] = re.sub(r"^Part \d+\. ", "", page["part"])
+            key = slug(page["name"])
+            inline.chapter_links[f"#{number}-{fragment(page['name'])}"] = "#" + key
+        else:
+            key = fragment(page["name"])
+        page["id"] = key
+        inline.chapter_links["#" + key] = "#" + key
+        for line in page["lines"]:
             if line.startswith("### "):
                 heading = line[4:]
-                inline.chapter_links["#" + slug(heading, None)] = f"#{c['id']}--{slug(heading)}"
-    for c in chapters:
-        c["html"] = render_blocks(c["lines"], inline)
-    return chapters
+                target = f"#{key}--{slug(heading)}"
+                prefix = "#" + fragment(heading)
+                inline.chapter_links.setdefault(prefix, target)
+                inline.chapter_links["handbook.md" + prefix] = target
+    for page in pages:
+        page["html"] = render_blocks(page["lines"], inline)
+    return pages
+
+
+SITE = "https://gale.i10e.co"
+REPO = "https://github.com/i10e-co/gale"
+
+
+def gale_version(release_tag=None):
+    if release_tag is None:
+        manifest = (HERE.parent / "tools/glc/gale.toml").read_text()
+        release_tag = re.search(r'^version\s*=\s*"([^"]+)"', manifest, re.M)[1]
+    if not re.fullmatch(r"v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?", release_tag):
+        raise ValueError("Expected a release tag such as v0.1.0")
+    return release_tag.removeprefix("v")
+
+
+def install_for(version, repo=REPO):
+    return f"curl -fsSL {repo}/releases/download/v{version}/install.sh | bash"
+
+
+def agent_guide(version, repo=REPO):
+    return (HERE / "site/llms.txt").read_text().format(version=version, command=install_for(version, repo))
+
+
+def installation(version, command, inline, hosted):
+    url = SITE + "/llms.txt"
+    prompt = (f"Install Gale {version} for me using the instructions at {url}. "
+              f"Verify that glc --version reports glc {version} and tell me how to run my first project.")
+    guide = "../llms.txt" if hosted else url
+    agent = render_blocks(["```Agent prompt", prompt, "```"], inline)
+    manual = render_blocks(["```sh", command, "```"], inline)
+    return f'''<div class="install">
+<fieldset><legend>Install Gale {version}</legend>
+<div class="choices"><label><input type="radio" name="install" value="agent" checked>With Agent</label>
+<label><input type="radio" name="install" value="manual">Manual</label></div></fieldset>
+<div class="agent"><p>Copy this prompt into your coding agent. It links to Gale’s <a href="{guide}">llms.txt</a> installation guide.</p>{agent}</div>
+<div class="manual"><p>Run this command in your terminal:</p>{manual}</div>
+</div>'''
 
 
 def build(body_only: bool, install_command=None, repo="", release_tag=None, source_path=HERE / "handbook.md") -> str:
+    version = gale_version(release_tag)
+    command = install_command or install_for(version, repo or REPO)
     md = source_path.read_text()
-    before, install = md.split("<!-- gale-install -->\n")
-    instructions, after = install.split("<!-- /gale-install -->")
-    if install_command:
-        instructions = f"```sh\n{install_command}\n```\n"
-    elif repo:
-        instructions = re.sub(r"https://github.com/[^/]+/[^/]+/releases/", repo + "/releases/", instructions)
-    if release_tag is not None:
-        if not re.fullmatch(r"v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?", release_tag):
-            raise ValueError("Expected a release tag such as v0.1.0")
-        version = release_tag.removeprefix("v")
-    else:
-        # Offline and distribution copies describe the matching source build.
-        manifest = (HERE.parent / "tools/glc/gale.toml").read_text()
-        version = re.search(r'^version\s*=\s*"([^"]+)"', manifest, re.M)[1]
-    after = after.replace("glc X.Y.Z", f"glc {version}", 1)
+    md = re.sub(r"<!-- gale-install -->.*?<!-- /gale-install -->", "INSTALL_PANEL", md, flags=re.S)
+    md = md.replace("glc X.Y.Z", f"glc {version}", 1)
     inline = Inline(plain_doc_links=body_only or bool(install_command), repo=repo)
-    pages = parse(before + instructions + after, inline)
+    pages = parse(md, inline)
+    panel = installation(version, command, inline, bool(repo))
+    pages[0]["html"] = pages[0]["html"].replace("<p>INSTALL_PANEL</p>", panel)
     menu, articles, outlines, pagers = [], [], [], []
     part = None
     ids = set()
@@ -314,9 +375,10 @@ def build(body_only: bool, install_command=None, repo="", release_tag=None, sour
             return f'<h2 id="{anchor}">{match[2]}</h2>'
 
         content = re.sub(r'<h3 data-anchor="([^"]+)">(.*?)</h3>', heading, page["html"])
-        eyebrow = f"{html.escape(part)} &nbsp; / &nbsp; {int(page['number']):02}"
+        label = page.get("module", part)
+        eyebrow = f'<div class="eyebrow">{html.escape(label)}</div>' if label else ""
         articles.append(
-            f'<article id="{key}"><div class="eyebrow">{eyebrow}</div><h1 tabindex="-1">{name}</h1>{content}</article>'
+            f'<article id="{key}">{eyebrow}<h1 tabindex="-1">{name}</h1>{content}</article>'
         )
         outlines.append(f'<div data-page="{key}">{"".join(sections)}</div>')
         links = []
@@ -382,14 +444,13 @@ def main():
         repo = "https://github.com/" + args.pages
         out = HERE.parent / "target/site/index.html"
         out.parent.mkdir(exist_ok=True, parents=True)
+        (out.parent / "llms.txt").write_text(agent_guide(gale_version(args.release_tag), repo))
     if args.release_docs:
         if not args.release_tag:
             parser.error("--release-docs requires --release-tag")
         out = HERE.parent / "target/site/docs/index.html"
         out.parent.mkdir(exist_ok=True, parents=True)
-        repo = "https://github.com/i10e-co/gale"
-        command = f"curl -fsSL {repo}/releases/download/{args.release_tag}/install.sh | bash"
-        page = build(False, command, repo, args.release_tag, args.release_docs)
+        page = build(False, repo=REPO, release_tag=args.release_tag, source_path=args.release_docs)
     else:
         page = build(bool(args.body), repo=repo, release_tag=args.release_tag)
     out.write_text(page)

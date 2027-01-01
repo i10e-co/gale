@@ -25,6 +25,8 @@ A type name converts a value: `int(x)`, `float(x)`, `u8(x)`, `string(x)`. If the
 
 `T[]` has these members. Members marked `inout` change the array, so the array must be a variable.
 
+Choose `items.sort()` to change the order of a writable array. To keep the original order, use `let sorted = items` and call `sorted.sort()` instead. `sort` needs ordered elements (`Ord`); `sortBy` lets you supply the comparison yourself. For example, `users.sortBy((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)` keeps users with equal names in their original order. See [generic methods](handbook.md#generic-types-and-methods).
+
 | Member | What it does |
 |---|---|
 | `length` | The number of values |
@@ -52,7 +54,7 @@ A type name converts a value: `int(x)`, `float(x)`, `u8(x)`, `string(x)`. If the
 
 ### Strings
 
-Strings cannot change. Each member returns a new value.
+Strings cannot change. `text.trim()` returns the trimmed string and leaves `text` alone. Positions and lengths are in bytes: `"café".length` is 5. See [UTF-8 text](handbook.md#utf-8-text) before slicing at an arbitrary index.
 
 | Member | What it does |
 |---|---|
@@ -73,6 +75,8 @@ Strings cannot change. Each member returns a new value.
 
 ### Map
 
+Choose a map when each key should have one current value. Calling `set` twice with the same key replaces the first value. Use `has` if only membership matters, or `get` when you need the value. A missing key gives `null`, so `??` can supply a default without replacing a stored zero.
+
 ```gale
 export function main(): void {
   let ages = new Map<string, int>()
@@ -92,9 +96,11 @@ export function main(): void {
 
 A key can be any type that `==` can compare: numbers, strings, booleans, and arrays, structs and unions of these.
 
-## std/bytes and std/utf8
+## std/bytes
 
 Gale strings are length-delimited bytes. `std/bytes.fromByte(value: int)` asserts 0–255. `fromBytes(data: u8[]): string` and `toBytes(data: string): u8[]` copy arbitrary data, preserving embedded zeroes and invalid UTF-8. No terminal or file handles are involved.
+
+## std/utf8
 
 `std/utf8.encode(value: int): string | null` encodes one Unicode scalar. `decodeAt(data: string, offset: int): Scalar | null` returns `{ value: int, size: int }` at a **byte** offset. Advance by `size`. Invalid offsets, overlong or truncated encodings, surrogates and out-of-range values give `null`. This is not grapheme segmentation.
 
@@ -239,12 +245,25 @@ Start with `serverOptions(): ServerOptions`:
 - The deadline includes all operations and time between them. Use `cancel(token)` from another task to interrupt a blocked call. `sendCancellable(request, token)` is the buffered equivalent.
 - `httpClient()` opts into sequential reuse for a single origin. Pass it first to `streamWith`, `sendWith` or `beginUploadWith`, followed by the request and token. Copies share one client. Finish reading before another request. Only complete responses can leave an idle connection, for at most 16 requests and 15 seconds of idle time checked on checkout. Use `closeClient(client)` when idle. See [streaming](../tests/run/http_streaming.gl) and [reuse](../tests/run/http_reuse.gl).
 
-## std/rpc, std/codec, std/reflect, std/rpcDocs and std/assets
+## std/rpc
 
-- [Typed procedures, middleware, routers, REST and event subscriptions](rpc.md)
-- [Static reflection, codecs, JSON Schema and validation](codecs.md) — `codec<T>()`, `typeName<T>()`, `fieldNames<T>()`
-- [OpenAPI 3.1 and TypeScript client generation](rpcDocs.md)
-- [Serving embedded or development assets](assets.md) — `glc embed public site.gl`
+Use a typed procedure when a client and a server need to agree on inputs, results and errors. A router collects those procedures and can expose REST routes or event subscriptions. Define the contract once and reuse it in `std/rpcClient`. See [procedures, middleware, routers and subscriptions](rpc.md).
+
+## std/codec
+
+`codec<T>()` packages an encoder, a decoder and a JSON Schema for one type. Use `refine` to check application rules after decoding. Its validation function returns an empty string on success or a message explaining the failure. See [schema validation](handbook.md#validating-application-rules) and [supported types](codecs.md).
+
+## std/reflect
+
+`typeName<T>()` reports the type name and `fieldNames<T>()` lists record fields in declaration order. These facts come from the compiler, not from a runtime registry. Use them to label generic output or inspect a record definition. See [typed JSON and reflection](handbook.md#typed-json-and-reflection).
+
+## std/rpcDocs
+
+Call `openapi(router)` for an OpenAPI 3.1 document or `typescript(router)` for a client module. Both return strings without starting the server. Generate them after registering all routes. See [generating API descriptions and clients](rpcDocs.md).
+
+## std/assets
+
+Run `glc embed public src/site.gl` to package public files in a Gale module. Import its `assets` and pass them to `serveAssets` in your request handler. Rebuild the module after changing a file. See [serving static assets](assets.md) for path handling and development mode.
 
 ## std/rpcClient
 

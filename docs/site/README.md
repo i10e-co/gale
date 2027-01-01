@@ -1,6 +1,6 @@
 # Gale website
 
-Edit [the lessons](../handbook.md) or the layout, CSS and JavaScript in this directory. From the repository root:
+Edit [the lessons](../handbook.md), [module reference](../std.md) or the layout, CSS and JavaScript in this directory. From the repository root:
 
 ```sh
 python3 docs/build-handbook.py
@@ -9,16 +9,17 @@ python3 tests/test_handbook.py
 
 Commit the generated `docs/handbook.html` alongside your edits. Open it directly for an offline preview. With Gale built, run `GLC=target/release/glc python3 tests/test_handbook.py` to check the examples and the multi-package word counter.
 
-To preview the hosted version, substitute your repository name and open `http://localhost:8000/`:
+To preview the current handbook, open `http://127.0.0.1:8000/handbook/` after running:
 
 ```sh
-python3 docs/build-handbook.py --pages OWNER/REPO
-mkdir -p target/site/handbook
-mv target/site/index.html target/site/handbook/index.html
 tools/prepare-website.sh
 python3 -m http.server 8000 --bind 127.0.0.1 --directory target/site
 ```
 
-The landing page in `website/` links to `docs/`, built with the current theme from the verified Markdown of the pinned release. The original release download is unchanged. `brand/web/` provides the fonts, logo, favicon, social image and palette. Update the release URL and both SHA-256 digests in `tools/prepare-website.sh` together. The current handbook is built at `handbook/`. It works under a project path or a custom domain. Pages builds derive GitHub links from the repository name. Release builds embed the installer command supplied by `tools/dist.py` instead.
+`tools/prepare-website.sh` verifies the installer and release Markdown against their pinned digests. Update the tag and both digests together. `/docs/` renders the release lessons; `/handbook/` previews the current lessons and incorporates module pages from `docs/std.md`. The original release download is unchanged. `brand/web/` supplies the fonts, logos and palette.
 
-After the repository and downloads are ready for public access, choose **GitHub Actions** under **Settings → Pages**. Under **Settings → Secrets and variables → Actions → Variables**, set the repository variable `GALE_PAGES_ENABLED` to `true`. Run **Gale website** on `main` once. Site changes on `main` and release events rebuild the site. The workflow reads the tag from GitHub’s latest stable release, matching `/releases/latest/download/install.sh`. Publish a stable release with that asset before enabling deployment. For a local simulation, add `--release-tag v1.2.3` to the Pages build. Offline builds use the CLI manifest version. Pull requests build without deployment permissions.
+The release tag sets the displayed version, the manual command, the agent prompt and `/llms.txt` (generated from [the template](llms.txt)). The prompt uses the public URL so it can be pasted into an agent outside the local preview. Offline builds use the CLI manifest version. Distribution builds can provide their own installer command.
+
+The handbook uses `#` for navigation groups, `##` for pages and `###` for sections in the page outline. Getting Started precedes the first group. In Standard Libraries, pages with matching titles receive the module reference after their tutorial. Other modules get their own page automatically.
+
+The Pages workflow builds on site changes and release events. Enable GitHub Actions under Settings → Pages and set the repository variable `GALE_PAGES_ENABLED` to `true` to enable deployment. Pull requests build without deploying.

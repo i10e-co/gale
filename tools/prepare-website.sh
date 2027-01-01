@@ -17,6 +17,10 @@ HASHES
     sh -n install.sh
     grep -Fxq "release_url='$release'" install.sh
 )
+# Use the same verified release for both installation methods and the agent guide.
+python3 docs/build-handbook.py --pages i10e-co/gale --release-tag "$tag"
+mkdir -p target/site/handbook
+mv target/site/index.html target/site/handbook/index.html
 python3 docs/build-handbook.py --release-docs "$out/handbook.md" --release-tag "$tag"
 mkdir -p target/site/brand
 cp brand/web/* target/site/brand/

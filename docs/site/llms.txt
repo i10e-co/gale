@@ -1,0 +1,17 @@
+# Gale {version} — installation for coding agents
+
+Install the Gale compiler and project manager (`glc`) for the current user only.
+
+1. Check the requested version. If it differs from {version}, stop and ask before changing versions.
+2. Check the host and architecture. Use macOS or a recent glibc Linux distribution (Ubuntu 22.04+, Debian 12+) on x86_64 or ARM64. On Windows use WSL. Do not use sudo.
+3. Check `command -v glc` and, if present, `glc --version`. If already on glc {version}, skip installation. Ask before replacing another installation or changing a nonstandard setup.
+4. Use the official installer for this release:
+
+    {command}
+
+   It verifies the archive, tests the toolchain and installs under ~/.local. It may add ~/.local/bin to the user's shell PATH. Stop on an error; never bypass checksum checks.
+5. Verify `glc --version` prints `glc {version}`. If needed, check `~/.local/bin/glc --version` and explain how to open a new terminal to refresh PATH. Report the executable path and any mismatch.
+6. Suggest `glc init hello`, `cd hello`, then `glc run` in a fresh directory. Do not overwrite an existing project.
+
+- [Getting Started](https://gale.i10e.co/handbook/#getting-started)
+- [Release](https://github.com/i10e-co/gale/releases/tag/v{version})

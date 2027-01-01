@@ -19,11 +19,11 @@ Gale does not run TypeScript or JavaScript code, and it does not use npm package
 
 Each variable owns its value. When you assign or pass a struct or an array, the receiver gets its own copy. Numbers in TypeScript already work this way. Gale applies the same rule to every type.
 
-The compiler removes most copies. If the old variable is not used again, the compiler moves the data instead. If both variables are used, the compiler copies the data only when one of them changes (copy-on-write).
+The compiler can move a value when the old variable is no longer needed. Arrays can share storage until one copy changes (copy-on-write). Copying a handle is different from copying the data it refers to: two copies of a channel still send to the same queue.
 
 ### 2. References only live inside a function call
 
-An `inout` parameter lets a function change the caller's value. The caller writes `&x` at the call site, so every change is visible in the code.
+An `inout` parameter lets a function change the caller's value. The caller writes `&x` for an explicit `inout` argument. For a method with `inout self`, the receiver must be writable but the call still looks like `point.scale(2)`.
 
 A reference cannot go into a struct field, a variable or a return value. Because of this rule, Gale has no lifetime annotations like Rust's `'a`.
 
@@ -64,7 +64,7 @@ Each feature has a full program in [examples/](examples/).
 
 ### Numbers
 
-`int` is a 64-bit signed integer and `float` is a 64-bit float. Sized types exist for layout and speed: `i8` to `i64`, `u8` to `u64`, `usize`, `f32`.
+`int` is a 64-bit signed integer and `float` is a 64-bit float. Sized types exist for layout and speed: `i8` to `i64`, `u8` to `u64`, `isize`, `usize`, `f32`. The names `i64` and `f64` also denote `int` and `float`.
 
 The compiler never converts between number types on its own. You write `int(x)` or `float(x)`. A literal takes the type that the code expects, so `const c: u8 = 255` and `let p: Point = { x: 3, y: 4 }` are valid.
 
@@ -83,9 +83,15 @@ impl Point {
 }
 ```
 
+A standalone `scale(&point, 2)` could do the same work. Use `impl` to give several types a common operation without putting type names into function names. Each type supplies its own `scale`, and a generic caller can require that method. No class hierarchy or extra field is needed.
+
+A function without `self` in an `impl` is called on the type, for example `Point.origin()`. The special name `constructor` supports `new Point(x, y)`. Both return ordinary values. See [constructors and associated functions](handbook.md#constructors-and-associated-functions).
+
 ### Interfaces
 
 Interfaces are structural, as in TypeScript. If a type has the required methods, it matches the interface. There is no `implements` keyword. A generic parameter names its interface with `<T: Shape>`.
+
+In [the area example](examples/04_interfaces.gl), `total` accepts either a batch of circles or a batch of squares. Each call uses one concrete element type. To mix known cases in one array, use a union and `match`.
 
 ### Unions and match
 
@@ -93,11 +99,11 @@ A union of object types with a shared string field (`kind` in the examples) is a
 
 ### Null
 
-`T | null` means "a `T` or nothing". Before you use the value, you must compare it with `null`. The tests `if (x != null)`, `x?.field` and `x ?? fallback` all narrow the type. There is no `undefined`.
+`T | null` means "a `T` or nothing". A check like `if (x != null)` narrows `x` inside the branch. `x?.field` skips a lookup when `x` is absent, and `x ?? fallback` supplies a value for that expression. Neither changes the original variable. There is no `undefined`.
 
 ### Errors
 
-A function lists its errors after `throws`. A caller either handles the error with `catch (expr) { ... }` or passes it on with `try`. An error is an ordinary return value. For this reason, an error costs no more than a normal return.
+A function lists its errors after `throws`. A caller either handles the error with `catch (expr) { ... }` or passes it on with `try`. A signature can list more than one error type, as in `throws IoError | ParseError`. The caller can match each case separately. A panic is not a declared error and cannot be caught this way.
 
 ### Concurrency
 
@@ -183,7 +189,7 @@ After the language can compile real programs, the plan is to rewrite the compile
 | Decision | Choice | Status |
 |---|---|---|
 | Compiler language | Rust | Decided |
-| Back end | The compiler's own back end for AArch64 on macOS, the default. LLVM 23, through the `inkwell` crate, for other systems | Decided |
+| Back end | LLVM 23 by default in standard builds; Gust is an alternative on Apple silicon macOS | Decided |
 | Memory | Reference counting with copy-on-write. No garbage collector | Decided |
 | Integer overflow | Stops the program in every build | Default, open to change |
 | Modules | One file is one module. `import { a } from "./file"` reads `file.gl` from the folder of the file with the import | Default |

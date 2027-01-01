@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths:
       - 'docs/handbook.md'
+      - 'docs/std.md'
       - 'docs/build-handbook.py'
       - 'docs/site/**'
       - 'brand/web/**'
@@ -17,6 +18,7 @@ on:
   pull_request:
     paths:
       - 'docs/handbook.*'
+      - 'docs/std.md'
       - 'docs/build-handbook.py'
       - 'docs/site/**'
       - 'brand/web/**'
@@ -37,19 +39,8 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event_name == 'release' && github.event.repository.default_branch || github.sha }}
       - run: python3 tests/test_handbook.py
-      - name: Build the handbook for the latest stable installer
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PUBLISH: ${{ vars.GALE_PAGES_ENABLED == 'true' && github.event_name != 'pull_request' }}
-        run: |
-          args=()
-          if [[ "$PUBLISH" == true ]] && tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name); then
-            args+=(--release-tag "$tag")
-          fi
-          python3 docs/build-handbook.py --pages "$GITHUB_REPOSITORY" "${args[@]}"
-          mkdir -p target/site/handbook
-          mv target/site/index.html target/site/handbook/index.html
-          tools/prepare-website.sh
+      - name: Build the handbook and verified installer
+        run: tools/prepare-website.sh
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request'
         with:

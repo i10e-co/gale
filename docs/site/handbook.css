@@ -556,3 +556,56 @@ dialog small {
     white-space: pre-wrap;
   }
 }
+
+.install .choices {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0 0 1em;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--soft);
+}
+.install fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.install legend {
+  padding: 0 0 9px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+.install label {
+  position: relative;
+  flex: 1 0 auto;
+  cursor: pointer;
+  padding: 6px 18px;
+  text-align: center;
+  color: var(--muted);
+  border-radius: 7px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.install input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.install label:has(:focus-visible) { outline: 2px solid var(--gale-accent); }
+.install label:has(:checked) {
+  background: var(--paper);
+  color: var(--gale-accent);
+  box-shadow: 0 1px 4px var(--line);
+}
+.install:has([value="agent"]:checked) .manual,
+.install:has([value="manual"]:checked) .agent { display: none; }
+.install pre { white-space: pre-wrap; overflow-wrap: anywhere; }

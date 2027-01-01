@@ -26,5 +26,7 @@ function total<T: Shape>(shapes: T[]): float {
 
 export function main(): void {
   const circles: Circle[] = [{ r: 1 }, { r: 2 }]
-  print(total(circles))
+  const squares: Square[] = [{ side: 3 }, { side: 4 }]
+  print(total(circles)) // 5 times PI
+  print(total(squares)) // 25, using the same loop
 }
