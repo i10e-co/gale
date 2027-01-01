@@ -26,7 +26,12 @@ pub fn run(mut args: impl Iterator<Item = String>) -> ExitCode {
                 params["query"] = json!(query);
                 operation = Some("symbols.search");
             }
-            path if operation.is_none() && path.starts_with("std/") => {
+            path if operation.is_none()
+                && (path.starts_with("std/")
+                    || path.starts_with("gale/")
+                    || path == "builtins"
+                    || path.starts_with("builtins.")) =>
+            {
                 if let Some((module, name)) = path.split_once('.') {
                     params["module"] = json!(module);
                     params["name"] = json!(name);
@@ -154,7 +159,7 @@ fn test_examples(snapshot: &Value) -> std::io::Result<Vec<String>> {
         time::{Duration, Instant},
     };
     let mut passed = vec![];
-    for module in snapshot["modules"].as_array().unwrap() {
+    for module in snapshot["modules"].as_array().unwrap().iter().chain([&snapshot["builtins"]]) {
         for symbol in module["symbols"].as_array().unwrap() {
             for example in symbol["examples"].as_array().unwrap() {
                 let id = example["id"].as_str().unwrap().to_owned();
@@ -164,10 +169,13 @@ fn test_examples(snapshot: &Value) -> std::io::Result<Vec<String>> {
                 let dir = tempfile::tempdir()?;
                 let path = dir.path();
                 std::fs::write(path.join("main.gl"), example["source"].as_str().unwrap())?;
+                let check_only = example["checkOnly"] == true;
                 for build in [true, false] {
                     let mut cmd =
                         if build { Command::new(std::env::current_exe()?) } else { Command::new(path.join("example")) };
-                    if build {
+                    if check_only {
+                        cmd.args(["check", "main.gl"]);
+                    } else if build {
                         cmd.args(["build", "main.gl", "-o", "example"]);
                     }
                     let stdout = if build { Stdio::null() } else { std::fs::File::create(path.join("out"))?.into() };
@@ -181,7 +189,7 @@ fn test_examples(snapshot: &Value) -> std::io::Result<Vec<String>> {
                     loop {
                         if let Some(status) = child.try_wait()? {
                             if !status.success() || (!build && std::fs::metadata(path.join("err"))?.len() != 0) {
-                                return Err(io::Error::other("example failed"));
+                                return Err(io::Error::other(format!("example {id} failed")));
                             }
                             break;
                         }
@@ -192,8 +200,11 @@ fn test_examples(snapshot: &Value) -> std::io::Result<Vec<String>> {
                         }
                         std::thread::sleep(Duration::from_millis(10));
                     }
+                    if check_only {
+                        break;
+                    }
                 }
-                if std::fs::read_to_string(path.join("out"))? != example["stdout"].as_str().unwrap() {
+                if !check_only && std::fs::read_to_string(path.join("out"))? != example["stdout"].as_str().unwrap() {
                     return Err(io::Error::other("example output mismatch"));
                 }
                 passed.push(id);

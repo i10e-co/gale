@@ -1,6 +1,6 @@
 import { print } from "std/io"
 import { projectFiles, readSource, save, sourcePath } from "./files"
-import { join } from "std/path"
+import { join } from "std/io"
 import { discover } from "./project"
 import { scan, Token } from "./source"
 

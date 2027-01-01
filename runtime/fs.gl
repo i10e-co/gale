@@ -10,6 +10,8 @@ extern "C" {
   function gale_alloc(n: int): int
   function gale_realloc(p: int, n: int): int
   function gale_free(p: int): void
+  function gale_utf8_valid(p: int, len: int): bool
+  function gale_take_bytes(buf: int): int
   function gale_str_new(bytes: int, len: int): int
 
   function strlen(s: int): int
@@ -87,10 +89,17 @@ function empty(): int {
   unsafe { return gale_str_new(0, 0) }
 }
 
+function diagnostic(code: int): int {
+  unsafe {
+    const p = strerror(i32(code))
+    return gale_utf8_valid(p, strlen(p)) ? p : bytesAddress("filesystem error")
+  }
+}
+
 function status(code: int): int {
   unsafe {
     if (code == 0) return empty()
-    const msg = strerror(i32(code))
+    const msg = diagnostic(code)
     return gale_str_new(msg, strlen(msg))
   }
 }
@@ -161,7 +170,7 @@ export function gale_executable_path(): int {
     }
     const resolved = realpath(path, 0)
     if (resolved == 0) return empty()
-    const result = gale_str_new(resolved, strlen(resolved))
+    const result = gale_utf8_valid(resolved, strlen(resolved)) ? gale_str_new(resolved, strlen(resolved)) : empty()
     free(resolved)
     return result
   }
@@ -171,7 +180,7 @@ export function gale_fs_cwd(): int {
   unsafe {
     const dir = getcwd(0, 0)
     if (dir == 0) return empty()
-    const result = gale_str_new(dir, strlen(dir))
+    const result = gale_utf8_valid(dir, strlen(dir)) ? gale_str_new(dir, strlen(dir)) : empty()
     free(dir)
     return result
   }
@@ -325,10 +334,10 @@ export function gale_fs_mkdirs(name: int): int {
 
 // Always close, capturing delayed errors without overwriting an earlier
 // write or sync failure. Never retry close: its fd may have been reused.
-function writeAndClose(fd: i32, data: int, sync: bool): int {
+function writeAndClose(fd: i32, data: int, len: int, sync: bool): int {
   unsafe {
     let error = 0
-    if (!gale_write_all(fd, data + 16, loadInt(data + 8))) {
+    if (!gale_write_all(fd, data, len)) {
       error = gale_errno()
       if (error == 0) error = 5 // EIO on a zero-length write
     } else if (sync && fsync(fd) < 0) error = gale_errno()
@@ -337,7 +346,7 @@ function writeAndClose(fd: i32, data: int, sync: bool): int {
   }
 }
 
-export function gale_fs_atomic(name: int, data: int): int {
+export function gale_fs_atomic(name: int, data: int, len: int): int {
   unsafe {
     if (invalidPath(name)) return status(EINVAL)
     const path = name + 16
@@ -350,7 +359,7 @@ export function gale_fs_atomic(name: int, data: int): int {
       gale_free(tmp)
       return status(error)
     }
-    let error = writeAndClose(fd, data, true)
+    let error = writeAndClose(fd, data, len, true)
     if (error == 0 && rename(tmp, path) < 0) error = gale_errno()
     if (error != 0) unlink(tmp)
     gale_free(tmp)
@@ -399,7 +408,7 @@ export function gale_fs_lock(name: int): int {
 function readError(code: int): int {
   unsafe {
     if (code == ENOENT) return empty()
-    const message = strerror(i32(code))
+    const message = diagnostic(code)
     const len = strlen(message)
     let result = buffer(len + 1)
     put(&result, 45)
@@ -444,7 +453,21 @@ function readContents(path: int, optional: bool): ReadResult {
   }
 }
 
-export function gale_fs_read(name: int): int {
+export function gale_fs_read_bytes(name: int): int {
+  unsafe { return gale_take_bytes(optionalFile(name)) }
+}
+
+function checkedText(buf: int): int {
+  unsafe {
+    if (gale_utf8_valid(buf + 16, loadInt(buf + 8))) return buf
+    gale_free(buf)
+    return gale_str_new(bytesAddress("-invalid UTF-8"), 14)
+  }
+}
+
+export function gale_fs_read(name: int): int { return checkedText(optionalFile(name)) }
+
+function optionalFile(name: int): int {
   if (invalidPath(name)) return readError(EINVAL)
   const result = readContents(name + 16, true)
   if (result.error != 0) return readError(result.error)
@@ -474,7 +497,7 @@ export function gale_fs_list(name: int): int {
       free(entry)
     }
     free(entries)
-    return finish(result)
+    return checkedText(finish(result))
   }
 }
 
@@ -510,52 +533,19 @@ export function gale_fs_modified(name: int): int {
   }
 }
 
-// std/io displays the path as lossy UTF-8, but only in its diagnostic.
-// Replace each maximal invalid subpart, including a truncated final scalar.
-function displayPath(inout b: Buffer, name: int): void {
-  unsafe {
-    const bytes = name + 16
-    const len = loadInt(name + 8)
-    let start = 0
-    let i = 0
-    while (i < len) {
-      const first = loadByte(bytes + i)
-      if (first < 128) {
-        i++
-        continue
-      }
-      const size = first < 194 || first > 244 ? 0 : first < 224 ? 2 : first < 240 ? 3 : 4
-      let n = 1
-      while (n < size && i + n < len) {
-        const c = loadByte(bytes + i + n)
-        if (c < 128 || c > 191) break
-        if (n == 1 && ((first == 224 && c < 160) || (first == 237 && c >= 160) ||
-            (first == 240 && c < 144) || (first == 244 && c >= 144))) break
-        n++
-      }
-      if (n != size) {
-        append(&b, bytes + start, i - start)
-        append(&b, bytesAddress("�"), 3)
-        start = i + n
-      }
-      i += n
-    }
-    append(&b, bytes + start, len - start)
-  }
-}
-
 function fileError(name: int, err: int, writing: bool, code: int): bool {
   unsafe {
     let b = buffer(128)
     if (writing) append(&b, bytesAddress("cannot write "), 13)
     else append(&b, bytesAddress("cannot read "), 12)
-    displayPath(&b, name)
+    append(&b, name + 16, loadInt(name + 8))
     append(&b, bytesAddress(": "), 2)
-    if (code == 0) {
+    if (code == -1) append(&b, bytesAddress("invalid UTF-8"), 13)
+    else if (code == 0) {
       const msg = bytesAddress("file name contained an unexpected NUL byte")
       append(&b, msg, strlen(msg))
     } else {
-      const msg = strerror(i32(code))
+      const msg = diagnostic(code)
       append(&b, msg, strlen(msg))
       append(&b, bytesAddress(" (os error "), 11)
       digits(&b, code, 1)
@@ -570,7 +560,13 @@ export function gale_read_file(name: int, out: int, err: int): bool {
   if (hasNul(name)) return fileError(name, err, false, 0)
   const result = readContents(name + 16, false)
   if (result.error != 0) return fileError(name, err, false, result.error)
-  unsafe { storeInt(out, result.data) }
+  unsafe {
+    if (!gale_utf8_valid(result.data + 16, loadInt(result.data + 8))) {
+      gale_free(result.data)
+      return fileError(name, err, false, -1)
+    }
+    storeInt(out, result.data)
+  }
   return true
 }
 
@@ -580,7 +576,7 @@ export function gale_write_file(name: int, data: int, err: int): bool {
     const createTruncate = gale_darwin() ? 0x600 : 0x240
     const fd = openFile(name + 16, 1 | createTruncate, 438) // O_WRONLY, 0666
     if (fd < 0) return fileError(name, err, true, gale_errno())
-    const error = writeAndClose(fd, data, false)
+    const error = writeAndClose(fd, data + 16, loadInt(data + 8), false)
     if (error != 0) return fileError(name, err, true, error)
     return true
   }

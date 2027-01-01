@@ -1,4 +1,4 @@
-import { Request, Response } from "std/server"
+import { Request, Response } from "std/http"
 import { dispatch, Router } from "std/rpc"
 import { Channel, cancellationToken } from "std/task"
 import { api } from "./api"

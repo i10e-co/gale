@@ -1,5 +1,6 @@
+import { decode } from "std/text"
 import { send, postTimeout, HttpError } from "std/http"
-import { listen, localAddress, accept, read, writeAll, NetError, TcpListener } from "std/net"
+import { listen, localAddress, accept, read, writeAll, writeBytes, NetError, TcpListener } from "std/net"
 import { spawn } from "std/task"
 import { print } from "std/io"
 
@@ -9,13 +10,17 @@ function reply(listener: TcpListener, method: string, payload: string, parts: st
   while (request.indexOf("\r\n\r\n") < 0 || request.length < request.indexOf("\r\n\r\n") + 4 + payload.length) {
     const more = try read(client, 1024)
     if (more == null || request.length > 8192) return false
-    request += more
+    request += (decode(more) ?? "")
   }
   assert(request.startsWith(`${method} /?a=1 HTTP/1.1\r\n`))
   assert(request.includes("\r\nHost: " + (try localAddress(listener)) + "\r\n"))
   if (method == "POST") assert(request.includes(`\r\nContent-Length: ${payload.length}\r\n`))
   assert(request.endsWith("\r\n\r\n" + payload))
   for (const part of parts) try writeAll(client, part)
+  if (parts.length == 0) {
+    try writeAll(client, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n")
+    try writeBytes(client, [195, 255])
+  }
   return true
 }
 
@@ -30,6 +35,9 @@ export function main(): void throws NetError | HttpError {
     "\ntRaNsFeR-EnCoDiNg: chunked\r\n\r\n3;example=yes\r\na\0", "b\r\nA\r\n0123456789\r\n0\r\nX-End: yes\r\n\r\n"])
   const created = postTimeout(url, "a\0b", [], 5)
   assert(created.status == 201 && created.body == "a\0b0123456789")
+  serve(listener, "POST", "", [])
+  const malformed = postTimeout(url, "", [], 5)
+  assert(malformed.status == 0 && malformed.body.includes("invalid UTF-8"))
   serve(listener, "HEAD", "", ["HTTP/1.1 200 OK\r\nContent-Length: 123\r\n\r\n"])
   const head = try send({ method: "HEAD", url, body: "", headers: [], timeoutSeconds: 5 })
   assert(head.status == 200 && head.body == "")

@@ -24,7 +24,7 @@ export function decodedValue<T>(value: T): Decoded<T> { return { value, error: "
 // Shared helpers for derived codecs. Keep knowledge of std/json's Document
 // representation here, rather than in generated bindings.
 export function codecField(doc: Document, name: string, path: string): Document throws JsonError {
-  const field = doc.get("/" + name)
+  const field = doc.get("/" + name.replaceAll("~", "~0").replaceAll("/", "~1"))
   if (field == null) throw { offset: 0, message: path + "." + name + ": missing field" }
   return field
 }
@@ -160,8 +160,8 @@ function inspect(root: Document, shape: Document, data: Document, path: (string 
   if (kind == "integer" && actual == "number") {
     if (data.text.includes(".") || data.text.includes("e") || data.text.includes("E")) return issue("invalid", "Expected integer", path)
     const n = parseInt(data.text)
-    const low = parseInt(shape.raw("/minimum"))
-    const high = parseInt(shape.raw("/maximum"))
+    const low = shape.integer("/minimum")
+    const high = shape.integer("/maximum")
     if (n == null || (low != null && n < low) || (high != null && n > high)) return issue("range", "Integer out of range", path)
     return null
   }

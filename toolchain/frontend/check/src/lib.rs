@@ -20,7 +20,7 @@ use syntax::ast::ParamMode;
 use types::{INT, IntTy, Ty};
 
 pub use program::{FileDiagnostic, Program};
-pub use resolve::{Loader, STD, normalize};
+pub use resolve::{Loader, STD, normalize, public_module};
 
 enum Entry {
     Program,

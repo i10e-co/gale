@@ -47,7 +47,10 @@ fn all_exports_are_indexed() {
     use syntax::ast::{Item, TypeKind};
     let snapshot = standard().unwrap();
     for &(path, src) in check::STD {
-        let module = snapshot.modules.iter().find(|m| m.path == path).unwrap();
+        let public = check::public_module(path).unwrap_or("builtins");
+        let module = snapshot.modules.iter().chain([&snapshot.builtins]).find(|m| m.path == public).unwrap();
+        let symbols =
+            || module.symbols.iter().filter(|s| s.source.as_ref().is_some_and(|src| src.path == format!("{path}.gl")));
         let mut exports = BTreeSet::new();
         let (ast, errors) = syntax::parse(src);
         assert!(errors.is_empty());
@@ -82,21 +85,13 @@ fn all_exports_are_indexed() {
         }
         for offset in &members {
             assert!(
-                module.symbols.iter().any(|s| s.owner.is_some()
+                symbols().any(|s| s.owner.is_some()
                     && s.source.as_ref().is_some_and(|range| range.start <= *offset && *offset < range.end)),
                 "{path} at {offset}"
             );
         }
-        assert_eq!(
-            members.len(),
-            module.symbols.iter().filter(|s| s.owner.is_some() && s.source.is_some()).count(),
-            "{path}"
-        );
-        assert_eq!(
-            exports,
-            module.symbols.iter().filter(|s| s.owner.is_none()).map(|s| s.name.clone()).collect(),
-            "{path}"
-        );
+        assert_eq!(members.len(), symbols().filter(|s| s.owner.is_some() && s.source.is_some()).count(), "{path}");
+        assert_eq!(exports, symbols().filter(|s| s.owner.is_none()).map(|s| s.name.clone()).collect(), "{path}");
     }
 }
 
@@ -107,7 +102,8 @@ fn comments_and_type_metadata() {
     assert_eq!(doc_comment(fixture, fixture.len()).as_deref(), Some("Summary\nMore\ndetail"));
     assert_eq!(doc_comment(&format!("{fixture}\n"), fixture.len() + 1), None);
     let snapshot = standard().unwrap();
-    let symbols = || snapshot.modules.iter().flat_map(|m| &m.symbols);
+    let symbols =
+        || snapshot.modules.iter().chain([&snapshot.builtins]).chain(&snapshot.packages).flat_map(|m| &m.symbols);
     let sort = symbols().find(|s| s.name == "sort").unwrap();
     assert!(sort.parameters[0].inout && sort.parameters[0].receiver);
     assert!(sort.generics.iter().any(|g| g.constraints.contains(&"Ord".to_string())));
@@ -117,4 +113,63 @@ fn comments_and_type_metadata() {
             assert!(symbols().any(|t| t.id == *id && t.related.contains(&s.id)));
         }
     }
+}
+
+#[test]
+fn public_imports_select_only_the_required_implementations() {
+    let load = |src: &str| check::check_object(std::path::Path::new("app.gl"), &|_| Some(src.into()), false);
+    for (source, required, excluded) in [
+        ("import { serve, serveDirectory } from \"std/http\"", "std/server", "std/http"),
+        (
+            "import web from \"std/http\"\nfunction route(): web.Response { return web.response(200, \"text/plain\", \"ok\") }",
+            "std/server",
+            "std/http",
+        ),
+        ("import { join } from \"std/io\"", "std/path", "std/fs"),
+        ("import { client, call } from \"std/rpc\"", "std/rpcClient", "std/rpcDocs"),
+        ("import { open } from \"std/durable\"", "std/durable", "gale/sqlite"),
+        ("import { args } from \"std/process\"", "std/process", "std/command"),
+    ] {
+        let p = load(source);
+        assert!(!p.has_errors(), "{:?}", p.diagnostics);
+        assert!(p.files.iter().any(|f| f.path == required));
+        assert!(!p.files.iter().any(|f| f.path == excluded));
+    }
+    for path in [
+        "std/server",
+        "std/bytes",
+        "std/codec",
+        "std/package",
+        "std/prelude",
+        "std/reflect",
+        "std/durable/adapters/sqlite",
+    ] {
+        assert!(load(&format!("import {{}} from \"{path}\"")).has_errors(), "{path}");
+    }
+}
+
+#[test]
+fn namespace_names_are_scoped_and_do_not_reexport_private_members() {
+    let check = |src: &str| {
+        check::check_object(
+            std::path::Path::new("app.gl"),
+            &|path| {
+                Some(
+                    if path.ends_with("values.gl") { "export const visible = 2\nconst hidden = 1" } else { src }.into(),
+                )
+            },
+            false,
+        )
+    };
+    let p = check(
+        r#"import v from "./values"
+function f(): int { return v.visible }
+function g(v: { other: int }): int { return v.other }"#,
+    );
+    assert!(!p.has_errors(), "{:?}", p.diagnostics);
+    for bad in ["v.hidden", "v.missing", "visible"] {
+        let p = check(&format!("import v from \"./values\"\nfunction f(): int {{ return {bad} }}"));
+        assert!(p.has_errors(), "{bad}");
+    }
+    assert!(check("import m from \"std/math\"\nimport m from \"std/io\"").has_errors());
 }

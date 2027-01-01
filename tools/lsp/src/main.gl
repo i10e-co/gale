@@ -1,4 +1,4 @@
-import { toBytes } from "std/bytes"
+import { encode } from "std/text"
 import { eprint, print } from "std/io"
 import { args, exit } from "std/process"
 import { compilerPath } from "./queries"
@@ -7,7 +7,7 @@ import { readFrame, writeFrame } from "./transport"
 
 function serve(): void throws string {
   let server = new Server(compilerPath())
-  let buffer = toBytes(" ".repeat(16384))
+  let buffer = encode(" ".repeat(16384))
   while (server.phase != "exited") {
     const frame = try readFrame(&buffer, server.phase == "shutdown")
     if (frame == null) {

@@ -19,6 +19,17 @@ class Reference(unittest.TestCase):
     def setUpClass(cls):
         cls.snapshot = BUILD["query"](GLC, "docs.snapshot")
 
+    def test_handbook_projection(self):
+        modules = json.loads((ROOT / "docs/reference/handbook.json").read_text())
+        self.assertEqual(set(modules), {m["path"] for m in BUILD["sections"](self.snapshot)})
+        for module in BUILD["sections"](self.snapshot):
+            projected = modules[module["path"]]
+            self.assertEqual(len(projected), len(module["symbols"]))
+            for entry, symbol in zip(projected, module["symbols"]):
+                self.assertEqual(entry.get("examples", []), symbol["examples"])
+                for key in ("id", "name", "kind", "owner", "signature", "doc"):
+                    self.assertEqual(entry[key], symbol[key], symbol["id"])
+
     def test_contracts(self):
         for request, expected in json.loads((ROOT / "docs/reference/contracts.json").read_text()):
             with self.subTest(id=request["id"]):
@@ -85,7 +96,8 @@ class Reference(unittest.TestCase):
                 check=True,
             )
             self.assertEqual(
-                set(json.loads(run.stdout)["result"]["passed"]), set(BUILD["examples"](self.snapshot["modules"]))
+                set(json.loads(run.stdout)["result"]["passed"]),
+                set(BUILD["examples"](BUILD["sections"](self.snapshot))),
             )
             self.assertFalse(Path(tmp, "greeting.txt").exists())
             with subprocess.Popen(
@@ -103,7 +115,7 @@ class Reference(unittest.TestCase):
 
     def test_documentation_coverage(self):
         snapshot = BUILD["query"](GLC, "docs.snapshot")
-        for module in snapshot["modules"]:
+        for module in BUILD["sections"](snapshot):
             for symbol in module["symbols"]:
                 self.assertTrue(symbol["doc"].strip(), symbol["id"])
                 self.assertNotIn("//", symbol["signature"], symbol["id"])
@@ -128,7 +140,7 @@ class Reference(unittest.TestCase):
                 ASSEMBLE["assemble"](site, development, "b" * 40, "v0.1.5")
             self.assertFalse((site / "docs/std").exists())
             ASSEMBLE["assemble"](site, development, revision, "v0.1.5")
-            self.assertTrue((site / "docs/std/telemetry/index.html").is_file())
+            self.assertTrue((site / "docs/std/log/index.html").is_file())
             self.assertEqual(json.loads((site / "docs/api.json").read_bytes())["revision"], revision)
             for obsolete in ["handbook", "docs/next", "docs/v0.1.5", "docs/versions", "docs/versions.json"]:
                 self.assertFalse((site / obsolete).exists())
@@ -163,16 +175,13 @@ class Reference(unittest.TestCase):
                 ASSEMBLE["verify_bundle"](development, revision)
 
     def test_exports(self):
-        for module in self.snapshot["modules"]:
-            if module["path"] == "std/package":
-                continue
-            source = (ROOT / (module["path"] + ".gl")).read_text()
+        for module in BUILD["sections"](self.snapshot):
             for s in module["symbols"]:
                 span = s["source"]
-                if s["kind"] == "builtin":
+                if s["kind"] == "builtin" or s["name"] in {"packageName", "packageVersion"}:
                     self.assertIsNone(span)
                     continue
-                declaration = source.encode()[span["start"] : span["end"]].decode()
+                declaration = (ROOT / span["path"]).read_bytes()[span["start"] : span["end"]].decode()
                 self.assertIn(s["name"], declaration, s["id"])
 
     def test_deterministic_bundle_and_drift(self):

@@ -1,10 +1,11 @@
 // A real native HTTP client and server, two live streams, independent RPC and graceful drain.
 import { listen, localAddress, NetError } from "std/net"
-import { serveUntil } from "std/server"
-import { Channel, spawn, cancellationToken, cancel, sleep } from "std/task"
+import { serveUntil } from "std/http"
+import { Channel, spawn, cancellationToken, cancel } from "std/task"
+import { sleepMs } from "std/time"
 import { contract, route, procedure, subscription, router, dispatch, bearer, cancelled, ok, Feed } from "std/rpc"
-import { client, call, subscribe } from "std/rpcClient"
-import { Codec, Decoded } from "std/codec"
+import { client, call, subscribe } from "std/rpc"
+import { Codec, Decoded } from "std/json"
 
 function decode(text: string): Decoded<int> {
   const value = parseInt(text)
@@ -27,7 +28,7 @@ export function main(): void throws NetError {
     subscription(watch, (ctx, n, feed) => {
       assert(ctx.lastEventId == "first")
       assert(feed.send("next", n))
-      while (!cancelled(ctx)) sleep(10)
+      while (!cancelled(ctx)) sleepMs(10)
       closed.send(true)
     })
   ]), "secret", "tester")

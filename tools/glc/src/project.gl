@@ -1,5 +1,4 @@
-import { cwd, readOptional, readDir, FileRead } from "std/fs"
-import { basename, join, parent } from "std/path"
+import { cwd, readOptional, readDir, FileRead, basename, join, parent } from "std/io"
 import { canonical } from "./os"
 import { keyByte, readToml } from "./toml"
 import { validVersion, accepts } from "./version"

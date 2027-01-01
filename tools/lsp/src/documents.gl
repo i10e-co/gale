@@ -1,5 +1,4 @@
-import { fromBytes } from "std/bytes"
-import { decodeAt } from "std/utf8"
+import { decode } from "std/text"
 
 export type Source = { uri: string, path: string | null, text: string, starts: int[] }
 
@@ -45,14 +44,7 @@ export function filePath(uri: string): string | null {
     }
     bytes.push(uri.byteAt(i))
   }
-  const path = fromBytes(bytes)
-  let at = 0
-  while (at < path.length) {
-    const ch = decodeAt(path, at)
-    if (ch == null) return null
-    at += ch.size
-  }
-  return path
+  return decode(bytes)
 }
 
 export function source(uri: string, text: string): Source {
@@ -70,10 +62,10 @@ impl Source {
     let at = self.starts[line]
     let units = 0
     while (at < self.text.length && units < character && self.text.byteAt(at) != 10) {
-      const ch = decodeAt(self.text, at)
-      if (ch == null) break
-      at += ch.size
-      units += ch.size == 4 ? 2 : 1
+      const size = self.text.charAt(at).length
+      if (size == 0) break
+      at += size
+      units += size == 4 ? 2 : 1
     }
     return at
   }
@@ -90,13 +82,13 @@ impl Source {
     let units = 0
     let at = self.starts[lo]
     while (at < end) {
-      const ch = decodeAt(self.text, at)
-      if (ch == null || at + ch.size > end) {
+      const size = self.text.charAt(at).length
+      if (size == 0 || at + size > end) {
         units = 0
         break
       }
-      at += ch.size
-      units += ch.size == 4 ? 2 : 1
+      at += size
+      units += size == 4 ? 2 : 1
     }
     return `{"character":${units},"line":${lo}}`
   }

@@ -1,7 +1,7 @@
-import { disconnected, listen, localEndpoint, acceptWithTimeout, readCancellable, writeAllCancellable, finish, TcpListener, TcpStream, NetError } from "std/net"
+import { disconnected, listen, localEndpoint, acceptWithTimeout, readCancellable, writeBytesCancellable, writeAllCancellable, finish, TcpListener, TcpStream, NetError } from "std/net"
 import { Mutex, spawn, Channel, CancellationToken, cancellationToken, cancel, isCancelled } from "std/task"
 import { millis, sleepMs } from "std/time"
-import { fromBytes } from "std/bytes"
+import { encode, decode } from "std/bytes"
 
 // One parsed request with a bounded body and cooperative shutdown signals.
 export type Request = {
@@ -14,7 +14,7 @@ export type Request = {
   // Header lines in wire order. Treat values as untrusted input.
   headers: string[],
   // Buffered request bytes after transport framing has been removed.
-  body: string,
+  body: u8[],
   // Request-scoped cancellation flag for operations that can block.
   token: CancellationToken,
   // Probe for a disconnected client. A peer write half-close can also appear as EOF.
@@ -32,7 +32,7 @@ export type Response = {
   // Media type for the Content-Type field.
   mime: string,
   // Buffered payload used for nonstreaming replies.
-  body: string,
+  body: u8[],
   // Additional response field lines, without embedded line breaks.
   headers: string[],
   // Select the run callback instead of the buffered body.
@@ -43,12 +43,17 @@ export type Response = {
 
 // Construct a buffered response with no additional headers.
 export function response(status: int, mime: string, body: string): Response {
+  return responseBytes(status, mime, encode(body))
+}
+
+// Construct a buffered reply from arbitrary bytes, such as an image.
+export function responseBytes(status: int, mime: string, body: u8[]): Response {
   return { status, mime, body, headers: [], streaming: false, run: (sink) => {} }
 }
 
 // Start a noncached server-sent event response with a producer callback.
 export function sse(run: (Sink) => void): Response {
-  return { status: 200, mime: "text/event-stream", body: "", headers: ["Cache-Control: no-cache"], streaming: true, run }
+  return { status: 200, mime: "text/event-stream", body: [], headers: ["Cache-Control: no-cache"], streaming: true, run }
 }
 
 // Send an SSE keep-alive comment and report whether the connection remains writable.
@@ -63,9 +68,9 @@ export function event(sink: Sink, id: string, data: string): bool {
 
 // Return the first matching field value, trimmed, or an empty string. Names ignore case.
 export function header(req: Request, name: string): string {
-  const key = name.toLowerCase() + ":"
+  const key = name.toLowercaseAscii() + ":"
   for (const line of req.headers) {
-    if (line.toLowerCase().startsWith(key)) return line.slice(key.length, line.length).trim()
+    if (line.toLowercaseAscii().startsWith(key)) return line.slice(key.length, line.length).trim()
   }
   return ""
 }
@@ -78,7 +83,7 @@ function hex(c: int): int {
 }
 
 // Split first, then unescape exactly once. Never introduce a new segment.
-function decode(text: string, form: bool): string | null {
+function decodeField(text: string, form: bool): string | null {
   let bytes: u8[] = []
   for (let i = 0; i < text.length; i++) {
     let n = int(text.byteAt(i))
@@ -93,15 +98,15 @@ function decode(text: string, form: bool): string | null {
     if (!form && (n < 32 || n == 47 || n == 92 || n == 127)) return null
     bytes.push(u8(n))
   }
-  return fromBytes(bytes)
+  return decode(bytes)
 }
 
 // Decode the first matching query assignment. Missing and malformed values return an empty string.
 export function param(query: string, name: string): string {
   for (const field of query.split("&")) {
     const eq = field.indexOf("=")
-    if (eq >= 0 && decode(field.slice(0, eq), true) == name) {
-      return decode(field.slice(eq + 1, field.length), true) ?? ""
+    if (eq >= 0 && decodeField(field.slice(0, eq), true) == name) {
+      return decodeField(field.slice(eq + 1, field.length), true) ?? ""
     }
   }
   return ""
@@ -114,7 +119,7 @@ function capture(pattern: string, path: string, name: string): string | null {
   if (wanted.length != parts.length) return null
   let result = ""
   for (let i = 1; i < parts.length; i++) {
-    const value = decode(parts[i], false)
+    const value = decodeField(parts[i], false)
     if (value == null || value == "." || value == "..") return null
     const key = wanted[i]
     if (key.startsWith(":")) {
@@ -160,7 +165,7 @@ export function serverOptions(): ServerOptions {
 }
 
 function listed(names: string[], value: string): bool {
-  for (const name of names) if (name.toLowerCase() == value) return true
+  for (const name of names) if (name.toLowercaseAscii() == value) return true
   return false
 }
 
@@ -201,7 +206,7 @@ function fieldName(line: string): string {
   const colon = line.indexOf(":")
   if (colon <= 0 || !printable(line, true)) return ""
   const name = line.slice(0, colon)
-  return token(name) ? name.toLowerCase() : ""
+  return token(name) ? name.toLowercaseAscii() : ""
 }
 
 function lengthOf(value: string): int {
@@ -221,7 +226,7 @@ function errorResponse(status: int): Response {
 }
 
 // Bound the whole request, not just the gap between consecutive reads.
-function next(stream: TcpStream, limit: int, until: int, stop: CancellationToken): string | null throws NetError {
+function next(stream: TcpStream, limit: int, until: int, stop: CancellationToken): u8[] | null throws NetError {
   const left = until - millis()
   if (left <= 0) throw { operation: "read", message: "request timed out", timedOut: true }
   return try readCancellable(stream, limit, left, stop)
@@ -229,9 +234,9 @@ function next(stream: TcpStream, limit: int, until: int, stop: CancellationToken
 
 // Strict chunk-size CRLF data CRLF, ending in zero CRLF CRLF. Work on
 // incoming pieces rather than rescanning or copying the accumulated body.
-function chunked(stream: TcpStream, initial: string, inout req: Request, limit: int,
+function chunked(stream: TcpStream, initial: u8[], inout req: Request, limit: int,
   until: int, stop: CancellationToken): int throws NetError {
-  let parts: string[] = []
+  let parts = 0
   let input = initial
   let left = limit
   let digits = 0
@@ -242,15 +247,16 @@ function chunked(stream: TcpStream, initial: string, inout req: Request, limit: 
     let i = 0
     while (i < input.length) {
       if (state == "data") {
-        if (parts.length >= 65536) return 413
+        if (parts >= 65536) return 413
         const n = min(size, input.length - i)
-        parts.push(input.slice(i, i + n))
+        parts++
+        for (let j = i; j < i + n; j++) req.body.push(input[j])
         i += n
         size -= n
         if (size == 0) state = "dataCR"
         continue
       }
-      const c = int(input.byteAt(i))
+      const c = int(input[i])
       i++
       if (state == "size") {
         if (c == 13 && digits > 0) state = "sizeLF"
@@ -273,7 +279,6 @@ function chunked(stream: TcpStream, initial: string, inout req: Request, limit: 
         if (c != 10) return 400
         if (state == "endLF") {
           if (i != input.length) return 400
-          req.body = parts.join("")
           return 0
         }
         state = "size"
@@ -288,7 +293,7 @@ function chunked(stream: TcpStream, initial: string, inout req: Request, limit: 
 // Return an error status rather than dispatching any partial message.
 function receive(stream: TcpStream, inout req: Request, options: ServerOptions, stop: CancellationToken): int throws NetError {
   const until = millis() + options.timeoutMs
-  let input = ""
+  let input: u8[] = []
   let end = -1
   while (end == -1) {
     if (input.length >= HEAD_LIMIT) return 431
@@ -296,12 +301,18 @@ function receive(stream: TcpStream, inout req: Request, options: ServerOptions, 
     if (piece == null) return 400
     // Only the last three old bytes could start a split delimiter.
     const offset = input.length > 3 ? input.length - 3 : 0
-    input += piece
-    end = input.slice(offset, input.length).indexOf("\r\n\r\n")
-    if (end >= 0) end += offset
+    for (const b of piece) input.push(b)
+    for (let i = offset; i + 3 < input.length; i++) {
+      if (input[i] == 13 && input[i + 1] == 10 && input[i + 2] == 13 && input[i + 3] == 10) {
+        end = i
+        break
+      }
+    }
   }
   if (end + 4 > HEAD_LIMIT) return 431
-  const lines = input.slice(0, end).split("\r\n")
+  const head = decode(input.slice(0, end))
+  if (head == null) return 400
+  const lines = head.split("\r\n")
   if (lines.length > 101) return 431
   const first = lines[0].split(" ")
   if (first.length != 3 || first[2] != "HTTP/1.1" || !token(first[0])) return 400
@@ -320,9 +331,9 @@ function receive(stream: TcpStream, inout req: Request, options: ServerOptions, 
     seen.set(name, true)
     const value = line.slice(name.length + 1, line.length).trim()
     if (name == "host" && (value == "" || value.includes(" ") || value.includes("\t") || value.includes(","))) return 400
-    if (name == "transfer-encoding" && value.toLowerCase() != "chunked") return 400
+    if (name == "transfer-encoding" && value.toLowercaseAscii() != "chunked") return 400
     if (name == "trailer" || name == "upgrade") return 400
-    if (name == "expect" && value.toLowerCase() != "100-continue") return 417
+    if (name == "expect" && value.toLowercaseAscii() != "100-continue") return 417
     if (name == "content-length") {
       size = lengthOf(value)
       if (size < 0) return 400
@@ -331,9 +342,9 @@ function receive(stream: TcpStream, inout req: Request, options: ServerOptions, 
   }
   if (!seen.has("host") || (seen.has("transfer-encoding") && seen.has("content-length"))) return 400
   if (size > options.bodyLimit) return 413
-  const host = header(req, "host").toLowerCase()
+  const host = header(req, "host").toLowercaseAscii()
   if (!allowedHost(host, try localEndpoint(stream), options)) return 403
-  if (seen.has("origin") && !allowedOrigin(header(req, "origin").toLowerCase(), host, options)) return 403
+  if (seen.has("origin") && !allowedOrigin(header(req, "origin").toLowercaseAscii(), host, options)) return 403
   if (req.method == "CONNECT" || req.method == "TRACE") return 405
   const start = end + 4
   // Only invite the upload after validating framing, host and origin. If
@@ -346,15 +357,16 @@ function receive(stream: TcpStream, inout req: Request, options: ServerOptions, 
   if (seen.has("transfer-encoding")) return try chunked(stream, input.slice(start, input.length), &req, options.bodyLimit, until, stop)
   let remaining = size - (input.length - start)
   if (remaining < 0) return 400
-  let chunks = [input.slice(start, input.length)]
+  req.body = input.slice(start, input.length)
+  let chunks = 1
   while (remaining > 0) {
     const piece = try next(stream, remaining < 16384 ? remaining : 16384, until, stop)
     if (piece == null) return 400
-    if (chunks.length >= 65536) return 413
-    chunks.push(piece)
+    if (chunks >= 65536) return 413
+    chunks++
+    for (const b of piece) req.body.push(b)
     remaining -= piece.length
   }
-  req.body = chunks.join("")
   return 0
 }
 
@@ -397,7 +409,7 @@ function reply(stream: TcpStream, head: bool, res: Response, stop: CancellationT
   try writeAllCancellable(stream, fields + "\r\n", ms, stop)
   if (head || empty || res.status == 205) return
   if (!res.streaming) {
-    try writeAllCancellable(stream, res.body, ms, stop)
+    try writeBytesCancellable(stream, res.body, ms, stop)
     return
   }
   const active = lease(stream)
@@ -461,7 +473,7 @@ function exchange(stream: TcpStream, handler: (Request) => Response, stop: Cance
   options: ServerOptions, current: Slot): void throws NetError {
   const active = lease(stream)
   const token = cancellationToken()
-  let req: Request = { method: "", path: "", query: "", headers: [], body: "", token,
+  let req: Request = { method: "", path: "", query: "", headers: [], body: [], token,
     disconnected: () => false }
   const status = catch (receive(stream, &req, options, stop)) { e => e.timedOut ? 408 : 400 }
   if (isCancelled(stop)) return

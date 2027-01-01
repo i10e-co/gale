@@ -1,4 +1,3 @@
-import { fromByte } from "std/bytes"
 import { bitCast } from "std/memory"
 import { wrappingMul64, xor64 } from "std/math"
 
@@ -38,7 +37,7 @@ export function main(): void {
   assert(string(parseFloat("-inf") ?? 0.0) == "-Infinity")
   assert(string(parseFloat("nan") ?? 0.0) == "NaN")
 
-  const data = "a\0z" + fromByte(255)
+  const data = "a\0z" + "ÿ"
   assert(show(data) == "(" + data + ")" && show(["a", "b"]) == "([\"a\", \"b\"])")
   assert(`${minInt}:${allBits}` == "-9223372036854775808:18446744073709551615")
   // Finish on either side of the inline boundary and after multiple grows.
@@ -65,13 +64,12 @@ export function main(): void {
   pieces.push("x".repeat(83))
   assert(pieces.join("\0") == data + "\0\0" + "x".repeat(83))
   assert(pieces.join("") == data + "x".repeat(83))
-  assert(hashOf(data) == 153788570761712328)
-  assert(data.indexOf("\0z") == 1 && data.endsWith(fromByte(255)))
-  assert(data.slice(minInt, -1) == "a\0z" && data.slice(3, 1) == "")
+  assert(hashOf(data) == 7240488337203861008)
+  assert(data.indexOf("\0z") == 1 && data.endsWith("ÿ"))
+  assert(data.slice(minInt, -2) == "a\0z" && data.slice(3, 1) == "")
   assert(data.replaceAll("", "!") == data)
   assert("aaaaa".replaceAll("aa", "b") == "bba")
-  const truncated = fromByte(240) + "\0z"
-  assert(truncated.charAt(0) == truncated && truncated.split("") == [truncated])
+  assert("🦀".charAt(1) == "" && "🦀".split("") == ["🦀"])
   let text = data.repeat(2)
   text += text
   const original = text

@@ -1,24 +1,27 @@
+import { decode } from "std/text"
 // One long-lived owner. No HTTP request owns the child or the reader.
-import { Pty, PtyError, spawnPty, ptyOptions } from "std/pty"
-import { Mutex, Channel, spawn, cancellationToken, CancellationToken, cancel, isCancelled, sleep } from "std/task"
+import { Pty, PtyError, spawnPty, ptyOptions } from "std/terminal"
+import { Mutex, Channel, spawn, cancellationToken, CancellationToken, cancel, isCancelled } from "std/task"
+import { sleepMs } from "std/time"
 
 type Session = {
-  child: Pty, tail: Mutex<string>, input: Channel<string>, ack: Channel<bool>, ended: Channel<bool>
+  child: Pty, tail: Mutex<u8[]>, input: Channel<string>, ack: Channel<bool>, ended: Channel<bool>
 }
 function pump(s: Session): void throws PtyError {
   while (true) {
     const bytes = try s.child.read(4096)
     if (bytes == null) return
     s.tail.lock((inout text) => {
-      text += bytes
+      for (const b of bytes) text.push(b)
       if (text.length > 32768) text = text.slice(text.length - 32768, text.length)
     })
   }
 }
 function manager(): Session throws PtyError {
   const child = try spawnPty(ptyOptions("/bin/sh", ["-c", "stty -echo; printf READY; exec cat"]))
+  const empty: u8[] = []
   const s: Session = {
-    child, tail: new Mutex(""), input: new Channel<string>(), ack: new Channel<bool>(), ended: new Channel<bool>()
+    child, tail: new Mutex(empty), input: new Channel<string>(), ack: new Channel<bool>(), ended: new Channel<bool>()
   }
   spawn(() => {
     catch (pump(s)) { e => { if (e.kind != "closed") panic(e.message) } }
@@ -45,8 +48,8 @@ function attach(s: Session, until: string, request: CancellationToken): bool {
   for (let i = 0; i < 500; i++) {
     if (isCancelled(request)) return false
     const snapshot = s.tail.lock((inout text) => text)
-    if (snapshot.includes(until)) return true
-    sleep(10)
+    if ((decode(snapshot) ?? "").includes(until)) return true
+    sleepMs(10)
   }
   return false
 }

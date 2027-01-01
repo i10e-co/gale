@@ -1,4 +1,4 @@
-import { PtyError, ptyOptions, spawnPty } from "std/pty"
+import { PtyError, ptyOptions, spawnPty } from "std/terminal"
 import { cancellationToken } from "std/task"
 import { env } from "std/process"
 import { address, addressOf } from "std/memory"

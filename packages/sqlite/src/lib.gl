@@ -2,8 +2,7 @@
 // a short mutex protects each transaction, never a user callback.
 import { Mutex } from "std/task"
 import { address, addressOf, bytesAddress, bitCast } from "std/memory"
-import { fromByte } from "std/bytes"
-import { cwd } from "std/fs"
+import { cwd } from "std/io"
 import { Adapter, Admission, Rejection, Operation, Resolution, Audit, DurableError, Event, Failure, Intent, Next, Resumption, Snapshot } from "std/durable"
 
 extern "C" {
@@ -22,6 +21,7 @@ extern "C" {
   function realpath(path: int, resolved: int): int
   function free(p: int): void
   function strlen(p: int): int
+  function gale_utf8_valid(p: int, n: int): bool
   function gale_str_new(p: int, n: int): string
 }
 
@@ -29,11 +29,12 @@ function fault(message: string): DurableError { return { message } }
 function databaseError(db: int): DurableError {
   unsafe {
     const p = sqlite3_errmsg(db)
+    if (!gale_utf8_valid(p, strlen(p))) return fault("invalid UTF-8 in SQLite error")
     return fault("durable: " + gale_str_new(p, strlen(p)))
   }
 }
 function connect(path: string, create: bool, timeout: i32): int throws DurableError {
-  if (path == "" || path.includes(fromByte(0))) throw fault("invalid database path")
+  if (path == "" || path.includes("\u{0}")) throw fault("invalid database path")
   let db = 0
   unsafe {
     const flags: i32 = create ? 6 : 2
@@ -79,7 +80,12 @@ function query(db: int, cmd: Query): string[][] throws DurableError {
           sqlite3_finalize(stmt)
           throw fault("missing journal value")
         }
-        row.push(gale_str_new(p, int(sqlite3_column_bytes(stmt, i32(i)))))
+        const n = int(sqlite3_column_bytes(stmt, i32(i)))
+        if (!gale_utf8_valid(p, n)) {
+          sqlite3_finalize(stmt)
+          throw fault("invalid UTF-8 in journal")
+        }
+        row.push(gale_str_new(p, n))
       }
       rows.push(row)
       rc = sqlite3_step(stmt)
@@ -194,6 +200,7 @@ function initialize(file: string): string throws DurableError {
   unsafe {
     const p = realpath(bytesAddress(path), 0)
     if (p == 0) throw fault("cannot resolve database path")
+    if (!gale_utf8_valid(p, strlen(p))) { free(p); throw fault("invalid UTF-8 in database path") }
     const canonical = gale_str_new(p, strlen(p))
     free(p)
     return canonical

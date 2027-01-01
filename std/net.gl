@@ -1,5 +1,6 @@
 // Blocking, numeric-address TCP. The last reference closes the socket.
-import { CancellationToken } from "std/task"
+import { decode } from "std/bytes"
+import { CancellationToken, cancellationToken } from "std/task"
 
 export extern "C" {
   // Shared listening socket. Dropping the last reference closes it.
@@ -9,6 +10,7 @@ export extern "C" {
 }
 
 extern "C" {
+  function gale_tcp_write_bytes(stream: TcpStream, data: u8[], ms: int, token: CancellationToken): string
   function gale_tcp_bind(address: string): TcpListener
   function gale_tcp_local_stream(stream: TcpStream): string
   function gale_tcp_local(listener: TcpListener): string
@@ -16,8 +18,8 @@ extern "C" {
   function gale_tcp_accept_with_timeout(listener: TcpListener, ms: int, ioMs: int): TcpStream
   function gale_tcp_disconnected(stream: TcpStream): int
   function gale_tcp_status(stream: TcpStream): string
-  function gale_tcp_read_timeout(stream: TcpStream, limit: int, ms: int): string
-  function gale_tcp_read_cancellable(stream: TcpStream, limit: int, ms: int, token: CancellationToken): string
+  function gale_tcp_read_timeout(stream: TcpStream, limit: int, ms: int): u8[]
+  function gale_tcp_read_cancellable(stream: TcpStream, limit: int, ms: int, token: CancellationToken): u8[]
   function gale_tcp_write_timeout(stream: TcpStream, data: string, finish: int, ms: int): string
   function gale_tcp_write_cancellable(stream: TcpStream, data: string, ms: int, token: CancellationToken): string
   function gale_tcp_write(stream: TcpStream, data: string, finish: int): string
@@ -90,35 +92,51 @@ export function acceptWithTimeout(listener: TcpListener, waitMs: int, ioMs: int)
 }
 
 // A short read is data, not EOF. Only an orderly peer shutdown returns null.
-export function read(stream: TcpStream, limit: int): string | null throws NetError {
+export function read(stream: TcpStream, limit: int): u8[] | null throws NetError {
   return try readFor(stream, limit, 0, null)
 }
 
 // Read up to limit bytes with a positive timeout. Null means orderly shutdown, not a timeout.
-export function readTimeout(stream: TcpStream, limit: int, timeoutMs: int): string | null throws NetError {
+export function readTimeout(stream: TcpStream, limit: int, timeoutMs: int): u8[] | null throws NetError {
   try timeout(timeoutMs)
   return try readFor(stream, limit, timeoutMs, null)
 }
 
 // Allow cancellation while waiting for a chunk. Timeout and cancellation are failures, not EOF.
-export function readCancellable(stream: TcpStream, limit: int, timeoutMs: int, stop: CancellationToken): string | null throws NetError {
+export function readCancellable(stream: TcpStream, limit: int, timeoutMs: int, stop: CancellationToken): u8[] | null throws NetError {
   try timeout(timeoutMs)
   return try readFor(stream, limit, timeoutMs, stop)
 }
 
-function readFor(stream: TcpStream, limit: int, ms: int, stop: CancellationToken | null): string | null throws NetError {
+function readFor(stream: TcpStream, limit: int, ms: int, stop: CancellationToken | null): u8[] | null throws NetError {
   if (limit <= 0 || limit > 16777216) {
     throw { operation: "read", message: "expected 1 to 16777216 bytes", timedOut: false }
   }
   unsafe {
     const raw = stop == null ? gale_tcp_read_timeout(stream, limit, ms) : gale_tcp_read_cancellable(stream, limit, ms, stop)
-    if (raw == "") return null
-    try check("read", raw)
+    if (raw.length == 0) return null
+    if (raw[0] != 43) try check("read", decode(raw) ?? "-invalid socket diagnostic")
     return raw.slice(1, raw.length)
   }
 }
 
-// Write the entire byte string. A failure can follow partial transmission.
+// Write every byte, including zeros and non-text data.
+export function writeBytes(stream: TcpStream, data: u8[]): void throws NetError {
+  unsafe { try check("write", gale_tcp_write_bytes(stream, data, 0, cancellationToken())) }
+}
+
+// Bound a complete binary write in milliseconds. A timeout can follow a partial write.
+export function writeBytesTimeout(stream: TcpStream, data: u8[], timeoutMs: int): void throws NetError {
+  try writeBytesCancellable(stream, data, timeoutMs, cancellationToken())
+}
+
+// Write every byte under one timeout, checking for cancellation between waits.
+export function writeBytesCancellable(stream: TcpStream, data: u8[], timeoutMs: int, stop: CancellationToken): void throws NetError {
+  try timeout(timeoutMs)
+  unsafe { try check("write", gale_tcp_write_bytes(stream, data, timeoutMs, stop)) }
+}
+
+// Write the entire UTF-8 string. A failure can follow partial transmission.
 export function writeAll(stream: TcpStream, data: string): void throws NetError {
   unsafe { try check("write", gale_tcp_write(stream, data, 0)) }
 }

@@ -1,7 +1,7 @@
 // Read just the TOML value types in the gale.toml schema: strings, string
 // arrays and tables. All legal field names are single ASCII key segments.
 // Reject other values rather than guessing what an invalid task might mean.
-import { decodeAt, encode } from "std/utf8"
+import { fromCodePoint } from "std/text"
 
 export type Fields = {
   text: Map<string, string>
@@ -78,7 +78,7 @@ impl Reader {
       else throw "invalid hex digit at byte " + string(self.pos + i)
     }
     self.pos += digits
-    const scalar = encode(value)
+    const scalar = fromCodePoint(value)
     if (scalar == null) throw "invalid Unicode escape"
     return scalar
   }
@@ -211,11 +211,6 @@ export function readToml(text: string): Fields throws string {
   for (let i = 0; i < source.length; i++) {
     const c = source.byteAt(i)
     if ((c < 32 && c != 10 && c != 9) || c == 127) throw "invalid character at byte " + string(i)
-    if (c >= 128) {
-      const scalar = decodeAt(source, i)
-      if (scalar == null) throw "invalid UTF-8 at byte " + string(i)
-      i += scalar.size - 1
-    }
   }
   let r: Reader = { source, pos: source.startsWith("\u{feff}") ? 3 : 0 }
   let fields: Fields = { text: new Map<string, string>(), arrays: new Map<string, string[]>(), tables: new Map<string, string>() }

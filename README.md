@@ -60,7 +60,7 @@ The release targets macOS 11 or later and recent Linux distributions such as Ubu
 
 ## Status
 
-`std/pty` adds real Unix process terminals with binary I/O, cancellation, resize, job control and shared lifetime. See the [API, platform requirements and migration guide](docs/pty.md). `std/command` and `std/terminal` keep their existing roles.
+`std/terminal` adds real Unix process terminals with binary I/O, cancellation, resize, job control and shared lifetime. See the [API, platform requirements and migration guide](docs/pty.md). Use `std/process` to run child processes without a terminal.
 
 The compiler works from source to a native executable. It finds errors in types, null safety, `match` coverage, `throws` signatures and `inout` use. Then it generates machine code. Every program in `docs/examples/` and `tests/run/` runs.
 
@@ -310,7 +310,7 @@ In `tests/run/`, each `// out: ` line gives one expected line of output. A file 
 
 Gale CI runs `commits`, `style` and `performance` on pushes, pull requests and merge queues. To block merges when a check fails, mark all three as required in the repository's branch rules. Keep the Linux `runtime` check required too.
 
-Write each commit header and pull request title like `fix(std/fs): close the file on error`. Use `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style` or `test`. The scope is optional. Add `!` before the colon for a breaking change. Start the summary with a lowercase letter or digit. Use single spaces, no final period and at most 100 characters. Leave a blank line before the body. CI checks every new non-merge commit, not just the last one.
+Write each commit header and pull request title like `fix(std/io): close the file on error`. Use `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style` or `test`. The scope is optional. Add `!` before the colon for a breaking change. Start the summary with a lowercase letter or digit. Use single spaces, no final period and at most 100 characters. Leave a blank line before the body. CI checks every new non-merge commit, not just the last one.
 
 From the root of the checkout:
 

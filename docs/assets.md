@@ -1,4 +1,4 @@
-# Serving static files with `std/assets`
+# Serving static files with `std/http`
 
 Keep only public content in `public/`. For example, put an `index.html`,
 `styles.css`, `app.js`, and `images/logo.png` there. With the Gale tools,
@@ -13,8 +13,7 @@ glc build src/main.gl -o app
 
 ```gl
 import { assets } from "./site"
-import { serveAssets } from "std/assets"
-import { serve } from "std/server"
+import { serveAssets, serve } from "std/http"
 import { NetError } from "std/net"
 
 export function main(): void throws NetError {
@@ -47,7 +46,7 @@ This approach is intended for static web resources, not large media archives.
 ## Development and routing
 
 To read changes from disk on every request, import `serveDirectory` from
-`std/assets` instead of the generated module and replace the server call with:
+`std/http` instead of the generated module and replace the server call with:
 
 ```gl
 try serve("127.0.0.1:8080", (req) => serveDirectory(req, "public", false))

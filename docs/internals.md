@@ -32,7 +32,7 @@ The top-level folders hold different kinds of things:
 
 | Folder | What it holds |
 |---|---|
-| `std/` | The standard library, in Gale. The file `std/io.gl` is the module `"std/io"` |
+| `std/` | The standard library, in Gale. `"std/io"` groups `io.gl`, `fs.gl` and `path.gl` |
 | `runtime/` | Gale runtime and platform bindings |
 | `interop/` | External calls, intrinsic declarations and the C adapter header |
 | `tools/` | The Gale projects `glc` and `gale-lsp` |
@@ -502,7 +502,7 @@ The script `bench/run.py` also compares the outputs of the two back ends on each
 
 ## 10. The runtime: `runtime/*.gl`
 
-Register each embedded `std/<name>.gl` in `std_modules!` in `toolchain/frontend/check/src/resolve.rs`. Only operations needing compiler lowering use intrinsics. `extern "C"` describes the calling convention between independently compiled Gale modules and for declared system services. `interop/c/gale.h` documents the matching source ABI for optional external objects; these are never discovered automatically.
+Register each embedded `std/<name>.gl` under its public module in `std_modules!` in `toolchain/frontend/check/src/resolve.rs`. Only operations needing compiler lowering use intrinsics. `extern "C"` describes the calling convention between independently compiled Gale modules and for declared system services. `interop/c/gale.h` documents the matching source ABI for optional external objects; these are never discovered automatically.
 
 `toolchain/driver/build.rs` uses the checker and code generators as build dependencies, not an installed compiler. It emits runtime objects per enabled host backend and creates a fresh `libgale.a` under Cargo's private `OUT_DIR`. The platform, entry and core objects omit the implicit prelude. The compiler embeds these archives. `glc::compile` extracts only the selected archive in a private directory for each link. `--emit-object` and `--no-runtime` omit it. See [standalone hello](../tests/standalone/hello.gl) and the [archive checks](../toolchain/driver/tests/objects.rs).
 

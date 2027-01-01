@@ -1,9 +1,11 @@
-import { serveWith, serverOptions, header, param, matchPath, pathParam, response, sse, event, heartbeat, Request, Response } from "std/server"
+import { encode, decode } from "std/text"
+import { serveWith, serverOptions, header, param, matchPath, pathParam, responseBytes, response, sse, event, heartbeat, Request, Response } from "std/http"
 import { listen, localAddress, connect, read, writeAll, finish, TcpListener, NetError } from "std/net"
-import { beginUpload, writeChunk, finishUpload, readChunk, HttpError } from "std/http"
+import { beginUpload, writeChunkBytes, writeChunk, finishUpload, readChunk, HttpError } from "std/http"
 import { spawn, Channel, CancellationToken, cancellationToken, cancel } from "std/task"
 
 function handler(req: Request): Response {
+  if (req.path == "/binary") return responseBytes(200, "application/octet-stream", req.body)
   if (req.path == "/events") return sse((sink) => {
     assert(heartbeat(sink))
     assert(!event(sink, "a\nb", ""))
@@ -16,7 +18,7 @@ function handler(req: Request): Response {
     return result
   }
   if (matchPath("/test/:id", req.path)) {
-    const body = pathParam("/test/:id", req.path, "id") + param(req.query, "q") + header(req, "X-Test") + req.body
+    const body = pathParam("/test/:id", req.path, "id") + param(req.query, "q") + header(req, "X-Test") + (decode(req.body) ?? "")
     return response(200, "application/octet-stream", body)
   }
   return response(404, "text/plain", "missing")
@@ -42,7 +44,7 @@ function exchange(addr: string, request: string, status: int): string throws Net
   while (true) {
     const part = try read(stream, 2048)
     if (part == null) break
-    text += part
+    text += (decode(part) ?? "")
   }
   assert(text.startsWith(`HTTP/1.1 ${status} `))
   return text
@@ -86,9 +88,22 @@ export function main(): void throws NetError | HttpError {
   while (true) {
     const part = try readChunk(received.body)
     if (part == null) break
-    body += part
+    body += (decode(part) ?? "")
   }
   assert(body == "idx\0y" + "A".repeat(40000))
+  // Neither HTTP chunks nor TCP reads need to end at a code point boundary.
+  const binary = try beginUpload({ method: "POST", url: "http://" + addr + "/binary", body: "",
+    headers: [], timeoutSeconds: 5 }, cancellationToken())
+  try writeChunkBytes(binary, [195])
+  try writeChunkBytes(binary, [169, 0, 255])
+  const reply = try finishUpload(binary)
+  let bytes: u8[] = []
+  while (true) {
+    const part = try readChunk(reply.body)
+    if (part == null) break
+    for (const b of part) bytes.push(b)
+  }
+  assert(bytes == encode("é").concat([0, 255]) && decode(bytes) == null)
   const head = try exchange(addr, "HEAD /test/id" + host + "\r\n", 200)
   assert(head.endsWith("Content-Length: 2\r\n\r\n"))
   const events = try exchange(addr, "GET /events" + host + "Origin: http://" + addr + "\r\n\r\n", 200)

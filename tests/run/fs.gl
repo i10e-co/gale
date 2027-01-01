@@ -1,5 +1,5 @@
-import { fromByte } from "std/bytes"
-import { chdir, cwd, linkMode, lockFile, mkdirs, modified, randomUUID, readDir, readOptional, removeFile, writeAtomic } from "std/fs"
+import { readBytes, writeBytesAtomic } from "std/io"
+import { chdir, cwd, linkMode, lockFile, mkdirs, modified, randomUUID, readDir, readOptional, removeFile, writeAtomic } from "std/io"
 import { IoError, print, readFile, writeFile } from "std/io"
 
 extern "C" {
@@ -36,7 +36,7 @@ export function main(): void {
   const blank = readOptional(path)
   assert(!blank.missing && blank.error == "" && blank.data == "")
   assert(mkdirs(path + "/child") != "" && readDir(path).error != "")
-  const payload = ("\0" + fromByte(255) + "+-").repeat(524289)
+  const payload = "\0é+-".repeat(524289)
   assert(writeAtomic(path, payload) == "")
   const contents = catch (readFile(path)) { e => e.message }
   assert(contents == payload && readDir("nested").names == [".a\nb"])
@@ -47,7 +47,12 @@ export function main(): void {
   assert(readOptional("").error != "" && readOptional(invalid).error != "")
   assert(writeAtomic(invalid, "bad") != "" && removeFile(invalid) != "" && modified(invalid) == "")
   assert(readOptional(path).data == payload)
-  const malformed = "bad" + fromByte(226) + fromByte(130) + "\0tail"
+  let binary: u8[] = []
+  for (let i = 0; i < 2097156; i++) binary.push(u8(i % 256))
+  assert(writeBytesAtomic(path, binary) == "" && readBytes(path).data == binary)
+  assert(readOptional(path).error == "invalid UTF-8")
+  assert((catch (readFile(path)) { e => e.message }).endsWith("invalid UTF-8"))
+  const malformed = "bad�\0tail"
   const error = catch (readFile(malformed)) { e => e.message }
   assert(error == "cannot read bad�\0tail: file name contained an unexpected NUL byte")
   const saved = catch (save(path, "short\0text")) { e => false }

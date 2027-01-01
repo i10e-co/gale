@@ -190,6 +190,30 @@ dialog:not([open]),
   padding: 6px 11px;
   border-radius: 6px;
 }
+#chapters summary {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  list-style: none;
+}
+#chapters summary::-webkit-details-marker { display: none; }
+#chapters summary a { flex: 1; }
+#chapters summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin: 0 14px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+#chapters details[open] summary::after { transform: rotate(45deg); }
+#chapters a.child {
+  margin-left: 12px;
+  padding: 4px 12px;
+  border-left: 1px solid var(--line);
+  border-radius: 0 6px 6px 0;
+}
 #chapters [aria-current] {
   color: var(--gale-accent);
   background: var(--wash);
@@ -203,10 +227,15 @@ dialog:not([open]),
   border-left: 2px solid var(--line);
   padding-left: 14px;
 }
+#outline a.member {
+  padding: 3px 6px 3px 26px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
 #outline a[aria-current] {
   color: var(--gale-accent);
   border-color: var(--gale-accent);
-  font-weight: 600;
+  background: var(--wash);
 }
 main,
 .js #pager {
@@ -225,6 +254,7 @@ article {
   position: relative;
 }
 .eyebrow {
+  display: block;
   color: var(--gale-accent);
   margin: 0 0 13px;
 }
@@ -609,3 +639,43 @@ dialog small {
 .install:has([value="agent"]:checked) .manual,
 .install:has([value="manual"]:checked) .agent { display: none; }
 .install pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.declaration { border-bottom: 1px solid var(--line); padding: 1em 0; }
+.declaration > pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0; margin: 0 0 .5em; }
+h2:has(+ .declaration > h3) { font-size: 1.8em; margin-bottom: .25em; }
+.declaration > h3 {
+  margin: 0 0 .45em;
+  font-size: 1.55em;
+  font-weight: 700;
+  letter-spacing: -.02em;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  break-after: avoid;
+}
+.declaration > h3 + pre { color: var(--muted); margin-bottom: .75em; }
+.declaration > h4 { margin: 1.15em 0 .5em; font-size: .88em; font-weight: 600; color: var(--muted); break-after: avoid; }
+.declaration figure { margin: .6em 0 1em; }
+.declaration figure.code {
+  background: var(--soft);
+  color: var(--ink);
+  border-radius: 8px;
+}
+.declaration figure.code figcaption {
+  color: var(--muted);
+  border-bottom: none;
+  padding-bottom: 0;
+}
+.declaration figure.code .copy { border-color: transparent; }
+.declaration figure.code .copy:is(:hover, :focus-visible) {
+  color: var(--ink);
+  border-color: var(--line);
+}
+.declaration figure.code pre { padding-block: 8px 16px; }
+.declaration figure.code .k { color: color-mix(in srgb, var(--gale-accent) 75%, var(--ink)); }
+.declaration figure.code .t { color: color-mix(in srgb, var(--gale-type) 75%, var(--ink)); }
+.declaration figure.code .n { color: color-mix(in srgb, #d58330 48%, var(--ink)); }
+.declaration figure.code .s { color: color-mix(in srgb, #349e58 50%, var(--ink)); }
+.declaration figure.code .f { color: inherit; }
+.declaration figure.code .c { color: var(--muted); }
+.declaration p { margin: 0; font-size: .94em; }
+.declaration:target { border-left: 3px solid var(--gale-accent); padding-left: 1em; }

@@ -40,7 +40,7 @@ def measure(glc, backend, directory, source, expected=b""):
 
 
 def run(glc, backend, directory):
-    raw = 'import { fromByte, toBytes } from "std/bytes"\nexport function main(): void { assert(toBytes(fromByte(255))[0] == 255) }\n'
+    raw = 'import { encode, decode } from "std/text"\nexport function main(): void { assert(decode(encode("A")) == "A") }\n'
     mixed = (ROOT / "docs/reference/scalars.gl").read_text()
     # Both variants are ordinary source files. This keeps the cost of disk
     # reads vs. embedded sources out of the before/after comparison.
@@ -51,15 +51,17 @@ def run(glc, backend, directory):
     (directory / "combined.gl").write_text(byte_source + "\n" + utf8.split("\n", 1)[1])
     result = {}
     for case, source, output in [("raw", raw, b""), ("mixed", mixed, b"2\n")]:
-        split = source.replace("std/bytes", "./bytes").replace("std/utf8", "./utf8")
+        split = source.replace('encode, decode } from "std/text"', 'encode, decode } from "./bytes"').replace(
+            "std/text", "./utf8"
+        )
         merged = split.replace("./bytes", "./combined").replace("./utf8", "./combined")
         for label, variant in [("installed", source), ("split", split), ("merged", merged)]:
             result[f"{case}/{label}"] = measure(glc, backend, directory, variant, output)
     for name, body in {
-        "shared": 'import { Shared } from "std/shared"\nexport function main(): void { assert(Shared.of(1).get() == 1) }',
+        "shared": 'import { Shared } from "std/task"\nexport function main(): void { assert(Shared.of(1).get() == 1) }',
         "args": 'import { args } from "std/process"\nexport function main(): void { assert(args().length == 0) }',
         "durable": 'import { retry } from "std/durable"\nexport function main(): void { assert(retry(2).maxAttempts == 2) }',
-        "client": 'import { client } from "std/rpcClient"\nexport function main(): void { assert(client("local").baseUrl == "local") }',
+        "client": 'import { client } from "std/rpc"\nexport function main(): void { assert(client("local").baseUrl == "local") }',
     }.items():
         result[name] = measure(glc, backend, directory, body + "\n")
     result.update(prototypes(glc, backend, directory))
@@ -86,7 +88,13 @@ export function main(): void {
     results = {"codec/installed": measure(glc, backend, directory, source)}
 
     def ordinary(name):
-        return (ROOT / f"std/{name}.gl").read_text().split('export extern "intrinsic"')[0]
+        source = (ROOT / f"std/{name}.gl").read_text().split('export extern "intrinsic"')[0]
+        return (
+            source.replace('"std/utf8"', '"std/text"')
+            .replace('"std/bytes"', '"std/text"')
+            .replace('"std/codec"', '"std/json"')
+            .replace('"std/server"', '"std/http"')
+        )
 
     syntax = ordinary("json").split("\n", 1)[1]
     helpers = ordinary("codec").split("\n", 1)[1]
@@ -95,9 +103,9 @@ export function main(): void {
     (directory / "contract.gl").write_text(contracts)
     (directory / "format.gl").write_text(syntax + helpers)
     (directory / "binding.gl").write_text(
-        bindings.replace('from "std/json"', 'from "./format"')
-        .replace("import { Codec, Decoded, ", 'import { Codec, Decoded } from "./contract"\nimport { ')
-        .replace('from "std/codec"', 'from "./format"')
+        bindings.replace('from "std/json"', 'from "./format"').replace(
+            "import { Codec, Decoded, ", 'import { Codec, Decoded } from "./contract"\nimport { '
+        )
     )
     results["codec/neutral"] = measure(glc, backend, directory, source)
     private = helpers.replace("export function", "function")
@@ -111,7 +119,7 @@ export function main(): void {
     client = ordinary("rpcClient")
     source = """import { client, call } from "./client"
 import { route, contract } from "./rpc"
-import { codec } from "std/codec"
+import { codec } from "std/json"
 import { cancel } from "std/task"
 export function main(): void {
   const spec = contract(route("echo"), codec<string>(), codec<string>())
@@ -125,11 +133,11 @@ export function main(): void {
     (directory / "rpc.gl").write_text(rpc)
     results["rpc/current"] = measure(glc, backend, directory, source)
     core = rpc[: rpc.index("export type Reply")].replace(
-        next(line for line in rpc.splitlines() if 'from "std/server"' in line), ""
+        next(line for line in rpc.splitlines() if 'from "std/http"' in line), ""
     )
     core += rpc[rpc.index("export function route(") : rpc.index("export function context(")]
     core = "\n".join(
-        line for line in core.splitlines() if 'from "std/json"' not in line and 'from "std/time"' not in line
+        line for line in core.splitlines() if not line.startswith("import { getRaw,") and 'from "std/time"' not in line
     )
     (directory / "rpc.gl").write_text(core)
     results["rpc/core"] = measure(glc, backend, directory, source)

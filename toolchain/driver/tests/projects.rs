@@ -147,7 +147,7 @@ fn generated_app_runs_tests_propagates_exit_status_and_keeps_the_last_good_build
         app.join("src/main.gl"),
         r#"import { exit } from "std/process"
 import { print } from "std/io"
-import { cwd } from "std/fs"
+import { cwd } from "std/io"
 export function main(): void { print(cwd()); exit(23) }"#,
     )
     .unwrap();

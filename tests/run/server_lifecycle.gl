@@ -1,5 +1,6 @@
+import { encode, decode } from "std/text"
 // Fixed concurrency, no per-connection tasks. Also runnable under a low fd limit.
-import { serveWith, serverOptions, response, sse, Request, Response, Sink, ServerOptions } from "std/server"
+import { serveWith, serverOptions, responseBytes, response, sse, Request, Response, Sink, ServerOptions } from "std/http"
 import { listen, localAddress, connect, read, readCancellable, accept, finish, writeAll, TcpListener, TcpStream, NetError } from "std/net"
 import { spawn, Channel, CancellationToken, cancellationToken, cancel, isCancelled } from "std/task"
 import { millis, sleepMs } from "std/time"
@@ -25,7 +26,7 @@ function check(client: TcpStream, status: int, body: string): void throws NetErr
   while (true) {
     const piece = try read(client, 4096)
     if (piece == null) break
-    text += piece
+    text += (decode(piece) ?? "")
   }
   assert(text.startsWith(`HTTP/1.1 ${status} `))
   assert(text.endsWith("\r\n\r\n" + body))
@@ -103,7 +104,7 @@ function propagation(listener: TcpListener, addr: string): void throws NetError 
   assert(drained.receive())
   // Cancelling the read must not shut down or consume from the shared socket.
   try writeAll(peer, "x")
-  assert((try read(conn, 1)) == "x")
+  assert((try read(conn, 1)) == encode("x"))
 }
 
 export function main(): void throws NetError {
@@ -136,12 +137,12 @@ export function main(): void throws NetError {
   while (!interim.endsWith("\r\n\r\n")) {
     const piece = try read(expect, 64)
     if (piece == null) panic("missing interim response: " + interim)
-    interim += piece
+    interim += (decode(piece) ?? "")
   }
   assert(interim == "HTTP/1.1 100 Continue\r\n\r\n")
   try writeAll(expect, "a")
   try check(expect, 200, "")
-  assert(saved.receive().body == "a" && !sinks.receive().send("late"))
+  assert(decode(saved.receive().body) == "a" && !sinks.receive().send("late"))
   try check(try open(addr, "", "Expect: 100-continue\r\nContent-Length: 33\r\n\r\n"), 413, "413\n")
   try check(try open(addr, "", "Expect: something\r\n\r\n"), 417, "417\n")
   try check(try open(addr, "", "Content-Length: 1\r\n\r\n"), 408, "408\n")
@@ -167,7 +168,7 @@ export function main(): void throws NetError {
       failed.send(!sink.send("again"))
     })
     assert(req.path == "/echo")
-    return response(200, "application/octet-stream", req.body)
+    return responseBytes(200, "application/octet-stream", req.body)
   }, stop, options)
   const fragmented = try open(addr, "echo", "Transfer-Encoding: chunked\r\n\r\n0")
   for (const fragment of ["3\r", "\nx", "\0y\r", "\n1", "\r\nz\r\n0\r", "\n\r", "\n"]) {
@@ -193,6 +194,6 @@ export function main(): void throws NetError {
   assert(failed.receive())
   assert(done.receive())
   assert(millis() - before < 3000)
-  assert((try read(stalled, 1)) == "H")
+  assert((try read(stalled, 1)) == encode("H"))
   assert((try read(slow, 1)) == null)
 }

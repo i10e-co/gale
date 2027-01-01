@@ -6,7 +6,7 @@ Use `std/task` to keep working after a function returns. Use `std/durable` to ke
 
 ## Five-minute quickstart with SQLite
 
-The quickstart works with Gale 0.1.4. For the new controls below, install Gale 0.1.5 or later. Use a private, writable directory on a local disk. SQLite 3.24+ comes with macOS; Linux needs `libsqlite3.so.0` (Debian/Ubuntu: `libsqlite3-0`). Only programs that import `std/durable/adapters/sqlite` directly or transitively link SQLite.
+Use a compiler with the bundled `gale/sqlite` package. Use a private, writable directory on a local disk. SQLite 3.24+ comes with macOS; Linux needs `libsqlite3.so.0` (Debian/Ubuntu: `libsqlite3-0`). Only programs that import `gale/sqlite` directly or transitively link SQLite.
 
 From the root of the Gale source tree, using the installed compiler:
 
@@ -27,7 +27,7 @@ The [complete application](examples/durable.gl) writes a letter to a file instea
 function onboard(run: Run, user: string): string throws DurableError {
   const profile = try run.step("profile", user, () => {
     print("Looking up profile")
-    return user.toUpperCase()
+    return user.toUppercaseAscii()
   })
   try run.sleep("welcome-delay", 2000)
   const message = "Welcome, " + profile + "!"
@@ -40,7 +40,7 @@ On every launch, register the same code, start or recover the same ID, and run w
 ```gale
 import { open, DurableError } from "std/durable"
 import { print } from "std/io"
-import { sqlite } from "std/durable/adapters/sqlite"
+import { sqlite } from "gale/sqlite"
 
 export function main(): void throws DurableError {
   let { durableWorkflow, driveUntilIdle } = open(try sqlite("work.db"))
@@ -78,7 +78,7 @@ The adapter commits the operation's intent before invoking the callback and reco
 
 `try handle.cancel()` commits a stop, then notifies the active `run.cancellationToken()` for this store. Copies share the flag. Other stores and processes are observed through one batched check of active IDs, normally every 10 ms plus scheduling and journal latency, not a hard deadline. `try handle.cancellationRequested()` reads the persistent flag. Calling `std/task.cancel` on the run token alone does **not** persist cancellation.
 
-Check `isCancelled(token)` in long loops or pass the token to `std/http.sendCancellable`, `streamCancellable` or `std/command.runCancellable`. The engine never forcibly interrupts user code. Admission is the **intent commit**, not the first instruction of the callback. If cancellation commits first, no new operation is admitted. Otherwise the callback may still start or finish. A late success is recorded but cannot resume the run. A stop with an unresolved effect can show `unknown` **and** a stop request; reconciliation cannot restart it. Repeated cancellation is safe and does not alter already completed runs. Sleeping, waiting and scheduled retry work cannot wake a stopped run.
+Check `isCancelled(token)` in long loops or pass the token to `std/http.sendCancellable`, `streamCancellable` or `std/process.runCancellable`. The engine never forcibly interrupts user code. Admission is the **intent commit**, not the first instruction of the callback. If cancellation commits first, no new operation is admitted. Otherwise the callback may still start or finish. A late success is recorded but cannot resume the run. A stop with an unresolved effect can show `unknown` **and** a stop request; reconciliation cannot restart it. Repeated cancellation is safe and does not alter already completed runs. Sleeping, waiting and scheduled retry work cannot wake a stopped run.
 
 ## Retrying one operation
 

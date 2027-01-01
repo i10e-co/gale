@@ -12,6 +12,7 @@ extern "C" {
   function gale_obj_new(size: int, drop: int): int
   function gale_str_new(bytes: int, len: int): int
   function gale_str_release(s: int): void
+  function gale_utf8_valid(data: int, length: int): bool
   function memchr(p: int, c: i32, n: int): int
   function memmove(dst: int, src: int, n: int): int
 }
@@ -75,7 +76,7 @@ function connect(inout r: Reader, req: Request): int throws string {
     r.leased = true
     const p = pointer<Slot>(r.client + SLOT)
     let slot = load(p)
-    const origin = (req.secure ? "https://" : "http://") + req.host.toLowerCase() + ":" + req.port
+    const origin = (req.secure ? "https://" : "http://") + req.host.toLowercaseAscii() + ":" + req.port
     if (slot.origin == 0) slot.origin = gale_str_new(bytesAddress(origin), origin.length)
     else if (text(slot.origin + 16, loadInt(slot.origin + 8)) != origin) throw "HTTP client origin mismatch"
     const idle = slot.idle
@@ -170,6 +171,7 @@ function line(inout r: Reader, limit: int): string throws string {
         r.metadata += n
         if (r.metadata > limit) throw "HTTP metadata too large"
         r.start += n
+        if (!gale_utf8_valid(base, n - 2)) throw "invalid UTF-8 in HTTP metadata"
         return text(base, n - 2)
       }
       if (have == SLAB) throw "HTTP line too long"
@@ -226,13 +228,13 @@ function fields(inout r: Reader, trailers: bool, capture: bool, inout lines: str
         name == "trailer" || name == "proxy-connection" || name == "te")) throw "invalid HTTP trailer"
     // One explicit close anywhere wins, including interim responses. Be
     // conservative about comma lists, unknown options and upgrade attempts.
-    if (name == "connection" && s.slice(s.indexOf(":") + 1, s.length).trim().toLowerCase() != "keep-alive") r.reusable = false
+    if (name == "connection" && s.slice(s.indexOf(":") + 1, s.length).trim().toLowercaseAscii() != "keep-alive") r.reusable = false
     if (name == "upgrade" || name == "proxy-connection") r.reusable = false
     if (name == "content-length" || name == "transfer-encoding") {
       if (trailers || length >= 0 || chunked) throw "ambiguous HTTP framing"
       const value = s.slice(s.indexOf(":") + 1, s.length).trim()
       if (name == "content-length") length = try number(value, 10)
-      else if (value.toLowerCase() == "chunked") chunked = true
+      else if (value.toLowercaseAscii() == "chunked") chunked = true
       else throw "unsupported HTTP transfer encoding"
     }
   }

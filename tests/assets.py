@@ -7,14 +7,14 @@ import tempfile
 
 
 MAIN = """import { assets } from "./site"
-import { findAsset, serveDirectory } from "std/assets"
-import { Request } from "std/server"
+import { findAsset, serveDirectory } from "std/http"
+import { Request } from "std/http"
 import { cancellationToken } from "std/task"
-import { readOptional } from "std/fs"
+import { readBytes } from "std/io"
 import { args } from "std/process"
 
 function request(path: string): Request {
-  return { method: "GET", path, query: "", headers: [], body: "", token: cancellationToken(), disconnected: () => false }
+  return { method: "GET", path, query: "", headers: [], body: [], token: cancellationToken(), disconnected: () => false }
 }
 
 export function main(): void {
@@ -23,7 +23,7 @@ export function main(): void {
   const file = findAsset(files, path)
   if (file == null) panic("missing asset")
   assert(file.body.length == 256)
-  for (let i = 0; i < 256; i++) assert(file.body.byteAt(i) == u8(i))
+  for (let i = 0; i < 256; i++) assert(file.body[i] == u8(i))
   if (args().length > 1) {
     assert(findAsset(files, "/.secret") == null)
     const root = args()[1]
@@ -31,7 +31,7 @@ export function main(): void {
     for (const invalid of ["/link", "/linked/sub", "/%2e%2e/sub", "/.secret"]) {
       assert(serveDirectory(request(invalid), root, false).status == 404)
     }
-    assert(serveDirectory(request("/page"), root, true).body == readOptional(root + "/index.html").data)
+    assert(serveDirectory(request("/page"), root, true).body == readBytes(root + "/index.html").data)
   }
 }
 """

@@ -65,7 +65,7 @@ def run(work, glc, backend, mode, collector):
     binary = work / "bench"
     source.write_text(
         MAIN.replace(
-            "IMPORTS", "" if mode == "plain" else 'import { begin, finish, capturing } from "std/telemetry"'
+            "IMPORTS", "" if mode == "plain" else 'import { begin, finish, capturing } from "std/log"'
         ).replace(
             "WORK", "" if mode == "plain" else 'if (capturing() && !finish(begin("bench", "work", null), null)) lost++'
         )

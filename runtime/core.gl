@@ -10,6 +10,7 @@ extern "C" {
   function gale_join_all(): void
   function gale_darwin(): bool
   function gale_errno(): int
+  function gale_utf8_valid(p: int, len: int): bool
   function gale_str_new(data: int, length: int): int
   function gale_str_array(): int
   function gale_str_array_push(slot: int, s: int): void
@@ -187,6 +188,7 @@ export function gale_read_line(out: int): bool {
     if (n < 0) { free(data); return false }
     if (n > 0 && loadByte(data + n - 1) == 10) n--
     if (n > 0 && loadByte(data + n - 1) == 13) n--
+    if (!gale_utf8_valid(data, n)) { free(data); return false }
     storeInt(out, gale_str_new(data, n))
     free(data)
     return true
@@ -205,7 +207,9 @@ export function gale_args(): int {
     const argv = loadInt(argvSlot())
     for (let i = 1; i < argc; i++) {
       const p = loadInt(argv + 8 * i)
-      gale_str_array_push(slot, gale_str_new(p, strlen(p)))
+      const n = strlen(p)
+      if (!gale_utf8_valid(p, n)) gale_panic(bytesAddress("invalid UTF-8"), bytesAddress("args"))
+      gale_str_array_push(slot, gale_str_new(p, n))
     }
     return result
   }
@@ -216,7 +220,7 @@ export function gale_env(name: int, out: int): bool {
     const n = loadInt(name + 8)
     if (memchr(name + 16, 0, n) != 0 || memchr(name + 16, 61, n) != 0) return false
     const p = getenv(name + 16)
-    if (p == 0) return false
+    if (p == 0 || !gale_utf8_valid(p, strlen(p))) return false
     storeInt(out, gale_str_new(p, strlen(p)))
     return true
   }

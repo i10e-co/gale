@@ -1,4 +1,4 @@
-import { codec, validate } from "std/codec"
+import { codec, validate } from "std/json"
 import { print } from "std/io"
 import { stringify } from "std/json"
 

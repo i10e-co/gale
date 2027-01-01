@@ -1,10 +1,10 @@
-// POSIX operations that are not exposed by std/fs and std/process. In
-// particular, std/command captures and truncates output, closes stdin and
+// POSIX operations that are not exposed by std/io and std/process. In
+// particular, std/process captures and truncates output, closes stdin and
 // imposes a timeout. Builds, tests and interactive programs must not do that.
-import { fromBytes, toBytes } from "std/bytes"
-import { mkdirs, readDir } from "std/fs"
+import { decode, encode } from "std/text"
+import { mkdirs, readDir } from "std/io"
 import { env } from "std/process"
-import { join } from "std/path"
+import { join } from "std/io"
 
 extern "C" {
   function realpath(path: *u8, buffer: usize): usize
@@ -37,7 +37,7 @@ function cString(address: usize): string {
     let bytes: u8[] = []
     for (let i = 0; i < int(size); i++) bytes.push(0)
     if (size > 0) memcpy(bytes.ptr(), address, size)
-    return fromBytes(bytes)
+    return decode(bytes) ?? ""
   }
 }
 
@@ -49,6 +49,7 @@ export function canonical(path: string): string throws string {
     if (address == 0) throw path + ": cannot resolve path"
     const result = cString(address)
     free(address)
+    if (result == "") throw path + ": invalid UTF-8 in path"
     return result
   }
 }
@@ -83,11 +84,11 @@ export function createNew(path: string, data: string): void throws string {
 }
 
 export function tempDir(dir: string): string throws string {
-  const template = toBytes(join(dir, ".gale-XXXXXX\0"))
+  const template = encode(join(dir, ".gale-XXXXXX\0"))
   unsafe {
     if (mkdtemp(template.ptr()) == 0) throw dir + ": cannot create temporary directory"
   }
-  return fromBytes(template.slice(0, template.length - 1))
+  return decode(template.slice(0, template.length - 1)) ?? ""
 }
 
 // Only remove files from our own private compiler output directory. Never

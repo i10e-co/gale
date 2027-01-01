@@ -1,4 +1,4 @@
-import { begin, childSpan, finish, measure, memoryRoot, parseParent, resume, spawnSpan, spanLogger, traceparent, observe, stopReason } from "std/telemetry"
+import { begin, childSpan, finish, measure, memoryRoot, parseParent, resume, spawnSpan, spanLogger, traceparent, observe, stopReason } from "std/log"
 import { memoryLogger, emit, child, diagnostic } from "std/log"
 import { env } from "std/process"
 import { Channel, spawn } from "std/task"

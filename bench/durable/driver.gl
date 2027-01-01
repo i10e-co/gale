@@ -1,7 +1,7 @@
 // Each process opens a previously seeded journal. Measure admission including
 // contention for the connection, not just time inside SQLite.
 import { open, DurableError, Run } from "std/durable"
-import { sqlite } from "std/durable/adapters/sqlite"
+import { sqlite } from "gale/sqlite"
 import { args } from "std/process"
 import { Mutex } from "std/task"
 import { nanos, sleepMs } from "std/time"

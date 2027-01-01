@@ -1,5 +1,4 @@
-import { fromBytes } from "std/bytes"
-import { encode } from "std/utf8"
+import { decode, fromCodePoint } from "std/text"
 import { beginSession, displayWidth, endSession, plain, rawMode } from "std/terminal"
 
 export function main(): void {
@@ -8,20 +7,15 @@ export function main(): void {
   assert(plain("é界") == "é界")
   for (const c of [1, 27, 31, 0x7f, 0x80, 0x9f, 0x61c, 0x200b, 0x200f,
     0x2028, 0x202e, 0x2060, 0x206f, 0xfeff]) {
-    assert(plain(encode(c) ?? "") == " ")
+    assert(plain(fromCodePoint(c) ?? "") == " ")
   }
   for (const c of [0xa0, 0x61d, 0x200a, 0x2010, 0x2027, 0x202f, 0x205f, 0x2070, 0x10000]) {
-    const s = encode(c) ?? ""
+    const s = fromCodePoint(c) ?? ""
     assert(plain(s) == s)
   }
 
-  // Interrupted and truncated sequences each consume one valid prefix. An
-  // overlong encoding or surrogate leaves its continuation bytes unconsumed.
-  const bad = fromBytes([0xe2, 0x82, 65, 0xe0, 0x80, 0x80, 0xed, 0xa0, 0x80, 0xf0, 0x90, 0x80])
-  const replacement = encode(0xfffd) ?? ""
-  const repaired = replacement + "A" + replacement.repeat(7)
-  assert(plain(bad) == repaired)
-  assert(displayWidth(bad) == displayWidth(repaired))
+  assert(decode([0xe2, 0x82, 65, 0xe0, 0x80, 0x80, 0xed, 0xa0, 0x80, 0xf0, 0x90, 0x80]) == null)
+  assert(plain("�A�") == "�A�")
   assert(displayWidth("a\0\nb") == 3)
 
   assert(!rawMode(true) && !rawMode(false))

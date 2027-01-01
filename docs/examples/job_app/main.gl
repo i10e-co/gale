@@ -1,6 +1,6 @@
 import { env } from "std/process"
 import { NetError } from "std/net"
-import { serve } from "std/server"
+import { serve } from "std/http"
 import { dispatch } from "std/rpc"
 import { api } from "./api"
 

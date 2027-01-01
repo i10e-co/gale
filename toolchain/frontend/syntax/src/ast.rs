@@ -32,6 +32,8 @@ pub enum Item {
 /// `import { a, b } from "std/io"`
 #[derive(Debug, Clone, PartialEq)]
 pub struct Import {
+    /// With a namespace, names are the members referenced in this file.
+    pub namespace: Option<Ident>,
     pub names: Vec<Ident>,
     pub path: String,
     pub span: Span,

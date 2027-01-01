@@ -176,7 +176,7 @@ fn schema(result: &str) -> Value {
     let page = |items: Value| object(json!({"items":array(items),"cursor":optional}));
     envelope(match result {
         "snapshot" => object(
-            json!({"compilerVersion":text,"revision":optional,"target":text,"snapshotId":text,"modules":array(module(array(symbol)))}),
+            json!({"compilerVersion":text,"revision":optional,"target":text,"snapshotId":text,"builtins":module(array(symbol.clone())),"packages":array(module(array(symbol.clone()))),"modules":array(module(array(symbol)))}),
         ),
         "modulePage" => page(module(count)),
         "symbolPage" => page(symbol),
@@ -247,7 +247,10 @@ impl Snapshot {
             return Err(error("version_mismatch", "requested compiler or snapshot is not installed"));
         }
         let modules = self.modules.iter().filter(|m| p.module.as_ref().is_none_or(|path| path == &m.path));
-        if p.module.is_some() && modules.clone().next().is_none() {
+        let extras = std::iter::once(&self.builtins)
+            .chain(&self.packages)
+            .filter(|m| p.module.as_ref().is_none_or(|path| path == &m.path));
+        if p.module.is_some() && modules.clone().next().is_none() && extras.clone().next().is_none() {
             let name = p.module.as_deref().unwrap_or_default();
             let candidates: Vec<_> =
                 self.modules.iter().filter(|m| distance(name, &m.path).is_some()).take(8).map(|m| &m.path).collect();
@@ -257,7 +260,7 @@ impl Snapshot {
                 details: json!({"candidates":candidates}),
             });
         }
-        let symbols = modules.clone().flat_map(|m| &m.symbols);
+        let symbols = modules.clone().chain(extras).flat_map(|m| &m.symbols);
         let query = p.query.as_deref().unwrap_or("").to_lowercase();
         match r {
             Explain(_) => {

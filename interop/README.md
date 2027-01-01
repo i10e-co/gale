@@ -5,7 +5,7 @@
 | Declaration | Meaning | Follow the implementation |
 |---|---|---|
 | `extern "intrinsic" { … }` | The compiler knows how to translate this operation. | [`print` in std/io.gl](../std/io.gl) → [Gust](../toolchain/backend/native/src/intrinsics.rs) or [LLVM](../toolchain/backend/llvm/src/functions.rs). A backend can emit instructions or call the runtime. |
-| `extern "C" { … }` | A function with this name and calling convention is supplied at link time. | [`std/command`](../std/command.gl) calls `gale_command_run_streaming` in [Gale's runtime](../runtime/command.gl). The [Linux bindings](../runtime/linux.gl) call `__errno_location` in the system C library. |
+| `extern "C" { … }` | A function with this name and calling convention is supplied at link time. | [`std/process`](../std/command.gl) calls `gale_command_run_streaming` in [Gale's runtime](../runtime/command.gl). The [Linux bindings](../runtime/linux.gl) call `__errno_location` in the system C library. |
 | `type T = extern "C" { … }` | Lay out fields in declaration order with C-compatible alignment and padding. No function is called. | [`PollFd` in runtime/terminal.gl](../runtime/terminal.gl) describes data shared with the OS. |
 
 An **intrinsic** is not an ordinary library function you can implement by adding a declaration. Prefer ordinary Gale code unless the compiler must understand the operation. See [adding an intrinsic](../docs/internals.md#a-new-intrinsic).

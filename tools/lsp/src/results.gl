@@ -3,8 +3,8 @@ import { Source } from "./documents"
 
 // Query spans are [start, end) in bytes, not LSP line/character pairs.
 function span(doc: Source, item: Document, key: string): string {
-  const start = parseInt(item.raw(key + "/0")) ?? 0
-  const end = parseInt(item.raw(key + "/1")) ?? 0
+  const start = item.integer(key + "/0") ?? 0
+  const end = item.integer(key + "/1") ?? 0
   return `{"end":${doc.position(end)},"start":${doc.position(start)}}`
 }
 

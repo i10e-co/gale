@@ -1,7 +1,8 @@
+import { encode, decode } from "std/text"
 // Run by tests/pty.py both as a standalone service and through glc dev.
-import { spawnPty, ptyOptions, Pty, PtyError } from "std/pty"
+import { spawnPty, ptyOptions, Pty, PtyError } from "std/terminal"
 import { listen, localAddress, NetError } from "std/net"
-import { serveUntil } from "std/server"
+import { serveUntil } from "std/http"
 import { typed, route, procedure, router, bearer, dispatch, ok } from "std/rpc"
 import { cancellationToken, cancel, spawn, Channel } from "std/task"
 import { print, readLine } from "std/io"
@@ -13,7 +14,7 @@ function drain(p: Pty, finished: Channel<string>): void throws PtyError {
   while (true) {
     const bytes = try p.readCancellable(1024, 30000, cancellationToken())
     if (bytes == null) break
-    text += bytes
+    text += (decode(bytes) ?? "")
   }
   finished.send(text)
 }
@@ -24,7 +25,7 @@ export function main(): void throws NetError | PtyError {
   const finished = new Channel<string>()
   const done = new Channel<bool>()
   const p = try spawnPty(ptyOptions("/bin/sh", ["-c", "stty -echo; printf R; read line; printf '%s:%s' $$ \"$line\""]))
-  assert((try p.read(1)) == "R")
+  assert((try p.read(1)) == encode("R"))
   spawn(() => { catch (drain(p, finished)) { e => panic(e.message) } })
   const api = bearer(router([
     procedure(typed<int, string>(route("probe")), (ctx, cols) => {

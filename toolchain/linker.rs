@@ -125,7 +125,7 @@ pub fn build(
     if let Some(archive) = archive {
         link.arg(archive);
     }
-    if prog.files.iter().any(|f| f.is_std && f.path == "std/durable/adapters/sqlite") {
+    if prog.files.iter().any(|f| f.is_std && f.path == "gale/sqlite") {
         if cfg!(target_os = "macos") {
             if let Some(lib) = &bundled {
                 link.arg(lib.join("sqlite3.tbd"));

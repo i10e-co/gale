@@ -1,4 +1,4 @@
-# Unix process terminals — `std/pty`
+# Unix process terminals — `std/terminal`
 
 Run a program **inside a real terminal**, whether or not the caller is attached
 to one. The program can prompt, switch to raw mode, use job control, redraw
@@ -9,12 +9,13 @@ remote access service or screen buffer.
 
 | Need | Use |
 |---|---|
-| Execute a bounded foreground command with no input and capture its result | [`std/command`](std.md#stdcommand) |
+| Execute a bounded foreground command with no input and capture its result | [`std/process`](std.md#stdprocess) |
 | Read keys, change raw mode or restore the **host** terminal | [`std/terminal`](std.md#stdterminal) |
-| Exchange bytes with one or many **child** terminals from tasks | `std/pty` |
+| Exchange bytes with one or many **child** terminals from tasks | `std/terminal` |
 
 ```gl
-import { ptyOptions, spawnPty, PtyError } from "std/pty"
+import { ptyOptions, spawnPty, PtyError } from "std/terminal"
+import { decode } from "std/text"
 import { print } from "std/io"
 
 export function main(): void throws PtyError {
@@ -22,12 +23,13 @@ export function main(): void throws PtyError {
   options.cols = 100
   options.rows = 32
   const child = try spawnPty(options)
-  let text = ""
+  let data: u8[] = []
   while (true) {
     const chunk = try child.read(256)
     if (chunk == null) break
-    text += chunk
+    for (const b of chunk) data.push(b)
   }
+  const text = decode(data) ?? ""
   const status = try child.wait()
   child.close()
   assert(text.trim() == "32 100" && status.code == 7)
@@ -64,7 +66,7 @@ application copy an example into the package entry and run `glc run`.
 ## Imports and exact interface
 
 ```gl
-import { Pty, PtyOptions, PtySize, PtyExit, PtyError, ptyOptions, spawnPty } from "std/pty"
+import { Pty, PtyOptions, PtySize, PtyExit, PtyError, ptyOptions, spawnPty } from "std/terminal"
 import { CancellationToken, cancellationToken, cancel, spawn } from "std/task"
 ```
 
@@ -89,13 +91,11 @@ Methods on a `Pty` (call as `child.read(4096)`, etc.):
 pid(): int
 size(): PtySize throws PtyError
 resize(cols: int, rows: int): void throws PtyError
-read(limit: int): string | null throws PtyError
-readBytes(limit: int): u8[] | null throws PtyError
+read(limit: int): u8[] | null throws PtyError
 write(data: string): int throws PtyError
 writeBytes(data: u8[]): int throws PtyError
 writeAll(data: string): void throws PtyError
-readCancellable(limit: int, timeoutMs: int, stop: CancellationToken): string | null throws PtyError
-readBytesCancellable(limit: int, timeoutMs: int, stop: CancellationToken): u8[] | null throws PtyError
+readCancellable(limit: int, timeoutMs: int, stop: CancellationToken): u8[] | null throws PtyError
 writeCancellable(data: string, timeoutMs: int, stop: CancellationToken): int throws PtyError
 writeBytesCancellable(data: u8[], timeoutMs: int, stop: CancellationToken): int throws PtyError
 writeAllCancellable(data: string, timeoutMs: int, stop: CancellationToken): void throws PtyError
@@ -137,7 +137,7 @@ close(): void
   `ARG_MAX` and per-string limits may be lower. Dimensions are 1–65535 each.
 * `openpty` allocates a fresh master/slave pair. The launch thread prepares
   argument/environment vectors, signal data, window size and a close-on-exec
-  error pipe before `fork`. Gale coordinates this window with `std/command`.
+  error pipe before `fork`. Gale coordinates this window with `std/process`.
   The child resets signal dispositions, creates a session (`setsid`), acquires
   the controlling tty (`TIOCSCTTY`), duplicates the slave onto 0/1/2, closes
   extra descriptors, optionally changes directory, clears the signal mask and
@@ -163,10 +163,9 @@ Linux's PTY-master `EIO` after the slave closes. EOF is sticky. A child can
 close its stdio and continue running, or a descendant may hold the slave open
 after its leader exits. Use timed reads if that matters.
 
-Gale strings are length-delimited; embedded zeroes, malformed UTF-8 and ANSI
-bytes are preserved. Use `readBytes`/`writeBytes` or `std/bytes.toBytes` and
-`fromBytes` when arrays are more convenient. Decode incrementally **after**
-framing. The terminal driver itself can echo input, convert CR/LF, buffer
+`read` and `readCancellable` return `u8[]` so that embedded zeroes, malformed UTF-8 and ANSI
+bytes survive. Use `writeBytes` to send binary data. Decode complete messages with
+`decode` from `std/text`, not individual reads. The terminal driver itself can echo input, convert CR/LF, buffer
 canonical lines or process controls. This differs from pipes. Have the child
 select raw/no-echo mode for byte-transparent protocols.
 
@@ -202,7 +201,7 @@ signal, closes the master, reaps a running child or rolls back bytes.
   `SIGWINCH` to the foreground group when the size changes. No host resize
   handler is installed. Forward your own viewport changes.
 * `interrupt()` writes byte 3 (ordinary Ctrl+C). Likewise write
-  `fromByte(4)` for Ctrl+D or `fromByte(26)` for Ctrl+Z. In canonical mode
+  `"\u{4}"` for Ctrl+D or `"\u{1a}"` for Ctrl+Z. In canonical mode
   with standard settings these mean end-of-input at an empty line, and
   suspend, respectively. Ctrl+D is **not** a half-close. Raw mode, remapped
   controls or disabled ISIG change their meaning. An interactive shell can

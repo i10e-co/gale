@@ -1,5 +1,4 @@
-import { route, router, Endpoint } from "std/rpc"
-import { openapi, typescript } from "std/rpcDocs"
+import { route, router, Endpoint, openapi, typescript } from "std/rpc"
 import { getString, getRaw } from "std/json"
 import { print } from "std/io"
 

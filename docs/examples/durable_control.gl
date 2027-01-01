@@ -1,14 +1,14 @@
 // Offline exercise: a recipient acknowledged delivery outside Gale. Record
 // its receipt instead of sending again. Run in a fresh directory.
 import { open, DurableError, Run, retry, permanent, stopIfUncertain, completed } from "std/durable"
-import { sqlite } from "std/durable/adapters/sqlite"
+import { sqlite } from "gale/sqlite"
 import { isCancelled } from "std/task"
 import { print } from "std/io"
 
 function deliver(run: Run, input: string): string throws DurableError {
   const body = try run.stepWithRetry("render", input, retry(3), () => {
     if (isCancelled(run.cancellationToken())) return permanent("stopped")
-    return input.toUpperCase()
+    return input.toUppercaseAscii()
   })
   return try run.effect("deliver", body, stopIfUncertain, (key) => {
     return { message: "simulated lost acknowledgement" }

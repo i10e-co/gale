@@ -12,9 +12,9 @@ export extern "intrinsic" {
   // Prints a value and a line break to standard error.
   function eprint<T>(value: T): void
   // Reads one line from standard input, without the line break.
-  // Returns null at the end of the input.
+  // Returns null at end of input or on invalid UTF-8.
   function readLine(): string | null
-  // Read a file as a string. Throws IoError if the file cannot be read.
+  // Read UTF-8 text. Throws IoError on failure or invalid UTF-8. Use readBytes for binary files.
   function readFile(path: string): string throws IoError
   // Replace the contents of a file, or create it. Throws IoError on failure.
   function writeFile(path: string, text: string): void throws IoError

@@ -1,5 +1,5 @@
 import { filePath, source } from "../src/documents"
-import { encode } from "std/utf8"
+import { encode } from "std/text"
 
 export function main(): void {
   assert(filePath("file:///tmp/a%20b.gl") == "/tmp/a b.gl")

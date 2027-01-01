@@ -1,7 +1,6 @@
-import { typed, contract, router, procedure, route, ok } from "std/rpc"
-import { typescript, openapi } from "std/rpcDocs"
+import { typed, contract, router, procedure, route, ok, typescript, openapi } from "std/rpc"
 import { print, readFile, IoError } from "std/io"
-import { validate, Codec, integerRange, runtimeSchema, exportSchema, codec, decodedValue } from "std/codec"
+import { validate, Codec, integerRange, runtimeSchema, exportSchema, codec, decodedValue } from "std/json"
 import { parse, stringify, Document } from "std/json"
 
 type Line = { count: int }

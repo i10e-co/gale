@@ -1,4 +1,4 @@
-import { codec, validate, refine, describe, runtimeSchema, exportSchema, integerRange, Issue } from "std/codec"
+import { codec, validate, refine, describe, runtimeSchema, exportSchema, integerRange, Issue } from "std/json"
 
 type Line = { count: int }
 type Order = { lines: Line[], note: string | null }

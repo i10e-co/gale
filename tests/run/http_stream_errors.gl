@@ -1,7 +1,9 @@
+import { encode, decode } from "std/text"
 import { HttpClient, HttpStream, HttpRequest, HttpError, httpClient, closeClient, stream,
   streamWith, readChunk, beginUploadWith, writeChunk, finishUpload, sendWith } from "std/http"
 import { listen, localAddress, accept, read, writeAll, NetError, TcpListener, TcpStream } from "std/net"
-import { Channel, spawn, cancellationToken, cancel, sleep } from "std/task"
+import { Channel, spawn, cancellationToken, cancel } from "std/task"
+import { sleepMs } from "std/time"
 import { print } from "std/io"
 
 function incoming(listener: TcpListener): TcpStream throws NetError {
@@ -10,7 +12,7 @@ function incoming(listener: TcpListener): TcpStream throws NetError {
   while (!request.includes("\r\n\r\n")) {
     const more = try read(socket, 1024)
     if (more == null) break
-    request += more
+    request += (decode(more) ?? "")
   }
   assert(request.startsWith("POST / HTTP/1.1\r\n"))
   return socket
@@ -89,7 +91,7 @@ export function main(): void throws NetError | HttpError {
     while (data.length < done.length) {
       const part = try readChunk(res.body)
       if (part == null) break
-      data += part
+      data += (decode(part) ?? "")
     }
     assert(data == done)
     assert((catch (drain(res.body)) { e => e.message }) != "success")
@@ -107,7 +109,7 @@ export function main(): void throws NetError | HttpError {
   const token = cancellationToken()
   serve(listener, head + "Content-Length: 2\r\n\r\nx", true)
   const stalled = try streamWith(client, req, token)
-  assert((try readChunk(stalled.body)) == "x")
+  assert((try readChunk(stalled.body)) == encode("x"))
   // Both tasks have the same cursor. One must be blocked inside the
   // socket read when the other reports busy. Cancellation wakes the owner.
   const result = new Channel<string>()
@@ -130,7 +132,7 @@ export function main(): void throws NetError | HttpError {
   // already in the framing slab and no further socket wait is necessary.
   serve(listener, head + "Content-Length: 1\r\n\r\nx", true)
   const delayed = try stream({ method: "POST", url, body: "", headers: [], timeoutSeconds: 1 })
-  sleep(1050)
+  sleepMs(1050)
   assert((catch (drain(delayed.body)) { e => e.message }) == "HTTP request timed out")
   print("ok")
 }

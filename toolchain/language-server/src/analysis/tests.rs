@@ -200,3 +200,20 @@ fn imported_reference_matches_snapshot_in_incomplete_source() {
     assert_eq!(item.detail.as_ref(), Some(&symbol.signature));
     assert_eq!(item.doc, symbol.doc);
 }
+
+#[test]
+fn namespace_members_come_from_the_compiler() {
+    let names = labels(
+        r#"import math from "std/math"
+function f(): void { math.<|> }"#,
+    );
+    assert!(names.iter().any(|n| n == "hypot"));
+    assert!(names.iter().any(|n| n == "PI"));
+    assert_eq!(
+        hover(
+            r#"import math from "std/math"
+function f(): void { math.hy<|>pot(3.0, 4.0) }"#
+        ),
+        "function hypot(x: float, y: float): float"
+    );
+}

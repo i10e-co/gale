@@ -9,6 +9,8 @@ extern "C" {
   function gale_obj_new(n: int, drop: int): int
   function gale_retain(p: int): void
   function gale_obj_release(p: int): void
+  function gale_utf8_valid(p: int, n: int): bool
+  function gale_take_bytes(buf: int): int
   function gale_str_new(bytes: int, len: int): int
   function gale_clock(): int
   function gale_darwin(): bool
@@ -41,7 +43,7 @@ function endpoint(url: string): Endpoint throws string {
     const c = int(url.byteAt(i))
     if (c <= 32 || c == 127 || c == 92) throw "invalid URL"
   }
-  const scheme = url.slice(0, 8).toLowerCase()
+  const scheme = url.slice(0, 8).toLowercaseAscii()
   const secure = scheme == "https://"
   if (!secure && !scheme.startsWith("http://")) throw "invalid URL"
   const start = secure ? 8 : 7
@@ -142,7 +144,7 @@ function send(client: int, method: int, url: int, body: int, headers: int, secon
   return status
 }
 
-// std/http expects the three ASCII status digits followed by arbitrary bytes.
+// std/http expects three ASCII status digits followed by UTF-8 text.
 // 000 denotes an input or transport error, never a partial response.
 export function gale_http_send_cancellable(method: int, url: int, body: int, headers: int, seconds: int, token: int): int {
   return gale_http_send_with(0, method, url, body, headers, seconds, token)
@@ -161,6 +163,10 @@ export function gale_http_send_with(client: int, method: int, url: int, body: in
     if (result.data == 0) {
       const digits = string(status)
       return gale_str_new(bytesAddress(digits), 3)
+    }
+    if (!gale_utf8_valid(result.data + 3, result.used)) {
+      gale_free(result.data)
+      return raw("000invalid UTF-8 in HTTP body; use stream for binary data")
     }
     storeByte(result.data, 48 + status / 100)
     storeByte(result.data + 1, 48 + status / 10 % 10)
@@ -251,6 +257,7 @@ const WRITE = 1
 const FINISH = 2
 const READ = 3
 const ABORT = 4
+const WRITE_BYTES = 5
 
 // Final responses carry three status digits then LF-separated validated fields.
 // Other operations return '+' followed by a binary span, or an
@@ -277,8 +284,8 @@ function advance(inout x: Exchange, op: int, data: int): int throws string {
     }
   }
   if (x.phase != UPLOADING) throw "HTTP upload not writable"
-  if (op == WRITE) {
-    unsafe { try writeChunk(x.r, data + 16, loadInt(data + 8)) }
+  if (op == WRITE || op == WRITE_BYTES) {
+    unsafe { try writeChunk(x.r, data + (op == WRITE ? 16 : 48), loadInt(data + 8)) }
     return raw("")
   }
   let lines: string[] = []
@@ -299,7 +306,8 @@ function operate(handle: int, op: int, data: int): int {
   }
 }
 
+export function gale_http_write_bytes(handle: int, data: int): int { return operate(handle, WRITE_BYTES, data) }
 export function gale_http_write(handle: int, data: int): int { return operate(handle, WRITE, data) }
 export function gale_http_finish(handle: int): int { return operate(handle, FINISH, 0) }
-export function gale_http_read(handle: int): int { return operate(handle, READ, 0) }
+export function gale_http_read(handle: int): int { unsafe { return gale_take_bytes(operate(handle, READ, 0)) } }
 export function gale_http_abort(handle: int): int { return operate(handle, ABORT, 0) }

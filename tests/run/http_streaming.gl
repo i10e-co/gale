@@ -1,3 +1,4 @@
+import { decode } from "std/text"
 import { HttpError, HttpRequest, HttpStream, beginUpload, writeChunk, finishUpload,
   readChunk, responseHeader, responseHeaders, streamCancellable } from "std/http"
 import { listen, localAddress, accept, read, writeAll, NetError, TcpListener, TcpStream } from "std/net"
@@ -9,7 +10,7 @@ function through(socket: TcpStream, ending: string): string throws NetError {
   while (!received.endsWith(ending)) {
     const part = try read(socket, 1024)
     if (part == null || received.length > 8192) return ""
-    received += part
+    received += (decode(part) ?? "")
   }
   return received
 }
@@ -40,7 +41,7 @@ function all(body: HttpStream): string throws HttpError {
     const part = try readChunk(body)
     if (part == null) break
     assert(part.length > 0 && part.length <= 16384)
-    result += part
+    result += (decode(part) ?? "")
   }
   return result
 }
@@ -84,7 +85,7 @@ export function main(): void throws HttpError | NetError {
   while (first.length < 5) {
     const part = try readChunk(response.body)
     if (part == null) break
-    first += part
+    first += (decode(part) ?? "")
   }
   assert(first == "data:")
   more.send(2)

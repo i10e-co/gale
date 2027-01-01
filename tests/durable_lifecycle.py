@@ -13,7 +13,7 @@ import time
 
 def instrument(root, compiler, backend):
     """Gate the actual SQLite transaction between writes, without production hooks."""
-    source = Path("std/durable/adapters/sqlite.gl").read_text()
+    source = Path("packages/sqlite/src/lib.gl").read_text()
     anchor = "    try query(db, write)"
     assert source.count(anchor) == 1
     source = source.replace(anchor, anchor + "\n    boundary(write.sql)")
@@ -22,7 +22,7 @@ def instrument(root, compiler, backend):
     assert source.count(anchor) == 1
     source = source.replace(anchor, anchor.replace("  return 1", '  boundary("committed")\n  return 1'))
     (root / "gated.gl").write_text(
-        'import { writeAtomic } from "std/fs"\nimport { env } from "std/process"\nimport { sleepMs } from "std/time"\n'
+        'import { writeAtomic } from "std/io"\nimport { env } from "std/process"\nimport { sleepMs } from "std/time"\n'
         + source.replace("function sqlite(", "function gated(")
         + """
 function boundary(statement: string): void {
@@ -34,7 +34,7 @@ function boundary(statement: string): void {
 """
     )
     main = root / "resolver.gl"
-    main.write_text("""import { sqlite } from "std/durable/adapters/sqlite"
+    main.write_text("""import { sqlite } from "gale/sqlite"
 import { gated } from "./gated"
 import { DurableError, open, completed } from "std/durable"
 export function main(): void throws DurableError {

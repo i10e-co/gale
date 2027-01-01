@@ -120,7 +120,7 @@ export function openapi(router: Router): string {
       const path = restPath(route.path)
       const prior = paths.get(path)
       const prefix = prior == null ? "" : prior + ","
-      paths.set(path, prefix + quote(route.method.toLowerCase()) + ":" + operation(ep, true))
+      paths.set(path, prefix + quote(route.method.toLowercaseAscii()) + ":" + operation(ep, true))
     }
   }
   let entries: string[] = []

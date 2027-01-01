@@ -1,11 +1,15 @@
 // POSIX filesystem utilities. Mutations return an empty string on success
 // and a diagnostic on failure. No operation exits the caller's process.
+import { decode } from "std/bytes"
+import { address, bytesAddress } from "std/memory"
+
 extern "C" {
+  function gale_fs_read_bytes(path: string): u8[]
   function gale_fs_cwd(): string
   function gale_fs_chdir(path: string): string
   function gale_fs_uuid(): string
   function gale_fs_mkdirs(path: string): string
-  function gale_fs_atomic(path: string, data: string): string
+  function gale_fs_atomic(path: string, data: int, length: int): string
   function gale_fs_remove(path: string): string
   function gale_fs_lock(path: string): string
   function gale_fs_read(path: string): string
@@ -46,7 +50,7 @@ export function mkdirs(path: string): string {
 
 // Publish a private file by rename, syncing the file and parent directory.
 export function writeAtomic(path: string, data: string): string {
-  unsafe { return gale_fs_atomic(path, data) }
+  unsafe { return gale_fs_atomic(path, bytesAddress(data), data.length) }
 }
 
 // Missing files count as success. Never removes directories.
@@ -77,9 +81,35 @@ function decodeRead(raw: string): FileRead {
   return { data: payload, missing: false, error: "" }
 }
 
-// Read the whole file with absence reported separately from other errors.
+// Read UTF-8 text. Missing files and invalid UTF-8 are distinct outcomes.
 export function readOptional(path: string): FileRead {
   unsafe { return decodeRead(gale_fs_read(path)) }
+}
+
+// Raw file contents. Missing files and read errors are distinct from empty files.
+export type ByteRead = {
+  // All file bytes on success, including embedded zeros.
+  data: u8[],
+  // True if the path does not exist.
+  missing: bool,
+  // Empty on success or absence, otherwise the host diagnostic.
+  error: string
+}
+
+// Read a regular file without interpreting its contents as text.
+export function readBytes(path: string): ByteRead {
+  unsafe {
+    const raw = gale_fs_read_bytes(path)
+    if (raw.length == 0) return { data: [], missing: true, error: "" }
+    const data = raw.slice(1, raw.length)
+    if (raw[0] == 43) return { data, missing: false, error: "" }
+    return { data: [], missing: false, error: decode(data) ?? "filesystem error" }
+  }
+}
+
+// Atomically replace a file with arbitrary bytes. Return an empty string on success.
+export function writeBytesAtomic(path: string, data: u8[]): string {
+  unsafe { return gale_fs_atomic(path, address(data.ptr()), data.length) }
 }
 
 // A directory listing with distinct missing and error outcomes.

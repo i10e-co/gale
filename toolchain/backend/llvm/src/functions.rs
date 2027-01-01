@@ -1974,8 +1974,13 @@ impl<'ctx> Gen<'ctx> {
                 self.b.position_at_end(end);
                 self.load(rt.into(), result)
             }
-            "sqrt" | "sin" | "cos" | "tan" | "exp" | "log" | "floor" | "ceil" | "round" | "abs" | "pow" | "atan2" => {
-                let name = if key == "abs" { "fabs" } else { key };
+            "sqrt" | "sin" | "cos" | "tan" | "exp" | "ln" | "asin" | "acos" | "atan" | "log2" | "log10" | "cbrt"
+            | "hypot" | "trunc" | "floor" | "ceil" | "round" | "abs" | "pow" | "atan2" => {
+                let name = match key {
+                    "abs" => "fabs",
+                    "ln" => "log",
+                    _ => key,
+                };
                 let vals: Vec<BasicValueEnum> = a.iter().map(|x| x.v()).collect();
                 self.call_rt(name, &vals).unwrap()
             }
@@ -2056,8 +2061,8 @@ impl<'ctx> Gen<'ctx> {
                     "string.endsWith" => "gale_str_ends_with",
                     "string.split" => "gale_str_split",
                     "string.trim" => "gale_str_trim",
-                    "string.toUpperCase" => "gale_str_upper",
-                    "string.toLowerCase" => "gale_str_lower",
+                    "string.toUppercaseAscii" => "gale_str_upper",
+                    "string.toLowercaseAscii" => "gale_str_lower",
                     "string.replaceAll" => "gale_str_replace_all",
                     "string.repeat" => "gale_str_repeat",
                     "string.charAt" => "gale_str_char_at",

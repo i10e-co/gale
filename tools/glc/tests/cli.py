@@ -106,14 +106,12 @@ class Workflow(unittest.TestCase):
         (lib / "src").mkdir(parents=True)
         manifest = lib / "gale.toml"
         manifest.write_text('[package]\nname = "tally"\nversion = "1.2.3"\nkind = "lib"\n')
-        (lib / "src/lib.gl").write_text("""import { packageName, packageVersion } from "std/package"
-
+        (lib / "src/lib.gl").write_text("""
 export function libraryInfo(): string {
   return `${packageName} ${packageVersion}`
 }
 """)
         (app / "src/main.gl").write_text("""import { print } from "std/io"
-import { packageName, packageVersion } from "std/package"
 import { libraryInfo } from "pkg/tally"
 
 export function main(): void {
@@ -121,8 +119,7 @@ export function main(): void {
   print(libraryInfo())
 }
 """)
-        (app / "tests/package.gl").write_text("""import { packageName, packageVersion } from "std/package"
-import { libraryInfo } from "pkg/tally"
+        (app / "tests/package.gl").write_text("""import { libraryInfo } from "pkg/tally"
 
 export function main(): void {
   assert(packageName == "words")
@@ -181,7 +178,7 @@ literal = "/bin/echo $HOME; *"
     def test_run_preserves_caller_and_inherits_stdin_env_and_status(self):
         self.cli("init", "app")
         app = self.root / "app"
-        (app / "src/main.gl").write_text("""import { cwd } from "std/fs"
+        (app / "src/main.gl").write_text("""import { cwd } from "std/io"
 import { print, eprint, readLine } from "std/io"
 import { args, env, exit } from "std/process"
 export function main(): void {
@@ -388,7 +385,7 @@ const fake = `export function notPublic(): void {}`
         app = self.root / "app"
         benches = app / "benches"
         benches.mkdir()
-        (benches / "z.gl").write_text("""import { cwd } from "std/fs"
+        (benches / "z.gl").write_text("""import { cwd } from "std/io"
 import { print } from "std/io"
 export function main(): void { print(cwd()) }""")
         (benches / "a.gl").write_text("""import { exit } from "std/process"

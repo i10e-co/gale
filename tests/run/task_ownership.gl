@@ -1,5 +1,4 @@
-import { Channel, Mutex, CancellationToken, cancellationToken, cancel, isCancelled, spawn } from "std/task"
-import { Shared } from "std/shared"
+import { Channel, Mutex, CancellationToken, cancellationToken, cancel, isCancelled, spawn, Shared } from "std/task"
 
 type Message = { index: int, token: CancellationToken }
 

@@ -15,7 +15,7 @@ async function load(){
  add(moduleSelect,'option','All modules').value='';for(const m of snapshot.modules)add(moduleSelect,'option',m.path);
  function render(){
   const terms=query.value.trim().toLowerCase().split(/\s+/);main.replaceChildren();
-  for(const m of snapshot.modules){
+  for(const m of [...snapshot.modules,snapshot.builtins,...snapshot.packages]){
    if(moduleSelect.value&&moduleSelect.value!==m.path)continue;
    for(const s of m.symbols){
     const text=`${s.id} ${s.signature} ${s.doc||''}`.toLowerCase();if(!terms.every(t=>text.includes(t)))continue;

@@ -22,7 +22,7 @@ No model generation step is required. The compiler derives both codecs from
 
 ```gl
 import { typed, route, procedure, router, ok, bearer, dispatch } from "std/rpc"
-import { serve } from "std/server"
+import { serve } from "std/http"
 import { NetError } from "std/net"
 import { env } from "std/process"
 
@@ -65,7 +65,7 @@ string to see `BAD_INPUT`. Don't use demo credentials in a real app.
   strings. Start with `context()`, set `headers` as needed. `Result<O>` has
   `value: O | null` and `error: Fault | null`; construct it with `ok(value)` or
   `fail<O>(fault)`. Use a non-null record at the root. See the
-  [direct dispatch tests](../tests/run/rpc.gl) and [native remote client](std.md#stdrpcclient).
+  [direct dispatch tests](../tests/run/rpc.gl) and [native remote client](std.md#stdrpc).
 - `use(api, (ctx, route, next) => ...)` wraps every current endpoint. The last
   wrapper runs first. Return `reject(publicFault)` to deny access. Otherwise
   copy the context to a local variable, set `principal`, call `next(copy)`
@@ -132,7 +132,7 @@ writes one event. Stop on `false`; idle producers should also call
 doesn't queue events or hold history. Use `ctx.lastEventId` for replay or
 resend a current snapshot. Return to close. After headers you can't send a
 new HTTP error; model failures in your event type. Each live subscriber uses
-one worker, so reserve capacity for other requests. [HTTP server options](std.md#stdserver)
+one worker, so reserve capacity for other requests. [HTTP server options](std.md#stdhttp)
 cover limits, explicit binding, CORS, graceful drain and the HTTP/1.1 subset.
 
 See [the reports dashboard](examples/job_app/README.md) for concurrent jobs,

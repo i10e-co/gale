@@ -20,6 +20,7 @@ on:
       - 'docs/examples/**'
       - 'toolchain/**'
       - 'std/**'
+      - 'packages/**'
       - 'runtime/**'
       - 'tools/glc/**'
       - 'tests/test_reference.py'

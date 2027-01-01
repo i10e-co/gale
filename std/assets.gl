@@ -1,8 +1,8 @@
 // Binary-safe static files. Build the map once, before starting the server.
-import { Request, Response, response, header } from "std/server"
-import { fromBytes } from "std/bytes"
+import { Request, Response, response, responseBytes, header } from "std/server"
+import { decode } from "std/bytes"
 import { join, basename } from "std/path"
-import { linkMode, readOptional } from "std/fs"
+import { linkMode, readBytes } from "std/fs"
 
 // A static response prepared once for repeated cache-aware GET and HEAD requests.
 export type Asset = {
@@ -11,14 +11,14 @@ export type Asset = {
   // Content-Type selected from the path extension.
   mime: string,
   // Original file bytes; not necessarily UTF-8.
-  body: string,
+  body: u8[],
   // Weak entity tag for conditional requests, not an integrity check.
   etag: string
 }
 
 // Match the final extension case-insensitively, falling back to application/octet-stream.
 export function mimeType(path: string): string {
-  const name = basename(path).toLowerCase()
+  const name = basename(path).toLowercaseAscii()
   if (name.endsWith(".html") || name.endsWith(".htm")) return "text/html; charset=utf-8"
   if (name.endsWith(".css")) return "text/css; charset=utf-8"
   if (name.endsWith(".js") || name.endsWith(".mjs")) return "text/javascript; charset=utf-8"
@@ -42,7 +42,7 @@ export function mimeType(path: string): string {
 }
 
 // Compute the media type and a weak validator from the path and body.
-export function asset(path: string, body: string): Asset {
+export function asset(path: string, body: u8[]): Asset {
   const etag = `W/"${body.length}-${hashOf(body)}"`
   return { path, mime: mimeType(path), body, etag }
 }
@@ -61,7 +61,7 @@ function pair(data: string, i: int): int {
   return high * 16 + low
 }
 
-function unhex(data: string): string {
+function unhex(data: string): u8[] {
   assert(data.length % 2 == 0)
   let bytes: u8[] = []
   for (let i = 0; i < data.length; i += 2) {
@@ -69,12 +69,13 @@ function unhex(data: string): string {
     assert(b >= 0)
     bytes.push(u8(b))
   }
-  return fromBytes(bytes)
+  return bytes
 }
 
 // For generated modules only. Input consists of trusted hex literals.
 export function addEmbedded(inout files: Map<string, Asset>, key: string, data: string): void {
-  const path = unhex(key)
+  const path = decode(unhex(key))
+  if (path == null) panic("invalid UTF-8 in embedded path")
   files.set(path, asset(path, unhex(data)))
 }
 
@@ -95,7 +96,8 @@ function keyFor(path: string): string {
     if (b <= 0 || b == 92) return ""
     bytes.push(u8(b))
   }
-  const key = fromBytes(bytes)
+  const key = decode(bytes)
+  if (key == null) return ""
   if (key.includes("/.") || key.includes("//")) return ""
   return key.endsWith("/") ? key + "index.html" : key
 }
@@ -129,7 +131,7 @@ function serve(request: Request, lookup: (string) => Asset | null, spa: bool): R
   }
   if (file == null) return response(404, "text/plain", "Not Found")
   const cached = matches(request, file.etag)
-  let result = response(cached ? 304 : 200, file.mime, cached ? "" : file.body)
+  let result = responseBytes(cached ? 304 : 200, file.mime, cached ? [] : file.body)
   result.headers = ["Cache-Control: no-cache", "ETag: " + file.etag, "X-Content-Type-Options: nosniff"]
   return result
 }
@@ -148,7 +150,7 @@ function readAsset(root: string, key: string): Asset | null {
     const kind = (linkMode(path) ?? 0) & 0xf000
     if (kind != (i == parts.length - 1 ? 0x8000 : 0x4000)) return null
   }
-  const file = readOptional(path)
+  const file = readBytes(path)
   if (file.missing || file.error != "") return null
   return asset(key, file.data)
 }

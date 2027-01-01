@@ -1,0 +1,203 @@
+# Each body becomes an independently runnable main. The compiler supplies
+# the namespace import (none for built-in string members) and checks coverage.
+[math]
+E = ['''// After one period of continuous growth at 100%, $10 becomes about $27.18.
+assert(math.round(10.0 * math.E * 100.0) == 2718.0)''']
+PI = ['''// Area of a circular garden in square meters.
+const radius = 3.0
+assert(math.round(math.PI * radius * radius) == 28.0)''']
+TAU = ['''// Distance traveled in one turn of a wheel.
+const radius = 0.5
+assert(math.TAU * radius == math.PI)''']
+abs = ['''// Check whether a measurement is within 0.1 of its target.
+assert(math.abs(9.95 - 10.0) < 0.1)''']
+absInt = ['''// Count floors traveled, in either direction.
+assert(math.absInt(2 - 7) == 5)''']
+acos = ['''// Recover an angle from its cosine.
+assert(math.round(math.degrees(math.acos(0.5))) == 60.0)''']
+asin = ['''// A 10-meter ramp rises 5 meters.
+const angle = math.asin(5.0 / 10.0)
+assert(math.round(math.degrees(angle)) == 30.0)''']
+atan = ['''// Find the angle of a slope from its rise divided by its run.
+assert(math.round(math.degrees(math.atan(3.0 / 3.0))) == 45.0)''']
+atan2 = ['''// Point from the origin toward a point to the left and above it.
+const x = -2.0
+const y = 2.0
+assert(math.round(math.degrees(math.atan2(y, x))) == 135.0)''', '''// Unlike y / x, this also works when x is zero.
+assert(math.degrees(math.atan2(1.0, 0.0)) == 90.0)''']
+cbrt = ['''// Find the side length of a cube from its volume.
+assert(math.round(math.cbrt(125.0)) == 5.0)
+assert(math.round(math.cbrt(-8.0)) == -2.0)''']
+ceil = ['''// A partial page still needs a page number.
+const items = 41
+assert(math.ceil(float(items) / 20.0) == 3.0)''', '''// Rounding up moves negative numbers toward zero.
+assert(math.ceil(-1.2) == -1.0)''']
+clamp = ['''// Set a volume between 0 and 100.
+assert(math.clamp(-5, 0, 100) == 0)
+assert(math.clamp(65, 0, 100) == 65)
+assert(math.clamp(120, 0, 100) == 100)''', '''// Limit an animation's progress to the interval from 0 to 1.
+const elapsed = 3.5
+assert(math.clamp(elapsed / 3.0, 0.0, 1.0) == 1.0)''']
+cos = ['''// Horizontal distance traveled along a 10-meter path at 60 degrees.
+const distance = 10.0 * math.cos(math.radians(60.0))
+assert(math.round(distance) == 5.0)''']
+degrees = ['''// A half turn is 180 degrees.
+assert(math.degrees(math.PI) == 180.0)''']
+exp = ['''// Grow a population continuously at 5% per year for two years.
+const population = 100.0 * math.exp(0.05 * 2.0)
+assert(math.round(population) == 111.0)''']
+floor = ['''// Count the full boxes you can pack.
+assert(math.floor(23.0 / 5.0) == 4.0)''', '''// The grid cell just left of zero starts at -1.
+assert(math.floor(-0.1) == -1.0)''']
+hypot = ['''// Walk 3 meters east and 4 north. How far away is the start?
+assert(math.hypot(3.0, 4.0) == 5.0)''', '''// Distance between two points, not necessarily at the origin.
+const dx = 7.0 - 2.0
+const dy = 15.0 - 3.0
+assert(math.hypot(dx, dy) == 13.0)''']
+isFinite = ['''// Reject results that cannot be plotted on an ordinary number line.
+assert(math.isFinite(4.5))
+assert(!math.isFinite(math.ln(0.0)))
+assert(!math.isFinite(math.sqrt(-1.0)))''']
+isInfinite = ['''assert(math.isInfinite(math.ln(0.0)))
+assert(!math.isInfinite(0.0))''']
+isNaN = ['''// NaN means “not a number”. Test for it instead of comparing with ==.
+assert(math.isNaN(math.sqrt(-1.0)))
+assert(!math.isNaN(math.sqrt(9.0)))''']
+ln = ['''// How many years to double at 5% continuous growth?
+const years = math.ln(2.0) / 0.05
+assert(math.round(years) == 14.0)''']
+log10 = ['''// 10 raised to the third power is 1000.
+assert(math.round(math.log10(1000.0)) == 3.0)''']
+log2 = ['''// How many times must you double 1 to reach 1024?
+assert(math.log2(1024.0) == 10.0)''']
+pow = ['''// A square with sides of length 5.
+assert(math.pow(5.0, 2.0) == 25.0)''', '''// Two years of interest, compounded once a year.
+const balance = 100.0 * math.pow(1.05, 2.0)
+assert(math.round(balance * 100.0) == 11025.0)''']
+radians = ['''// A quarter turn is 90 degrees, or PI / 2 radians.
+assert(math.radians(90.0) == math.PI / 2.0)''']
+round = ['''// Round a measurement to one decimal place.
+assert(math.round(12.36 * 10.0) / 10.0 == 12.4)''', '''// Halfway values round away from zero.
+assert(math.round(2.5) == 3.0)
+assert(math.round(-2.5) == -3.0)''']
+sign = ['''// Choose a direction without using the distance.
+assert(math.sign(3.0 - 8.0) == -1.0)
+assert(math.sign(8.0 - 8.0) == 0.0)
+assert(math.sign(9.0 - 8.0) == 1.0)''']
+sin = ['''// Height gained along a 10-meter ramp at 30 degrees.
+assert(math.round(10.0 * math.sin(math.radians(30.0))) == 5.0)''']
+sqrt = ['''// Find the side length of a square from its area.
+assert(math.sqrt(81.0) == 9.0)''', '''// A negative input has no real square root.
+assert(math.isNaN(math.sqrt(-4.0)))''']
+tan = ['''// At a 45-degree angle, the rise equals the horizontal distance.
+const rise = 6.0 * math.tan(math.radians(45.0))
+assert(math.round(rise) == 6.0)''']
+trunc = ['''// Drop the fractional part, even for negative numbers.
+assert(math.trunc(2.9) == 2.0)
+assert(math.trunc(-2.9) == -2.0)''']
+wrappingMul64 = ['''// The product is 2 to the power of 64. Only its low 64 bits fit.
+const factor: u64 = 4294967296
+assert(math.wrappingMul64(factor, factor) == 0)''']
+xor64 = ['''// Toggle the second bit. Toggling it again restores the original.
+const flags = math.xor64(5, 2)
+assert(flags == 7 && math.xor64(flags, 2) == 5)''']
+
+[text]
+Scalar = ['''const letter: text.Scalar | null = text.decodeAt([195, 169], 0)
+assert(letter != null && letter.value == 233 && letter.size == 2)''']
+"Scalar.size" = ['''// Skip the two bytes of é to reach the next letter.
+const bytes = text.encode("été")
+const first = text.decodeAt(bytes, 0)
+assert(first != null && first.size == 2)''']
+"Scalar.value" = ['''const letter = text.decodeAt([65], 0)
+assert(letter != null && letter.value == 65)''']
+codePointAt = ['''// Offsets count bytes from zero. The é starts at byte 3.
+assert(text.codePointAt("café", 3) == 233)
+assert(text.codePointAt("café", 4) == null)''']
+decode = ['''assert(text.decode([65, 0, 66]) == "A\0B")
+assert(text.decode([255]) == null)''', '''// A read can end halfway through a character. Combine the chunks first.
+const first: u8[] = [99, 97, 102, 195]
+const second: u8[] = [169]
+assert(text.decode(first) == null)
+assert(text.decode(first.concat(second)) == "café")''']
+decodeAt = ['''// Advance by the number of bytes consumed, not by one.
+const data = text.encode("é!")
+let values: int[] = []
+let offset = 0
+while (offset < data.length) {
+  const point = text.decodeAt(data, offset)
+  if (point == null) break
+  values.push(point.value)
+  offset += point.size
+}
+assert(values == [233, 33])''']
+encode = ['''const bytes = text.encode("é")
+assert(bytes.length == 2 && bytes[0] == 195 && bytes[1] == 169)''', '''// Editing a byte array does not change the original string.
+const original = "A\0B"
+let bytes = text.encode(original)
+bytes[0] = 67
+assert(original == "A\0B" && text.decode(bytes) == "C\0B")''']
+fromCodePoint = ['''assert(text.fromCodePoint(233) == "é")
+assert(text.fromCodePoint(0x1f980) == "🦀")
+assert(text.fromCodePoint(0xd800) == null)''']
+isValidUtf8 = ['''assert(text.isValidUtf8([195, 169]))
+assert(!text.isValidUtf8([195]))
+assert(!text.isValidUtf8([255]))''']
+
+[string]
+length = ['''// UTF-8 stores each code point in one to four bytes. é needs two.
+assert("café".length == 5)
+assert("café".codePointCount() == 4)''']
+byteAt = ['''assert("é".byteAt(0) == 195 && "é".byteAt(1) == 169)''']
+charAt = ['''assert("café".charAt(3) == "é")
+assert("café".charAt(4) == "")''']
+chars = ['''const letters = "été".chars()
+assert(letters == ["é", "t", "é"] && letters[1] == "t")''']
+codePointCount = ['''// A code point is a number assigned to one part of Unicode text.
+// A letter and a separate accent can look like one character.
+assert("é".codePointCount() == 1)
+assert("e\u{301}".codePointCount() == 2)''']
+endsWith = ['assert("photo.jpg".endsWith(".jpg"))']
+includes = ['''assert("hello Gale".includes("Gale"))
+assert(!"hello Gale".includes("gale"))''']
+indexOf = ['''assert("café.png".indexOf(".") == 5)
+assert("README".indexOf(".") == -1)''']
+isEmpty = ['assert("  \n".trim().isEmpty())']
+lastIndexOf = ['''const path = "photos/trip/sea.png"
+const slash = path.lastIndexOf("/")
+assert(path.slice(slash + 1, path.length) == "sea.png")''']
+lines = ['''// Windows, Unix and older Mac line breaks can appear together.
+assert("one\r\ntwo\nthree\r".lines() == ["one", "two", "three"])''', '''let items: string[] = []
+for (const line of "apples\n\n pears \n".lines()) {
+  const item = line.trim()
+  if (!item.isEmpty()) items.push(item)
+}
+assert(items.join(", ") == "apples, pears")''']
+padEnd = ['assert("Order".padEnd(8, ".") == "Order...")', 'assert("é".padEnd(4, "ab") == "éaba")']
+padStart = ['assert(string(42).padStart(6, "0") == "000042")']
+ptr = ['''// Only borrow the pointer while the original string is alive.
+const label = "OK"
+unsafe { assert(load(label.ptr()) == label.byteAt(0)) }''']
+removePrefix = ['assert("https://example.org".removePrefix("https://") == "example.org")']
+removeSuffix = ['''assert("note.txt".removeSuffix(".txt") == "note")
+assert("note.txt".removeSuffix(".pdf") == "note.txt")''']
+repeat = ['assert("-".repeat(5) == "-----")']
+replace = ['''assert("draft/draft.txt".replace("draft", "final") == "final/draft.txt")''']
+replaceAll = ['''assert("2026/03/12".replaceAll("/", "-") == "2026-03-12")''', '''// Matches do not overlap.
+assert("aaaaa".replaceAll("aa", "b") == "bba")''']
+slice = ['''// The end offset is excluded. Search results are byte offsets too.
+const file = "café.png"
+assert(file.slice(0, file.indexOf(".")) == "café")''', '''// Negative offsets count back from the end.
+const name = "café.png"
+assert(name.slice(-3, name.length) == "png")
+// Byte 4 is inside é, so this would cut a code point in half.
+assert("café".slice(0, 4) == "")''']
+split = ['''assert("red,green,blue".split(",") == ["red", "green", "blue"])''', '''// Adjacent separators keep an empty field.
+assert("a::b".split(":") == ["a", "", "b"])''']
+startsWith = ['assert("https://example.org".startsWith("https://"))']
+toLowercaseAscii = ['assert("Café.JPG".toLowercaseAscii() == "café.jpg")']
+toUppercaseAscii = ['assert("Café".toUppercaseAscii() == "CAFé")']
+trim = ['''const input = "  Gale\n"
+assert(input.trim() == "Gale" && input == "  Gale\n")''']
+trimEnd = ['assert("  Gale\r\n".trimEnd() == "  Gale")']
+trimStart = ['assert("  Gale\n".trimStart() == "Gale\n")']

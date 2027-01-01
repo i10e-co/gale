@@ -1,7 +1,0 @@
-// Structural facts resolved at compile time. No runtime type registry.
-export extern "intrinsic" {
-  // Return the compiler name of the concrete type, not a stable serialization identifier.
-  function typeName<T>(): string
-  // List record fields in declaration order without constructing a value.
-  function fieldNames<T>(): string[]
-}

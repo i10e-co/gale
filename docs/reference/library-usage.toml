@@ -1,0 +1,2724 @@
+# Each named scenario is shared by the declarations it demonstrates.
+# check_only is for callable examples that need a host resource or caller input.
+
+[time.elapsed]
+members = ["nanos", "sleepMs"]
+source = '''
+import time from "std/time"
+
+export function main(): void {
+  const start = time.nanos()
+  time.sleepMs(1)
+  const elapsed = time.nanos() - start
+  assert(elapsed >= 0)
+}
+'''
+
+[time.deadline]
+members = ["millis"]
+source = '''
+import time from "std/time"
+
+export function main(): void {
+  // Compare readings from the same monotonic clock.
+  const deadline = time.millis() + 5000
+  const remaining = max(0, deadline - time.millis())
+  assert(remaining <= 5000)
+}
+'''
+
+[time.timestamp]
+members = ["unixMillis"]
+source = '''
+import time from "std/time"
+
+export function main(): void {
+  // Use wall time for a timestamp, not for measuring duration.
+  const createdAt = time.unixMillis()
+  assert(createdAt > 0)
+}
+'''
+
+[pool.insert]
+members = ["Pool", "Handle", "Pool<T>.constructor", "Pool<T>.add", "Pool<T>.index", "Pool<T>.get", "Pool<T>.size"]
+source = '''
+import pool from "std/pool"
+
+export function main(): void {
+  let names = new pool.Pool<string>()
+  const id: pool.Handle<string> = names.add("Ada")
+  names[id] = "Ada Lovelace"
+  assert(names.get(id) == "Ada Lovelace")
+  assert(names.size() == 1)
+}
+'''
+
+[pool.reuse]
+members = ["Handle.index", "Handle.generation", "Pool<T>.add", "Pool<T>.get", "Pool<T>.has", "Pool<T>.remove"]
+source = '''
+import pool from "std/pool"
+
+export function main(): void {
+  let jobs = new pool.Pool<int>()
+  const old = jobs.add(10)
+  assert(jobs.remove(old))
+  const next = jobs.add(20)
+  assert(next.index == old.index && next.generation != old.generation)
+  assert(!jobs.has(old) && jobs.get(old) == null)
+}
+'''
+
+[pool.slots]
+members = ["Pool.count", "Pool.slots", "Pool.free"]
+source = '''
+import pool from "std/pool"
+
+export function main(): void {
+  // Inspect storage without mutating the slot bookkeeping.
+  let jobs = new pool.Pool<int>()
+  const id = jobs.add(10)
+  jobs.remove(id)
+  assert(jobs.count == 0 && jobs.slots.length == 1)
+  assert(jobs.free.length == 1)
+}
+'''
+
+[task.cancel]
+members = ["CancellationToken", "cancellationToken", "cancel", "isCancelled"]
+source = '''
+import task from "std/task"
+
+export function main(): void {
+  const stop = task.cancellationToken()
+  const worker = stop
+  task.cancel(stop)
+  assert(task.isCancelled(worker))
+}
+'''
+
+[task.queue]
+members = ["Channel", "Channel<T>.constructor", "Channel<T>.tryReceive", "Channel<T>.send"]
+source = '''
+import task from "std/task"
+
+export function main(): void {
+  const jobs = new task.Channel<int>()
+  assert(jobs.tryReceive() == null)
+  jobs.send(42)
+  assert(jobs.tryReceive() == 42)
+}
+'''
+
+[task.worker]
+members = ["spawn", "Channel<T>.sender", "Channel<T>.send", "Channel<T>.receive"]
+source = '''
+import task from "std/task"
+
+export function main(): void {
+  const results = new task.Channel<int>()
+  const out = results.sender()
+  task.spawn(() => out.send(6 * 7))
+  assert(results.receive() == 42)
+}
+'''
+
+[task.lock]
+members = ["Mutex", "Mutex<T>.constructor", "Mutex<T>.lock"]
+source = '''
+import task from "std/task"
+
+export function main(): void {
+  const count = new task.Mutex(0)
+  count.lock((inout n) => { n += 1 })
+  assert(count.lock((inout n) => n) == 1)
+}
+'''
+
+[task.workers]
+members = ["withWorkers", "Mutex<T>.lock"]
+source = '''
+import task from "std/task"
+
+export function main(): void {
+  const total = new task.Mutex(0)
+  const started = task.withWorkers(3, i => {
+    total.lock((inout n) => { n += i })
+  }, () => {})
+  assert(started && total.lock((inout n) => n) == 3)
+}
+'''
+
+[task.share]
+members = ["Shared", "Shared<T>.of", "Shared<T>.clone", "Shared<T>.get"]
+source = '''
+import { Shared } from "std/task"
+
+export function main(): void {
+  const config = Shared.of("production")
+  const worker = config.clone()
+  assert(worker.get() == config.get())
+}
+'''
+
+[memory.layout]
+members = ["sizeOf", "alignOf", "zeroed"]
+source = '''
+import memory from "std/memory"
+
+export function main(): void {
+  unsafe {
+    const bytes = memory.zeroed<u8[4]>()
+    assert(memory.sizeOf<u8[4]>() == 4)
+    assert(memory.alignOf<u8>() == 1 && bytes[0] == 0)
+  }
+}
+'''
+
+[memory.bits]
+members = ["bitCast"]
+source = '''
+import memory from "std/memory"
+
+export function main(): void {
+  assert(memory.bitCast<f32, u32>(1.0) == 1065353216)
+}
+'''
+
+[memory.borrow]
+members = ["addressOf", "load", "store", "pointer", "address"]
+source = '''
+import memory from "std/memory"
+
+export function main(): void {
+  let value = 7
+  unsafe {
+    const p = memory.addressOf(&value)
+    const raw = memory.address(p)
+    memory.store(memory.pointer<int>(raw), 9)
+    assert(memory.load(p) == 9)
+  }
+}
+'''
+
+[memory.offset]
+members = ["offset", "load", "store"]
+source = '''
+import memory from "std/memory"
+
+export function main(): void {
+  let values = [10, 20]
+  unsafe {
+    const second = memory.offset(values.ptr(), 1)
+    memory.store(second, 30)
+    assert(memory.load(second) == 30)
+  }
+  assert(values[1] == 30)
+}
+'''
+
+[memory.word]
+members = ["staticWord", "atomicAdd", "atomicCAS", "atomicLoad", "atomicStore"]
+source = '''
+import memory from "std/memory"
+
+export function main(): void {
+  unsafe {
+    const word = memory.staticWord()
+    memory.atomicStore(word, 2)
+    assert(memory.atomicAdd(word, 1) == 2)
+    assert(memory.atomicCAS(word, 3, 9) == 3)
+    assert(memory.atomicLoad(word) == 9)
+  }
+}
+'''
+
+[memory.callback]
+members = ["functionAddress", "invoke"]
+source = '''
+import memory from "std/memory"
+
+function check(value: int): void { assert(value == 42) }
+
+export function main(): void {
+  unsafe { memory.invoke(memory.functionAddress(check), 42) }
+}
+'''
+
+[memory.string]
+members = ["bytesAddress", "loadByte"]
+source = '''
+import memory from "std/memory"
+
+export function main(): void {
+  const text = "ABC"
+  unsafe {
+    const p = memory.bytesAddress(text)
+    assert(memory.loadByte(p + 1) == 66)
+  }
+}
+'''
+
+[memory.byte]
+members = ["storeByte", "loadByte"]
+source = '''
+import memory from "std/memory"
+
+export function main(): void {
+  let bytes: u8[] = [0]
+  unsafe {
+    const p = memory.address(bytes.ptr())
+    memory.storeByte(p, 255)
+    assert(memory.loadByte(p) == 255)
+  }
+}
+'''
+
+[memory.integer]
+members = ["loadInt", "storeInt"]
+source = '''
+import memory from "std/memory"
+
+export function main(): void {
+  let count = 0
+  unsafe {
+    const p = memory.address(memory.addressOf(&count))
+    memory.storeInt(p, 7)
+    assert(memory.loadInt(p) == 7)
+  }
+}
+'''
+
+[io.stdin]
+members = ["readLine", "print"]
+check_only = true
+source = '''
+import io from "std/io"
+
+export function echo(): void {
+  const line = io.readLine()
+  if (line != null) io.print(line)
+}
+'''
+
+[io.diagnostic]
+members = ["IoError", "IoError.message", "eprint", "readFile"]
+check_only = true
+source = '''
+import io from "std/io"
+
+export function load(path: string): string | null {
+  return catch (io.readFile(path)) {
+    e as io.IoError => {
+      io.eprint(e.message)
+      null
+    }
+  }
+}
+'''
+
+[io.optional]
+members = ["FileRead", "FileRead.data", "FileRead.error", "FileRead.missing", "readOptional", "writeAtomic"]
+source = '''
+import io from "std/io"
+
+export function main(): void {
+  assert(io.writeAtomic("notes.txt", "ready") == "")
+  const file = io.readOptional("notes.txt")
+  assert(file.error == "" && !file.missing)
+  assert(file.data == "ready")
+}
+'''
+
+[io.missing]
+members = ["readOptional"]
+source = '''
+import io from "std/io"
+
+export function main(): void {
+  const config = io.readOptional("optional.conf")
+  if (config.error != "") panic(config.error)
+  const mode = config.missing ? "auto" : config.data
+}
+'''
+
+[io.binary]
+members = ["ByteRead", "ByteRead.data", "ByteRead.error", "ByteRead.missing", "readBytes", "writeBytesAtomic"]
+source = '''
+import io from "std/io"
+
+export function main(): void {
+  const data: u8[] = [0, 255, 1]
+  assert(io.writeBytesAtomic("sample.bin", data) == "")
+  const file = io.readBytes("sample.bin")
+  assert(!file.missing && file.error == "" && file.data == data)
+}
+'''
+
+[io.directory]
+members = ["DirectoryRead", "DirectoryRead.names", "DirectoryRead.error", "DirectoryRead.missing", "mkdirs", "readDir", "join"]
+source = '''
+import io from "std/io"
+
+export function main(): void {
+  assert(io.mkdirs("reports") == "")
+  const path = io.join("reports", "today.txt")
+  assert(io.writeAtomic(path, "done") == "")
+  const dir = io.readDir("reports")
+  assert(dir.error == "" && !dir.missing)
+  assert(dir.names.includes("today.txt"))
+}
+'''
+
+[io.paths]
+members = ["join", "basename", "parent"]
+source = '''
+import io from "std/io"
+
+export function main(): void {
+  const file = io.join("/tmp/", "index.json")
+  assert(io.basename(file) == "index.json")
+  assert(io.parent(file) == "/tmp")
+  assert(io.join("/tmp", "/etc") == "/etc")
+}
+'''
+
+[io.change]
+members = ["chdir", "cwd"]
+source = '''
+import io from "std/io"
+
+export function main(): void {
+  // Changing the working directory affects every thread.
+  const before = io.cwd()
+  assert(io.mkdirs("work") == "")
+  assert(io.chdir("work") == "")
+  assert(io.cwd() != before)
+  assert(io.chdir(before) == "")
+}
+'''
+
+[io.stat]
+members = ["linkMode", "modified", "removeFile"]
+source = '''
+import io from "std/io"
+
+export function main(): void {
+  assert(io.writeAtomic("report.txt", "ok") == "")
+  assert(io.linkMode("report.txt") != null)
+  assert(io.modified("report.txt") != "")
+  assert(io.removeFile("report.txt") == "")
+}
+'''
+
+[io.lock]
+members = ["lockFile"]
+source = '''
+import io from "std/io"
+
+export function main(): void {
+  // Keep the lock file separate from the file being replaced.
+  const problem = io.lockFile("index.lock")
+  if (problem != "") panic(problem)
+  assert(io.writeAtomic("index.txt", "v1") == "")
+}
+'''
+
+[io.uuid]
+members = ["randomUUID"]
+source = '''
+import io from "std/io"
+
+export function main(): void {
+  const id = io.randomUUID()
+  if (id == "") panic("no host randomness")
+  const path = io.join("jobs", id)
+}
+'''
+
+[json.lookup]
+members = ["Document", "parse", "Document.get", "Document.raw", "Document.string", "Document.integer", "Document.number", "Document.boolean"]
+source = '''
+import json from "std/json"
+
+export function main(): void throws json.JsonError {
+  const doc = try json.parse(`{"name":"tea","count":2,"price":1.5,"iced":false}`)
+  assert(doc.string("/name") == "tea")
+  assert(doc.integer("/count") == 2)
+  assert(doc.number("/price") == 1.5)
+  assert(doc.boolean("/iced") == false)
+  assert(doc.get("/size") == null)
+}
+'''
+
+[json.pointer]
+members = ["Document.get", "Document.raw", "Document.string", "parse"]
+source = '''
+import json from "std/json"
+
+export function main(): void throws json.JsonError {
+  const doc = try json.parse(`{"a/b":["tea",null]}`)
+  assert(doc.string("/a~1b/0") == "tea")
+  assert(doc.raw("/a~1b/1") == "null")
+  assert(doc.get("/a~1b/2") == null)
+}
+'''
+
+[json.strict]
+members = ["Document.integer", "Document.number", "Document.boolean"]
+source = '''
+import json from "std/json"
+
+export function main(): void throws json.JsonError {
+  const doc = try json.parse(`["42", 2.5, "true"]`)
+  assert(doc.integer("/0") == null && doc.number("/0") == null)
+  assert(doc.integer("/1") == null && doc.boolean("/2") == null)
+}
+'''
+
+[json.tree]
+members = ["Document.kind", "Document.text", "Document.members", "codecKind"]
+source = '''
+import json from "std/json"
+
+export function main(): void throws json.JsonError {
+  const doc = try json.parse(`["tea"]`)
+  assert(json.codecKind(doc) == "array" && doc.members.length == 1)
+  const first = doc.get("/0")
+  assert(first != null && first.kind == 1 && first.text == "tea")
+}
+'''
+
+[json.invalid]
+members = ["JsonError", "JsonError.message", "JsonError.offset", "parse"]
+source = '''
+import json from "std/json"
+
+export function main(): void {
+  const value: json.Document | null = catch (json.parse("[")) {
+    e => {
+      assert(e.offset == 1 && e.message != "")
+      null
+    }
+  }
+  assert(value == null)
+}
+'''
+
+[json.encode]
+members = ["quote", "stringify", "getString", "getRaw"]
+source = '''
+import json from "std/json"
+
+export function main(): void {
+  const text = json.stringify(["hot tea", "coffee"])
+  assert(json.getString(text, "/0") == "hot tea")
+  assert(json.getRaw(text, "/1") == json.quote("coffee"))
+}
+'''
+
+[json.typed]
+members = ["stringify", "decode", "schema"]
+source = '''
+import json from "std/json"
+
+type Order = { count: int }
+
+export function main(): void throws json.JsonError {
+  const order = try json.decode<Order>(`{"count":2}`)
+  assert(order.count == 2)
+  assert(json.stringify(order) == `{"count":2}`)
+  assert(json.schema<Order>().includes("count"))
+}
+'''
+
+[json.binding]
+members = ["Codec", "Codec.encode", "Codec.decode", "Codec.schema", "Decoded", "Decoded.value", "Decoded.error", "codec"]
+source = '''
+import json from "std/json"
+
+export function main(): void {
+  const binding = json.codec<int>()
+  const decoded = binding.decode(binding.encode(42))
+  assert(decoded.error == "" && decoded.value == 42)
+  assert(binding.schema != "")
+}
+'''
+
+[json.valid]
+members = ["decodedValue"]
+source = '''
+import json from "std/json"
+
+export function main(): void {
+  const result = json.decodedValue(42)
+  assert(result.error == "" && result.value == 42)
+}
+'''
+
+[json.issues]
+members = ["validate", "Validation", "Validation.issues", "Validation.value", "Issue", "Issue.code", "Issue.message", "Issue.path"]
+source = '''
+import json from "std/json"
+
+export function main(): void {
+  const result = json.validate(json.codec<int[]>(), `[1,false]`)
+  assert(result.value == null)
+  const issue = result.issues[0]
+  assert(issue.path == [1] && issue.code != "" && issue.message != "")
+}
+'''
+
+[json.range]
+members = ["integerRange", "exportSchema", "Schema", "Schema.binding", "Schema.portable"]
+source = '''
+import json from "std/json"
+
+export function main(): void throws json.Issue {
+  const percent = try json.integerRange(0, 100)
+  assert(percent.portable)
+  assert(json.validate(percent.binding, "101").issues.length > 0)
+  assert((try json.exportSchema(percent)).includes("maximum"))
+}
+'''
+
+[json.schema]
+members = ["describe", "exportSchema"]
+source = '''
+import json from "std/json"
+
+export function main(): void throws json.Issue {
+  const shape = json.describe<string[]>()
+  assert((try json.exportSchema(shape)).includes("array"))
+}
+'''
+
+[json.refine]
+members = ["refine", "runtimeSchema"]
+source = '''
+import json from "std/json"
+
+export function main(): void {
+  const positive = json.refine(json.codec<int>(), n => n > 0 ? "" : "must be positive")
+  assert(positive.decode("0").error != "")
+  assert(!json.runtimeSchema(positive).portable)
+}
+'''
+
+[json.object]
+members = ["codecField", "codecObject", "codecString"]
+source = '''
+import json from "std/json"
+
+export function main(): void throws json.JsonError {
+  const doc = try json.parse(`{"name":"Ada"}`)
+  try json.codecObject(doc, 1, "root")
+  const name = try json.codecField(doc, "name", "root")
+  assert((try json.codecString(name, "root.name")) == "Ada")
+}
+'''
+
+[json.array]
+members = ["codecArray", "codecItem", "codecInt", "codecBool", "codecFloat", "codecNull"]
+source = '''
+import json from "std/json"
+
+export function main(): void throws json.JsonError {
+  const doc = try json.parse(`[1,true,2.5,null]`)
+  assert((try json.codecArray(doc, "items")) == 4)
+  assert((try json.codecInt(json.codecItem(doc, 0), "id")) == 1)
+  assert(try json.codecBool(json.codecItem(doc, 1), "active"))
+  assert((try json.codecFloat(json.codecItem(doc, 2), "price")) == 2.5)
+  assert(json.codecNull(json.codecItem(doc, 3)))
+}
+'''
+
+[process.args]
+members = ["args", "env", "executablePath"]
+source = '''
+import process from "std/process"
+
+export function main(): void {
+  const names = process.args()
+  const user = names.first() ?? (process.env("USER") ?? "guest")
+  assert(process.executablePath() != "")
+}
+'''
+
+[process.status]
+members = ["exit"]
+check_only = true
+source = '''
+import process from "std/process"
+
+export function finish(success: bool): never {
+  process.exit(success ? 0 : 1)
+}
+'''
+
+[process.options]
+members = ["ChildOptions", "ChildOptions.executable", "ChildOptions.args", "ChildOptions.clean", "ChildOptions.cwd", "ChildOptions.env", "childOptions"]
+source = '''
+import process from "std/process"
+
+export function main(): void {
+  let opts = process.childOptions("/bin/echo", ["ready"])
+  opts.cwd = "/"
+  opts.clean = true
+  opts.env = ["LANG=C"]
+  assert(opts.executable == "/bin/echo" && opts.args == ["ready"])
+}
+'''
+
+[process.command]
+members = ["CommandResult", "CommandResult.code", "CommandResult.output", "CommandResult.omitted", "CommandResult.timedOut", "CommandResult.interrupted", "run"]
+source = '''
+import process from "std/process"
+import { decode } from "std/text"
+
+export function main(): void throws process.CommandError {
+  const result = try process.run(["/bin/echo", "hello"], 5, "")
+  assert(result.code == 0 && !result.interrupted && !result.timedOut)
+  assert(result.omitted == 0 && decode(result.output) == "hello\n")
+}
+'''
+
+[process.failure]
+members = ["CommandError", "CommandError.message", "run"]
+check_only = true
+source = '''
+import process from "std/process"
+
+export function execute(argv: string[]): string {
+  const result = catch (process.run(argv, 5, "")) {
+    e => { return e.message }
+  }
+  return result.code == 0 ? "" : "command failed"
+}
+'''
+
+[process.stream]
+members = ["runStreaming"]
+check_only = true
+source = '''
+import process from "std/process"
+import { CancellationToken } from "std/task"
+import { print } from "std/io"
+
+export function watch(argv: string[], stop: CancellationToken): process.CommandResult throws process.CommandError {
+  return try process.runStreaming(argv, 10, "", stop, chunk => {
+    // Chunks need not end at a UTF-8 character boundary.
+    print(chunk.length)
+  })
+}
+'''
+
+[process.cancel]
+members = ["runCancellable"]
+check_only = true
+source = '''
+import process from "std/process"
+import { CancellationToken } from "std/task"
+
+export function capture(argv: string[], stop: CancellationToken): process.CommandResult throws process.CommandError {
+  return try process.runCancellable(argv, 5, "", stop)
+}
+'''
+
+[process.pipe]
+members = ["Child", "ChildError", "ChildExit", "spawnChild", "Child.close", "Child.closeInput", "Child.wait", "Child.read", "Child.writeAll"]
+source = '''
+import process from "std/process"
+
+export function main(): void throws process.ChildError {
+  const child = try process.spawnChild(process.childOptions("/bin/cat", []))
+  try child.writeAll("ok")
+  try child.closeInput()
+  let bytes: u8[] = []
+  while (true) {
+    const part = try child.read(256)
+    if (part == null) break
+    bytes = bytes.concat(part)
+  }
+  assert((try child.wait()).code == 0 && bytes.length == 2)
+  child.close()
+}
+'''
+
+[process.poll]
+members = ["Child.pid", "Child.poll", "Child.handle"]
+check_only = true
+source = '''
+import process from "std/process"
+
+export function running(child: process.Child): bool throws process.ChildError {
+  // The wrapper and its underlying handle share the same process.
+  assert(child.pid() == child.handle.pid())
+  return (try child.poll()) == null
+}
+'''
+
+[process.signal]
+members = ["Child.signal"]
+check_only = true
+source = '''
+import process from "std/process"
+
+export function work(child: process.Child): void throws process.ChildError {
+  // Request termination of this child alone.
+  try child.signal(15)
+}
+'''
+
+[process.signalGroup]
+members = ["Child.signalGroup"]
+check_only = true
+source = '''
+import process from "std/process"
+
+export function work(child: process.Child): void throws process.ChildError {
+  // Include descendants in the same process group.
+  try child.signalGroup(15)
+}
+'''
+
+[process.writeAllBytes]
+members = ["Child.writeAllBytes"]
+check_only = true
+source = '''
+import process from "std/process"
+
+export function work(child: process.Child): void throws process.ChildError {
+  try child.writeAllBytes([0, 255])
+  try child.closeInput()
+}
+'''
+
+[process.writeAllBytesCancellable]
+members = ["Child.writeAllBytesCancellable"]
+check_only = true
+source = '''
+import process from "std/process"
+import { CancellationToken } from "std/task"
+
+export function work(child: process.Child, stop: CancellationToken): void throws process.ChildError {
+  try child.writeAllBytesCancellable([0, 255], 2000, stop)
+}
+'''
+
+[process.writeAllCancellable]
+members = ["Child.writeAllCancellable"]
+check_only = true
+source = '''
+import process from "std/process"
+import { CancellationToken } from "std/task"
+
+export function work(child: process.Child, stop: CancellationToken): void throws process.ChildError {
+  try child.writeAllCancellable("ready\n", 2000, stop)
+}
+'''
+
+[process.readCancellable]
+members = ["Child.readCancellable"]
+check_only = true
+source = '''
+import process from "std/process"
+import { CancellationToken } from "std/task"
+
+export function work(child: process.Child, stop: CancellationToken): u8[] | null throws process.ChildError {
+  return try child.readCancellable(4096, 2000, stop)
+}
+'''
+
+[process.waitCancellable]
+members = ["Child.waitCancellable"]
+check_only = true
+source = '''
+import process from "std/process"
+import { CancellationToken } from "std/task"
+
+export function work(child: process.Child, stop: CancellationToken): process.ChildExit throws process.ChildError {
+  return try child.waitCancellable(2000, stop)
+}
+'''
+
+[terminal.width]
+members = ["displayWidth", "plain", "escape"]
+source = '''
+import terminal from "std/terminal"
+
+export function main(): void {
+  const esc = terminal.escape()
+  const text = terminal.plain(esc + "[31mReady" + esc + "[0m")
+  assert(!text.includes(esc))
+  assert(terminal.displayWidth("café") == 4)
+}
+'''
+
+[terminal.dimensions]
+members = ["columns", "rows", "isInteractive"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+
+export function canDraw(): bool {
+  return terminal.isInteractive() && terminal.columns() >= 80 && terminal.rows() >= 24
+}
+'''
+
+[terminal.session]
+members = ["beginSession", "endSession", "rawMode", "readByte"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+
+export function readKey(): int {
+  const reset = terminal.escape() + "[0m"
+  if (!terminal.beginSession(reset)) return -1
+  const key = terminal.rawMode(true) ? terminal.readByte(500) : -1
+  terminal.endSession()
+  return key
+}
+'''
+
+[terminal.discard]
+members = ["discardPendingInput"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+
+export function resetPrompt(): bool {
+  return terminal.isInteractive() && terminal.discardPendingInput()
+}
+'''
+
+[terminal.text]
+members = ["writeText", "writeDiagnostic"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+
+export function report(message: string, failed: bool): void {
+  if (failed) terminal.writeDiagnostic(message + "\n")
+  else terminal.writeText(message + "\n")
+}
+'''
+
+[terminal.control]
+members = ["writeRaw", "writeRawBytes", "escape"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+
+export function resetStyle(): void {
+  // Only send trusted control sequences to the terminal.
+  terminal.writeRaw(terminal.escape() + "[0m")
+  terminal.writeRawBytes([13, 10])
+}
+'''
+
+[terminal.options]
+members = ["ptyOptions", "PtyOptions", "PtyOptions.args", "PtyOptions.executable", "PtyOptions.cwd", "PtyOptions.clean", "PtyOptions.env", "PtyOptions.rows", "PtyOptions.cols", "PtyOptions.term"]
+source = '''
+import terminal from "std/terminal"
+
+export function main(): void {
+  let opts = terminal.ptyOptions("/bin/echo", ["ready"])
+  opts.term = "xterm"
+  opts.cols = 80
+  opts.rows = 24
+  opts.cwd = "/"
+  opts.clean = true
+  opts.env = ["LANG=C"]
+  assert(opts.executable == "/bin/echo" && opts.args.length == 1)
+}
+'''
+
+[terminal.launch]
+members = ["spawnPty", "Pty", "Pty.wait", "Pty.read", "Pty.close", "PtyExit", "PtyExit.code", "PtyExit.signal"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+
+export function echo(): bool throws terminal.PtyError {
+  const p = try terminal.spawnPty(terminal.ptyOptions("/bin/echo", ["hi"]))
+  while ((try p.read(256)) != null) {}
+  const status = try p.wait()
+  p.close()
+  return status.signal == null && status.code == 0
+}
+'''
+
+[terminal.pipes]
+members = ["spawnDuplex", "finishInput"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+
+export function pipes(): terminal.PtyExit throws terminal.PtyError {
+  // For normal pipe use, prefer spawnChild from std/process.
+  const p = try terminal.spawnDuplex("/bin/cat", [], "", [], false)
+  try terminal.finishInput(p)
+  const status = try p.wait()
+  p.close()
+  return status
+}
+'''
+
+[terminal.error]
+members = ["PtyError", "PtyError.kind", "PtyError.message", "PtyError.operation", "PtyError.errno", "PtyError.written"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+
+export function describe(e: terminal.PtyError): string {
+  return `${e.operation}: ${e.kind} (${e.errno}), ${e.written} bytes: ${e.message}`
+}
+'''
+
+[terminal.resize]
+members = ["PtySize", "PtySize.cols", "PtySize.rows", "Pty.size", "Pty.resize"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+
+export function fit(p: terminal.Pty): void throws terminal.PtyError {
+  const current = try p.size()
+  if (current.cols != 100 || current.rows != 32) try p.resize(100, 32)
+}
+'''
+
+[terminal.poll]
+members = ["Pty.pid", "Pty.poll"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+
+export function activePid(p: terminal.Pty): int | null throws terminal.PtyError {
+  if ((try p.poll()) != null) return null
+  return p.pid()
+}
+'''
+
+[terminal.closeGracefully]
+members = ["Pty.closeGracefully"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+
+export function session(p: terminal.Pty): terminal.PtyExit throws terminal.PtyError {
+  return try p.closeGracefully(1000)
+}
+'''
+
+[terminal.interrupt]
+members = ["Pty.interrupt"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+
+export function session(p: terminal.Pty): void throws terminal.PtyError {
+  // Send the terminal interrupt character.
+  try p.interrupt()
+}
+'''
+
+[terminal.signal]
+members = ["Pty.signal"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+
+export function session(p: terminal.Pty): void throws terminal.PtyError {
+  // Signal just the child.
+  try p.signal(15)
+}
+'''
+
+[terminal.signalGroup]
+members = ["Pty.signalGroup"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+
+export function session(p: terminal.Pty): void throws terminal.PtyError {
+  // Request shutdown of the whole child group.
+  try p.signalGroup(15)
+}
+'''
+
+[terminal.signalForeground]
+members = ["Pty.signalForeground"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+
+export function session(p: terminal.Pty): void throws terminal.PtyError {
+  // Interrupt the foreground job.
+  try p.signalForeground(2)
+}
+'''
+
+[terminal.write]
+members = ["Pty.write"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+
+export function session(p: terminal.Pty): int throws terminal.PtyError {
+  return try p.write("hello")
+}
+'''
+
+[terminal.writeBytes]
+members = ["Pty.writeBytes"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+
+export function session(p: terminal.Pty): int throws terminal.PtyError {
+  return try p.writeBytes([0, 255])
+}
+'''
+
+[terminal.writeAll]
+members = ["Pty.writeAll"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+
+export function session(p: terminal.Pty): void throws terminal.PtyError {
+  try p.writeAll("hello\r")
+}
+'''
+
+[terminal.writeAllBytes]
+members = ["Pty.writeAllBytes"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+
+export function session(p: terminal.Pty): void throws terminal.PtyError {
+  try p.writeAllBytes([13, 10])
+}
+'''
+
+[terminal.writeAllBytesCancellable]
+members = ["Pty.writeAllBytesCancellable"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+import { CancellationToken } from "std/task"
+
+export function session(p: terminal.Pty, stop: CancellationToken): void throws terminal.PtyError {
+  try p.writeAllBytesCancellable([0, 255], 1000, stop)
+}
+'''
+
+[terminal.writeAllCancellable]
+members = ["Pty.writeAllCancellable"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+import { CancellationToken } from "std/task"
+
+export function session(p: terminal.Pty, stop: CancellationToken): void throws terminal.PtyError {
+  try p.writeAllCancellable("hello\r", 1000, stop)
+}
+'''
+
+[terminal.writeCancellable]
+members = ["Pty.writeCancellable"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+import { CancellationToken } from "std/task"
+
+export function session(p: terminal.Pty, stop: CancellationToken): int throws terminal.PtyError {
+  return try p.writeCancellable("hello", 1000, stop)
+}
+'''
+
+[terminal.writeBytesCancellable]
+members = ["Pty.writeBytesCancellable"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+import { CancellationToken } from "std/task"
+
+export function session(p: terminal.Pty, stop: CancellationToken): int throws terminal.PtyError {
+  return try p.writeBytesCancellable([0, 255], 1000, stop)
+}
+'''
+
+[terminal.waitCancellable]
+members = ["Pty.waitCancellable"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+import { CancellationToken } from "std/task"
+
+export function session(p: terminal.Pty, stop: CancellationToken): terminal.PtyExit throws terminal.PtyError {
+  return try p.waitCancellable(2000, stop)
+}
+'''
+
+[terminal.readCancellable]
+members = ["Pty.readCancellable"]
+check_only = true
+source = '''
+import terminal from "std/terminal"
+import { CancellationToken } from "std/task"
+
+export function session(p: terminal.Pty, stop: CancellationToken): u8[] | null throws terminal.PtyError {
+  return try p.readCancellable(1024, 1000, stop)
+}
+'''
+
+[net.loopback]
+members = ["listen", "localAddress", "connect", "accept", "localEndpoint", "TcpListener", "TcpStream", "finish", "read", "writeAll"]
+source = '''
+import net from "std/net"
+
+export function main(): void throws net.NetError {
+  const listener = try net.listen("127.0.0.1:0")
+  const client = try net.connect(try net.localAddress(listener), 2000)
+  const peer = try net.accept(listener, 2000)
+  assert((try net.localEndpoint(peer)) == (try net.localAddress(listener)))
+  try net.writeAll(client, "A")
+  try net.finish(client)
+  assert((try net.read(peer, 1)) != null)
+  assert((try net.read(peer, 1)) == null)
+}
+'''
+
+[net.accept]
+members = ["acceptWithTimeout"]
+check_only = true
+source = '''
+import net from "std/net"
+
+export function next(listener: net.TcpListener): net.TcpStream throws net.NetError {
+  // Poll for new clients briefly; allow longer for client I/O.
+  return try net.acceptWithTimeout(listener, 100, 5000)
+}
+'''
+
+[net.echo]
+members = ["readTimeout", "writeBytesTimeout", "NetError", "NetError.operation", "NetError.timedOut", "NetError.message"]
+check_only = true
+source = '''
+import net from "std/net"
+
+export function echoOnce(peer: net.TcpStream): string {
+  const chunk = catch (net.readTimeout(peer, 4096, 1000)) {
+    e => { return e.timedOut ? "timeout" : e.operation + ": " + e.message }
+  }
+  if (chunk != null) {
+    catch (net.writeBytesTimeout(peer, chunk, 1000)) { e => { return e.message } }
+  }
+  return ""
+}
+'''
+
+[net.binary]
+members = ["read", "writeBytes"]
+check_only = true
+source = '''
+import net from "std/net"
+
+export function echo(peer: net.TcpStream): void throws net.NetError {
+  while (true) {
+    const chunk = try net.read(peer, 4096)
+    if (chunk == null) break
+    try net.writeBytes(peer, chunk)
+  }
+  try net.finish(peer)
+}
+'''
+
+[net.cancel]
+members = ["readCancellable", "writeBytesCancellable"]
+check_only = true
+source = '''
+import net from "std/net"
+import { CancellationToken } from "std/task"
+
+export function echoOnce(peer: net.TcpStream, stop: CancellationToken): void throws net.NetError {
+  const chunk = try net.readCancellable(peer, 4096, 5000, stop)
+  if (chunk != null) try net.writeBytesCancellable(peer, chunk, 5000, stop)
+}
+'''
+
+[net.message]
+members = ["writeAllTimeout", "disconnected"]
+check_only = true
+source = '''
+import net from "std/net"
+
+export function notify(peer: net.TcpStream): void throws net.NetError {
+  // A false result is not a guarantee that the write will succeed.
+  if (!net.disconnected(peer)) try net.writeAllTimeout(peer, "ok\n", 500)
+}
+'''
+
+[net.notify]
+members = ["writeAllCancellable"]
+check_only = true
+source = '''
+import net from "std/net"
+import { CancellationToken } from "std/task"
+
+export function notify(peer: net.TcpStream, stop: CancellationToken): void throws net.NetError {
+  try net.writeAllCancellable(peer, "ok\n", 500, stop)
+}
+'''
+
+[log.level]
+members = ["debug", "info", "warn", "error", "logger", "Logger", "Logger.minimum"]
+source = '''
+import log from "std/log"
+
+export function main(): void {
+  let output = log.logger()
+  assert(output.minimum == log.info)
+  output.minimum = log.warn
+  assert(log.debug < output.minimum && log.error >= output.minimum)
+}
+'''
+
+[log.event]
+members = ["Field", "Field.key", "Field.value", "Logger.request", "child", "emit", "info", "MemoryLogger", "MemoryLogger.log", "MemoryLogger.snapshot", "memoryLogger", "Records", "Records.events", "Records.dropped", "readable"]
+source = '''
+import log from "std/log"
+
+export function main(): void {
+  const buffer = log.memoryLogger(1)
+  const output = log.child(buffer.log, "job-7")
+  const count: log.Field = { key: "count", value: 2 }
+  assert(log.emit(output, log.info, "items.read", () => [count], null))
+  const records = buffer.snapshot()
+  assert(records.dropped == 0 && output.request == "job-7")
+  assert(log.readable(records.events[0]).includes("items.read"))
+}
+'''
+
+[log.failure]
+members = ["emit", "error", "diagnostic", "wrap", "Diagnostic", "Diagnostic.causes", "Diagnostic.code", "Diagnostic.line", "Diagnostic.message", "Diagnostic.source", "Diagnostic.stackId"]
+source = '''
+import log from "std/log"
+
+export function main(): void {
+  const cause = log.diagnostic("io.read", "orders.gl", 12)
+  const failure = log.wrap(cause, "orders.load")
+  const buffer = log.memoryLogger(1)
+  assert(failure.code == "orders.load" && failure.causes[0] == "io.read")
+  assert(log.emit(buffer.log, log.error, failure.code, () => [], failure))
+}
+'''
+
+[log.describe]
+members = ["Diagnostic.message", "Diagnostic.line", "Diagnostic.source", "Diagnostic.stackId"]
+check_only = true
+source = '''
+import log from "std/log"
+
+export function describe(d: log.Diagnostic): string {
+  return `${d.source}:${d.line} ${d.message} [${d.stackId}]`
+}
+'''
+
+[log.sink]
+members = ["Logger.sink", "terminalLogger"]
+check_only = true
+source = '''
+import log from "std/log"
+import { eprint } from "std/io"
+
+export function quiet(): log.Logger {
+  let output = log.terminalLogger()
+  output.minimum = log.warn
+  output.sink = record => { eprint(log.readable(record)); return true }
+  return output
+}
+'''
+
+[log.timing]
+members = ["memoryRoot", "memoryLogger", "childSpan", "finish", "measure", "Span", "Span.context", "Span.parent"]
+source = '''
+import log from "std/log"
+
+export function main(): void {
+  const buffer = log.memoryLogger(3)
+  const root = log.memoryRoot("api", "request", buffer)
+  const work = log.childSpan(root, "lookup")
+  assert(work.parent == root.context.span)
+  assert(log.measure(work, "counter", "items", 1))
+  assert(log.finish(work, null) && log.finish(root, null))
+  assert(buffer.snapshot().events.length == 3)
+}
+'''
+
+[log.context]
+members = ["begin", "finish", "capturing", "TraceContext", "TraceContext.sampled", "TraceContext.span", "TraceContext.trace", "Logger.span", "Logger.trace", "spanLogger"]
+source = '''
+import log from "std/log"
+
+export function main(): void {
+  const root = log.begin("shop", "checkout", null)
+  const output = log.spanLogger(root)
+  assert(output.trace == root.context.trace && output.span == root.context.span)
+  assert(root.context.sampled == log.capturing())
+  log.finish(root, null)
+}
+'''
+
+[log.propagate]
+members = ["parseParent", "traceparent", "tracestate", "extract", "inject", "Propagation", "Propagation.parent", "Propagation.state"]
+source = '''
+import log from "std/log"
+
+export function main(): void {
+  const value = "00-11111111111111111111111111111111-2222222222222222-01"
+  const parent = log.parseParent(value)
+  if (parent == null) panic("invalid trace")
+  const headers = log.inject([], parent, log.tracestate("app=one"), true)
+  assert(log.extract(headers, false) == null)
+  const ctx = log.extract(headers, true)
+  assert(ctx != null && ctx.state == "app=one" && log.traceparent(ctx.parent) == value)
+}
+'''
+
+[log.resume]
+members = ["resume", "Span.link", "Span.role"]
+source = '''
+import log from "std/log"
+
+export function main(): void {
+  const value = "00-11111111111111111111111111111111-2222222222222222-01"
+  const work = log.resume("worker", "deliver", value)
+  assert(work.role == "consumer" && work.link == value)
+  log.finish(work, null)
+}
+'''
+
+[log.observe]
+members = ["observe"]
+source = '''
+import log from "std/log"
+
+export function main(): void {
+  const root = log.memoryRoot("api", "request", log.memoryLogger(2))
+  const result = log.observe(root, "count", () => 42, n => null, ok => assert(ok))
+  assert(result == 42)
+  log.finish(root, null)
+}
+'''
+
+[log.spawn]
+members = ["spawnSpan"]
+source = '''
+import log from "std/log"
+import { Channel } from "std/task"
+
+export function main(): void {
+  const root = log.memoryRoot("api", "request", log.memoryLogger(2))
+  const done = new Channel<bool>()
+  log.spawnSpan(root, "fetch", span => null, ok => done.send(ok))
+  assert(done.receive())
+  log.finish(root, null)
+}
+'''
+
+[log.stop]
+members = ["stopReason"]
+source = '''
+import log from "std/log"
+
+export function main(): void {
+  assert(log.stopReason(false, false, 0) == null)
+  const reason = log.stopReason(true, false, 0)
+  assert(reason != null && reason.code == "work.cancelled")
+}
+'''
+
+[http.route]
+members = ["matchPath", "pathParam", "param"]
+source = '''
+import http from "std/http"
+
+export function main(): void {
+  const route = "/items/:id"
+  assert(http.matchPath(route, "/items/42"))
+  assert(http.pathParam(route, "/items/42", "id") == "42")
+  assert(http.param("size=small&page=2", "page") == "2")
+}
+'''
+
+[http.types]
+members = ["mimeType", "asset", "Asset", "Asset.body", "Asset.path", "Asset.mime", "Asset.etag"]
+source = '''
+import http from "std/http"
+
+export function main(): void {
+  const item = http.asset("/data.json", [123, 125])
+  assert(item.path == "/data.json" && item.body.length == 2)
+  assert(item.mime == http.mimeType(item.path) && item.etag != "")
+}
+'''
+
+[http.embedded]
+members = ["addEmbedded", "findAsset"]
+source = '''
+import http from "std/http"
+
+export function main(): void {
+  let files = new Map<string, http.Asset>()
+  // Generated hex for /a.txt and its one-byte contents.
+  http.addEmbedded(&files, "2f612e747874", "41")
+  assert(http.findAsset(files, "/a.txt") != null)
+}
+'''
+
+[http.static]
+members = ["serveAssets", "serveDirectory"]
+check_only = true
+source = '''
+import http from "std/http"
+
+export function files(req: http.Request, assets: Map<string, http.Asset>): http.Response {
+  if (req.path.startsWith("/static/")) return http.serveAssets(req, assets, false)
+  return http.serveDirectory(req, "public", true)
+}
+'''
+
+[http.headers]
+members = ["header", "Request", "Request.headers", "Request.path", "Request.method", "Request.query"]
+check_only = true
+source = '''
+import http from "std/http"
+
+export function greet(req: http.Request): http.Response {
+  if (req.method != "GET" || req.path != "/hello") return http.response(404, "text/plain", "")
+  const name = http.param(req.query, "name")
+  const lang = req.headers.isEmpty() ? "" : http.header(req, "Accept-Language")
+  return http.response(200, "text/plain", lang == "fr" ? "Bonjour " + name : "Hello " + name)
+}
+'''
+
+[http.body]
+members = ["Request.body", "Request.token", "Request.disconnected", "responseBytes"]
+check_only = true
+source = '''
+import http from "std/http"
+import { isCancelled } from "std/task"
+
+export function echo(req: http.Request): http.Response {
+  if (req.disconnected() || isCancelled(req.token)) return http.response(408, "text/plain", "")
+  return http.responseBytes(200, "application/octet-stream", req.body)
+}
+'''
+
+[http.response]
+members = ["Response", "Response.status", "Response.mime", "Response.headers", "Response.body", "response", "responseBytes"]
+source = '''
+import http from "std/http"
+
+export function main(): void {
+  let reply = http.response(200, "text/plain", "OK")
+  reply.headers.push("Cache-Control: no-store")
+  assert(reply.status == 200 && reply.mime == "text/plain")
+  const binary = http.responseBytes(200, "application/octet-stream", [0, 255])
+  assert(binary.body.length == 2)
+}
+'''
+
+[http.events]
+members = ["Response.streaming", "Response.run", "Sink", "Sink.send", "event", "heartbeat", "sse"]
+source = '''
+import http from "std/http"
+
+export function main(): void {
+  const reply = http.sse(sink => {
+    if (http.heartbeat(sink)) http.event(sink, "1", "ready")
+  })
+  assert(reply.streaming)
+  const capture: http.Sink = { send: chunk => chunk.endsWith("\n\n") }
+  reply.run(capture)
+}
+'''
+
+[http.options]
+members = ["serverOptions", "ServerOptions", "ServerOptions.workers", "ServerOptions.bodyLimit", "ServerOptions.timeoutMs", "ServerOptions.handlerTimeoutMs"]
+source = '''
+import http from "std/http"
+
+export function main(): void {
+  let options = http.serverOptions()
+  options.workers = 4
+  options.bodyLimit = 65536
+  options.timeoutMs = 5000
+  options.handlerTimeoutMs = 2000
+  assert(options.bodyLimit == 65536)
+}
+'''
+
+[http.cors]
+members = ["ServerOptions.cors", "ServerOptions.origins", "ServerOptions.hosts", "serverOptions"]
+check_only = true
+source = '''
+import http from "std/http"
+
+export function policy(): http.ServerOptions {
+  let options = http.serverOptions()
+  options.hosts = ["api.example.org"]
+  options.origins = ["https://app.example.org"]
+  options.cors = true
+  return options
+}
+'''
+
+[http.serve]
+members = ["serve"]
+check_only = true
+source = '''
+import http from "std/http"
+import { NetError } from "std/net"
+
+export function start(): void throws NetError {
+  const handler = (req: http.Request) => http.response(200, "text/plain", "ready")
+  try http.serve("127.0.0.1:8080", handler)
+}
+'''
+
+[http.serveOne]
+members = ["serveOne"]
+check_only = true
+source = '''
+import http from "std/http"
+import { NetError, TcpStream } from "std/net"
+
+export function start(peer: TcpStream): void throws NetError {
+  const handler = (req: http.Request) => http.response(200, "text/plain", "ready")
+  try http.serveOne(peer, handler)
+}
+'''
+
+[http.serveUntil]
+members = ["serveUntil"]
+check_only = true
+source = '''
+import http from "std/http"
+import { NetError, TcpListener } from "std/net"
+import { CancellationToken } from "std/task"
+
+export function start(listener: TcpListener, stop: CancellationToken): void throws NetError {
+  const handler = (req: http.Request) => http.response(200, "text/plain", "ready")
+  try http.serveUntil(listener, handler, stop)
+}
+'''
+
+[http.serveWith]
+members = ["serveWith"]
+check_only = true
+source = '''
+import http from "std/http"
+import { NetError, TcpListener } from "std/net"
+import { CancellationToken } from "std/task"
+
+export function start(listener: TcpListener, stop: CancellationToken): void throws NetError {
+  const handler = (req: http.Request) => http.response(200, "text/plain", "ready")
+  let options = http.serverOptions()
+  options.workers = 4
+  try http.serveWith(listener, handler, stop, options)
+}
+'''
+
+[http.get]
+members = ["send", "HttpRequest", "HttpRequest.url", "HttpRequest.body", "HttpRequest.headers", "HttpRequest.method", "HttpRequest.timeoutSeconds", "HttpResponse", "HttpResponse.status", "HttpResponse.body"]
+check_only = true
+source = '''
+import http from "std/http"
+
+export function fetch(url: string): string throws http.HttpError {
+  const request: http.HttpRequest = {
+    method: "GET", url, headers: ["Accept: text/plain"], body: "", timeoutSeconds: 5
+  }
+  const reply = try http.send(request)
+  return reply.status == 200 ? reply.body : ""
+}
+'''
+
+[http.invalid]
+members = ["send", "HttpError", "HttpError.message"]
+source = '''
+import http from "std/http"
+
+export function main(): void {
+  // GET bodies are rejected before connecting.
+  const result: http.HttpResponse | null = catch (http.send({
+    method: "GET", url: "", headers: [], body: "unexpected", timeoutSeconds: 5
+  })) { e => { assert(e.message != ""); null } }
+  assert(result == null)
+}
+'''
+
+[http.post]
+members = ["post"]
+check_only = true
+source = '''
+import http from "std/http"
+
+export function publish(url: string, text: string): bool {
+  // These compatibility helpers return status zero on transport failure.
+  const status = http.post(url, text, []).status
+  return status >= 200 && status < 300
+}
+'''
+
+[http.postTimeout]
+members = ["postTimeout"]
+check_only = true
+source = '''
+import http from "std/http"
+
+export function publish(url: string, text: string): bool {
+  // These compatibility helpers return status zero on transport failure.
+  const status = http.postTimeout(url, text, [], 3).status
+  return status >= 200 && status < 300
+}
+'''
+
+[http.client]
+members = ["httpClient", "HttpClient", "closeClient"]
+source = '''
+import http from "std/http"
+
+export function main(): void throws http.HttpError {
+  const client = http.httpClient()
+  // Pass this client to sendWith for sequential, same-origin requests.
+  try http.closeClient(client)
+}
+'''
+
+[http.sendWith]
+members = ["sendWith"]
+check_only = true
+source = '''
+import http from "std/http"
+import { CancellationToken } from "std/task"
+
+export function start(client: http.HttpClient, req: http.HttpRequest, stop: CancellationToken): http.HttpResponse throws http.HttpError {
+  return try http.sendWith(client, req, stop)
+}
+'''
+
+[http.sendCancellable]
+members = ["sendCancellable"]
+check_only = true
+source = '''
+import http from "std/http"
+import { CancellationToken } from "std/task"
+
+export function start(req: http.HttpRequest, stop: CancellationToken): http.HttpResponse throws http.HttpError {
+  return try http.sendCancellable(req, stop)
+}
+'''
+
+[http.streamWith]
+members = ["streamWith"]
+check_only = true
+source = '''
+import http from "std/http"
+import { CancellationToken } from "std/task"
+
+export function start(client: http.HttpClient, req: http.HttpRequest, stop: CancellationToken): http.StreamingResponse throws http.HttpError {
+  return try http.streamWith(client, req, stop)
+}
+'''
+
+[http.streamCancellable]
+members = ["streamCancellable"]
+check_only = true
+source = '''
+import http from "std/http"
+import { CancellationToken } from "std/task"
+
+export function start(req: http.HttpRequest, stop: CancellationToken): http.StreamingResponse throws http.HttpError {
+  return try http.streamCancellable(req, stop)
+}
+'''
+
+[http.beginUploadWith]
+members = ["beginUploadWith"]
+check_only = true
+source = '''
+import http from "std/http"
+import { CancellationToken } from "std/task"
+
+export function start(client: http.HttpClient, req: http.HttpRequest, stop: CancellationToken): http.HttpStream throws http.HttpError {
+  // Use a POST or PUT with an empty buffered body.
+  return try http.beginUploadWith(client, req, stop)
+}
+'''
+
+[http.beginUpload]
+members = ["beginUpload"]
+check_only = true
+source = '''
+import http from "std/http"
+import { CancellationToken } from "std/task"
+
+export function start(req: http.HttpRequest, stop: CancellationToken): http.HttpStream throws http.HttpError {
+  // Use a POST or PUT with an empty buffered body.
+  return try http.beginUpload(req, stop)
+}
+'''
+
+[http.stream]
+members = ["stream", "StreamingResponse", "StreamingResponse.body", "StreamingResponse.status", "readChunk", "HttpStream", "abortStream"]
+check_only = true
+source = '''
+import http from "std/http"
+
+export function size(req: http.HttpRequest): int throws http.HttpError {
+  const reply = try http.stream(req)
+  if (reply.status != 200) {
+    try http.abortStream(reply.body)
+    return 0
+  }
+  let size = 0
+  while (true) {
+    const part = try http.readChunk(reply.body)
+    if (part == null) return size
+    size += part.length
+  }
+}
+'''
+
+[http.fields]
+members = ["responseHeader", "responseHeaders", "StreamingResponse.headers"]
+check_only = true
+source = '''
+import http from "std/http"
+
+export function inspect(reply: http.StreamingResponse): int {
+  if (reply.headers.isEmpty()) return 0
+  const mime = http.responseHeader(reply, "Content-Type")
+  const links = http.responseHeaders(reply, "Link")
+  return mime == null ? 0 : links.length
+}
+'''
+
+[http.upload]
+members = ["beginUpload", "writeChunk", "writeChunkBytes", "finishUpload"]
+check_only = true
+source = '''
+import http from "std/http"
+import { CancellationToken } from "std/task"
+
+export function upload(req: http.HttpRequest, stop: CancellationToken): http.StreamingResponse throws http.HttpError {
+  const body = try http.beginUpload(req, stop)
+  try http.writeChunk(body, "header\n")
+  try http.writeChunkBytes(body, [0, 255])
+  return try http.finishUpload(body)
+}
+'''
+
+[rpc.local]
+members = ["route", "typed", "procedure", "router", "ok", "invoke", "context", "Contract", "Endpoint", "Router", "Result", "Result.value", "Result.error"]
+source = '''
+import rpc from "std/rpc"
+
+export function main(): void {
+  const spec = rpc.typed<int, int>(rpc.route("double"))
+  const endpoint = rpc.procedure(spec, (ctx, n) => rpc.ok(n * 2))
+  const api = rpc.router([endpoint])
+  const result = rpc.invoke(api, spec, rpc.context(), 4)
+  assert(result.error == null && result.value == 8)
+}
+'''
+
+[rpc.mounted]
+members = ["mount", "Router.endpoints", "Endpoint.route", "Endpoint.streaming", "Route.name"]
+source = '''
+import rpc from "std/rpc"
+
+export function main(): void {
+  const spec = rpc.typed<int, int>(rpc.route("double"))
+  const endpoint = rpc.procedure(spec, (ctx, n) => rpc.ok(n * 2))
+  const api = rpc.router([endpoint])
+  const all = rpc.mount(rpc.router([]), "math", api)
+  assert(all.endpoints[0].route.name == "math.double")
+  assert(!endpoint.streaming)
+}
+'''
+
+[rpc.binding]
+members = ["contract", "Contract.route", "Contract.input", "Contract.output", "Endpoint.inputSchema", "Endpoint.outputSchema", "Endpoint.invoke"]
+source = '''
+import rpc from "std/rpc"
+import { codec } from "std/json"
+
+export function main(): void {
+  const spec = rpc.contract(rpc.route("echo"), codec<int>(), codec<int>())
+  const endpoint = rpc.procedure(spec, (ctx, n) => rpc.ok(n))
+  assert(endpoint.inputSchema == spec.input.schema)
+  assert(endpoint.outputSchema == spec.output.schema)
+  assert(spec.route.name == "echo")
+  assert(endpoint.invoke(rpc.context(), "7").status == 200)
+}
+'''
+
+[rpc.rest]
+members = ["route", "Route", "Route.method", "Route.path", "Route.mappings", "Route.status", "Mapping", "Mapping.source", "Mapping.field", "Mapping.key"]
+check_only = true
+source = '''
+import rpc from "std/rpc"
+
+export function lookup(): rpc.Route {
+  let route = rpc.route("users.find")
+  route.method = "GET"
+  route.path = "/users/:id"
+  route.mappings = [{ field: "id", source: "path", key: "id" }]
+  route.status = 200
+  return route
+}
+'''
+
+[rpc.metadata]
+members = ["Route.description", "Route.errors", "Route.tags", "Route.timeoutMs"]
+check_only = true
+source = '''
+import rpc from "std/rpc"
+
+export function orders(): rpc.Route {
+  let route = rpc.route("orders.create")
+  route.description = "Create an order"
+  route.tags = ["orders"]
+  route.timeoutMs = 2000
+  route.errors = [{ status: 409, code: "duplicate", message: "Order already exists" }]
+  return route
+}
+'''
+
+[rpc.fault]
+members = ["fail", "Fault", "Fault.code", "Fault.message", "Fault.status", "reject", "Reply", "Reply.status", "Reply.body", "Reply.stream"]
+source = '''
+import rpc from "std/rpc"
+
+export function main(): void {
+  const fault: rpc.Fault = { status: 404, code: "missing", message: "Not found" }
+  const result = rpc.fail<int>(fault)
+  assert(result.error != null)
+  const reply = rpc.reject(fault)
+  assert(reply.status == fault.status && reply.stream == null)
+  assert(reply.body.includes(fault.code) && reply.body.includes(fault.message))
+}
+'''
+
+[rpc.context]
+members = ["context", "Context", "Context.token", "Context.deadline", "Context.disconnected", "cancelled"]
+source = '''
+import rpc from "std/rpc"
+import { cancel } from "std/task"
+
+export function main(): void {
+  const ctx = rpc.context()
+  assert(ctx.deadline == 0 && !ctx.disconnected())
+  cancel(ctx.token)
+  assert(rpc.cancelled(ctx))
+}
+'''
+
+[rpc.auth]
+members = ["bearer"]
+check_only = true
+source = '''
+import rpc from "std/rpc"
+
+export function protect(api: rpc.Router, secret: string): rpc.Router {
+  return rpc.bearer(api, secret, "worker")
+}
+'''
+
+[rpc.guard]
+members = ["use", "credential", "Context.headers", "Context.principal"]
+check_only = true
+source = '''
+import rpc from "std/rpc"
+
+export function protect(api: rpc.Router, trusted: (string) => bool): rpc.Router {
+  return rpc.use(api, (ctx, route, next) => {
+    const token = ctx.headers.isEmpty() ? "" : rpc.credential(ctx)
+    if (token == "" || !trusted(token)) return rpc.reject({ status: 401, code: "auth", message: "Unauthorized" })
+    let verified = ctx
+    verified.principal = "worker"
+    return next(verified)
+  })
+}
+'''
+
+[rpc.handler]
+members = ["dispatch"]
+check_only = true
+source = '''
+import rpc from "std/rpc"
+import { Request, Response } from "std/http"
+
+export function handle(api: rpc.Router, req: Request): Response {
+  return rpc.dispatch(api, req)
+}
+'''
+
+[rpc.client]
+members = ["client", "Client", "Client.headers", "Client.baseUrl", "Client.timeoutSeconds"]
+check_only = true
+source = '''
+import rpc from "std/rpc"
+
+export function service(root: string): rpc.Client {
+  let client = rpc.client(root)
+  assert(client.baseUrl == root)
+  client.headers = ["Accept-Language: en"]
+  client.timeoutSeconds = 5
+  return client
+}
+'''
+
+[rpc.cancel]
+members = ["call", "Client.token", "client"]
+source = '''
+import rpc from "std/rpc"
+import { cancel } from "std/task"
+
+export function main(): void {
+  const client = rpc.client("http://127.0.0.1:8787")
+  const spec = rpc.typed<int, int>(rpc.route("double"))
+  cancel(client.token)
+  const fault = rpc.call(client, spec, 4).error
+  assert(fault != null && fault.code == "cancelled")
+}
+'''
+
+[rpc.call]
+members = ["call"]
+check_only = true
+source = '''
+import rpc from "std/rpc"
+
+export function double(client: rpc.Client, n: int): rpc.Result<int> {
+  const spec = rpc.typed<int, int>(rpc.route("double"))
+  return rpc.call(client, spec, n)
+}
+'''
+
+[rpc.subscribe]
+members = ["subscribe", "Feed", "Feed.heartbeat", "Feed.send"]
+check_only = true
+source = '''
+import rpc from "std/rpc"
+
+export function watch(client: rpc.Client, feed: rpc.Feed<int>): rpc.Fault | null {
+  const spec = rpc.typed<int, int>(rpc.route("counter"))
+  return rpc.subscribe(client, spec, 0, "", feed)
+}
+'''
+
+[rpc.events]
+members = ["subscription", "Context.lastEventId", "Feed.send", "Feed.heartbeat"]
+check_only = true
+source = '''
+import rpc from "std/rpc"
+
+export function counter(): rpc.Endpoint {
+  const spec = rpc.typed<int, int>(rpc.route("counter"))
+  return rpc.subscription(spec, (ctx, n, feed) => {
+    if (ctx.lastEventId == "" && feed.heartbeat()) feed.send("1", n)
+  })
+}
+'''
+
+[rpc.generate]
+members = ["typescript", "openapi"]
+source = '''
+import rpc from "std/rpc"
+
+export function main(): void {
+  const spec = rpc.typed<int, int>(rpc.route("double"))
+  const endpoint = rpc.procedure(spec, (ctx, n) => rpc.ok(n * 2))
+  const api = rpc.router([endpoint])
+  assert(rpc.openapi(api).includes("openapi"))
+  assert(rpc.typescript(api).includes("double"))
+}
+'''
+
+[durable.backoff]
+members = ["retry", "RetryPolicy", "RetryPolicy.initialDelayMs", "RetryPolicy.maxDelayMs", "RetryPolicy.maxAttempts", "RetryPolicy.multiplier", "RetryPolicy.maxElapsedMs", "RetryPolicy.jitter"]
+source = '''
+import durable from "std/durable"
+
+export function main(): void {
+  let policy = durable.retry(3)
+  policy.initialDelayMs = 500
+  policy.maxDelayMs = 4000
+  policy.multiplier = 2.0
+  policy.maxElapsedMs = 15000
+  policy.jitter = true
+  assert(policy.maxAttempts == 3)
+}
+'''
+
+[durable.failures]
+members = ["transient", "permanent", "retryAfter", "uncertain", "Classified", "Classified.kind", "Classified.message", "Classified.minimumMs", "Attempt"]
+source = '''
+import durable from "std/durable"
+
+export function main(): void {
+  const busy = durable.retryAfter(2000, "busy")
+  assert(busy.kind == "transient" && busy.minimumMs == 2000)
+  assert(durable.transient("offline").message == "offline")
+  assert(durable.permanent("invalid").kind == "permanent")
+  assert(durable.uncertain("no receipt").kind == "uncertain")
+}
+'''
+
+[durable.decision]
+members = ["completed", "notExecuted", "abandoned", "Resolution", "Resolution.kind", "Resolution.output", "Resolution.evidence"]
+source = '''
+import durable from "std/durable"
+
+export function main(): void {
+  // Choose one decision based on external evidence.
+  const done = durable.completed("sent", "receipt-17")
+  assert(done.output == "sent" && done.evidence == "receipt-17")
+  assert(durable.notExecuted("not accepted").kind == "notExecuted")
+  assert(durable.abandoned("operator stopped").kind == "abandoned")
+}
+'''
+
+[durable.bind]
+members = ["Adapter", "open", "DurableStore", "DurableStore.durableWorkflow", "DurableStore.bindings", "Workflow", "Workflow.name", "Workflow.version", "Workflow.start", "Handle", "Handle.id", "Outcome"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function start(adapter: durable.Adapter, id: string): durable.Handle throws durable.DurableError {
+  let store = durable.open(adapter)
+  const flow = try store.durableWorkflow("label", 1, (run, input) => input.trim())
+  assert(store.bindings.length == 1 && flow.name == "label" && flow.version == 1)
+  const handle = try flow.start(id, " first ")
+  assert(handle.id == id)
+  return handle
+}
+'''
+
+[durable.drive]
+members = ["open", "DurableStore.durableWorkflow", "Workflow.start", "DurableStore.driveUntilIdle", "Handle.result", "Handle.status"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function label(adapter: durable.Adapter): string throws durable.DurableError {
+  let store = durable.open(adapter)
+  const flow = try store.durableWorkflow("label", 1, (run, text) => text.trim())
+  const run = try flow.start("label:7", " first ")
+  try store.driveUntilIdle()
+  if ((try run.status()) == "completed") return try run.result()
+  return "pending"
+}
+'''
+
+[durable.parallel]
+members = ["DurableStore.driveUntilIdleWith"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function drain(store: durable.DurableStore): void throws durable.DurableError {
+  // Keep each run sequential while driving up to four runs at once.
+  try store.driveUntilIdleWith(4)
+}
+'''
+
+[durable.serve]
+members = ["DurableStore.serve"]
+check_only = true
+source = '''
+import durable from "std/durable"
+import { CancellationToken } from "std/task"
+
+export function worker(store: durable.DurableStore, stop: CancellationToken): void throws durable.DurableError {
+  // Cancel the worker token to stop polling without cancelling stored runs.
+  try store.serve(stop)
+}
+'''
+
+[durable.serveWith]
+members = ["DurableStore.serveWith"]
+check_only = true
+source = '''
+import durable from "std/durable"
+import { CancellationToken } from "std/task"
+
+export function worker(store: durable.DurableStore, stop: CancellationToken): void throws durable.DurableError {
+  // Cancel the worker token to stop polling without cancelling stored runs.
+  try store.serveWith(stop, 4)
+}
+'''
+
+[durable.status]
+members = ["DurableStore.openRun", "Handle.snapshot", "Snapshot", "Snapshot.state", "Snapshot.result"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function lookup(store: durable.DurableStore, id: string): string | null throws durable.DurableError {
+  const handle = try store.openRun(id)
+  const snapshot = try handle.snapshot()
+  return snapshot.state == "completed" ? snapshot.result : null
+}
+'''
+
+[durable.error]
+members = ["DurableError", "DurableError.message"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function status(handle: durable.Handle): string {
+  return catch (handle.status()) { e => e.message }
+}
+'''
+
+[durable.cancel]
+members = ["Handle.cancel", "Handle.cancellationRequested"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function stop(handle: durable.Handle): void throws durable.DurableError {
+  if (!(try handle.cancellationRequested())) try handle.cancel()
+}
+'''
+
+[durable.signal]
+members = ["Handle.signal"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function approve(handle: durable.Handle): void throws durable.DurableError {
+  try handle.signal("approval", "approved")
+}
+'''
+
+[durable.wait]
+members = ["Run.waitFor", "Run.sleep"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function remind(run: durable.Run): string throws durable.DurableError {
+  // Both operations can suspend the run without occupying a worker.
+  try run.sleep("reminder-delay", 60000)
+  return try run.waitFor("approval")
+}
+'''
+
+[durable.step]
+members = ["Run", "Run.step", "Run.cancellationToken"]
+check_only = true
+source = '''
+import durable from "std/durable"
+import { isCancelled } from "std/task"
+
+export function label(run: durable.Run, input: string): string throws durable.DurableError {
+  // Let step advance the replay cursor. Do not mutate it directly.
+  if (isCancelled(run.cancellationToken())) throw { message: "cancelled" }
+  return try run.step("label", input, () => input.trim())
+}
+'''
+
+[durable.retry]
+members = ["Run.stepWithRetry", "Attempt", "retry"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function fetch(run: durable.Run, id: string, lookup: () => durable.Attempt): string throws durable.DurableError {
+  return try run.stepWithRetry("lookup", id, durable.retry(3), lookup)
+}
+'''
+
+[durable.effect]
+members = ["Run.effect", "stopIfUncertain", "EffectPolicy"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function deliver(run: durable.Run, input: string, send: (string) => durable.Outcome): string throws durable.DurableError {
+  // Without guaranteed deduplication, stop for review after an uncertain attempt.
+  return try run.effect("deliver", input, durable.stopIfUncertain, send)
+}
+'''
+
+[durable.key]
+members = ["Run.effectWithRetry", "withIdempotencyKey", "EffectPolicy"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function deliver(run: durable.Run, input: string, send: (string) => durable.Attempt): string throws durable.DurableError {
+  // The recipient must deduplicate using the supplied operation key.
+  return try run.effectWithRetry("deliver", input, durable.withIdempotencyKey,
+    durable.retry(3), key => send(key))
+}
+'''
+
+[durable.history]
+members = ["Handle.history", "Event", "Event.confirmed", "Event.kind", "Event.name"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function completed(handle: durable.Handle): string[] throws durable.DurableError {
+  let names: string[] = []
+  for (const event of try handle.history()) {
+    if (event.confirmed) names.push(event.kind + ":" + event.name)
+  }
+  return names
+}
+'''
+
+[durable.audit]
+members = ["Audit", "Audit.operation", "Audit.revision", "Audit.kind", "Audit.atMs", "Audit.evidence"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function decision(entry: durable.Audit): string {
+  return `${entry.atMs}: ${entry.operation} v${entry.revision} ${entry.kind} (${entry.evidence})`
+}
+'''
+
+[durable.resolve]
+members = ["Handle.resolve", "Handle.uncertainEffect", "Operation", "Operation.id", "Operation.revision", "Handle.resolutions"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function confirm(handle: durable.Handle, expectedId: string, receipt: string): void throws durable.DurableError {
+  const current = try handle.uncertainEffect()
+  if (current.id != expectedId || receipt == "") throw { message: "unverified operation" }
+  // Only after independently verifying the receipt for this operation.
+  const decision = durable.completed("sent", receipt)
+  try handle.resolve(current.id, current.revision, decision)
+  const audit = try handle.resolutions()
+  assert(audit.length > 0)
+}
+'''
+
+[durable.operations]
+members = ["Handle.operations", "Operation.name", "Operation.attempts", "Operation.maxAttempts", "Operation.nextRetryMs"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function pending(handle: durable.Handle): string[] throws durable.DurableError {
+  let names: string[] = []
+  for (const op of try handle.operations()) {
+    if (op.nextRetryMs > 0 && op.attempts < op.maxAttempts) names.push(op.name)
+  }
+  return names
+}
+'''
+
+[durable.admission]
+members = ["Admission", "Admission.name", "Admission.input", "Admission.kind", "Admission.policy", "Adapter.begin", "Permission"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function admit(journal: durable.Adapter, id: string, position: int): durable.Permission {
+  const next: durable.Admission = { kind: "step", name: "load", input: id, policy: null }
+  return journal.begin(id, position, next)
+}
+'''
+
+[durable.confirm]
+members = ["Adapter.confirm", "Intent", "Intent.attempt"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function record(journal: durable.Adapter, id: string, position: int, intent: durable.Intent, output: string): durable.Failure {
+  // Commit only after the authorized attempt has succeeded.
+  return journal.confirm(id, position, intent.attempt, output)
+}
+'''
+
+[durable.reject]
+members = ["Adapter.reject", "Rejection", "Rejection.delayMs", "Rejection.failure", "Rejection.terminal"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function deferAttempt(journal: durable.Adapter, id: string, position: int, attempt: int): durable.Failure {
+  const failure = durable.transient("temporarily unavailable")
+  return journal.reject(id, position, attempt, { failure: failure, delayMs: 1000, terminal: "" })
+}
+'''
+
+[durable.ready]
+members = ["Ready", "Ready.length", "Ready.uncertain"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function canStart(item: durable.Ready): bool {
+  // A resumed run must replay its history rather than starting from scratch.
+  return item.length == 0 && !item.uncertain
+}
+'''
+
+[durable.journal-start]
+members = ["Adapter.start", "Failure"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function journalStep(journal: durable.Adapter, id: string): durable.Failure {
+  return journal.start(id, "label", 1, "first")
+}
+'''
+
+[durable.journal-snapshot]
+members = ["Adapter.snapshot", "JournalResult"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function journalStep(journal: durable.Adapter, id: string): durable.JournalResult<durable.Snapshot> {
+  return journal.snapshot(id)
+}
+'''
+
+[durable.journal-history]
+members = ["Adapter.history"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function journalStep(journal: durable.Adapter, id: string): durable.JournalResult<durable.Event[]> {
+  return journal.history(id)
+}
+'''
+
+[durable.journal-signal]
+members = ["Adapter.signal"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function journalStep(journal: durable.Adapter, id: string): durable.Failure {
+  return journal.signal(id, "approval", "approved")
+}
+'''
+
+[durable.journal-cancel]
+members = ["Adapter.cancel"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function journalStep(journal: durable.Adapter, id: string): durable.Failure {
+  return journal.cancel(id)
+}
+'''
+
+[durable.journal-exclusive]
+members = ["Adapter.exclusive"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function journalStep(journal: durable.Adapter, reconcile: () => durable.Failure): durable.Failure {
+  return journal.exclusive(reconcile)
+}
+'''
+
+[durable.journal-next]
+members = ["Adapter.next", "Next"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function journalStep(journal: durable.Adapter, active: string[]): durable.Next {
+  return journal.next("label", 1, active)
+}
+'''
+
+[durable.journal-stopped]
+members = ["Adapter.stopped"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function journalStep(journal: durable.Adapter, active: string[]): durable.JournalResult<string[]> {
+  return journal.stopped(active)
+}
+'''
+
+[durable.journal-operations]
+members = ["Adapter.operations"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function journalStep(journal: durable.Adapter, id: string): durable.JournalResult<durable.Operation[]> {
+  return journal.operations(id)
+}
+'''
+
+[durable.journal-unresolved]
+members = ["Adapter.unresolved"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function journalStep(journal: durable.Adapter, id: string): durable.JournalResult<durable.Operation> {
+  return journal.unresolved(id)
+}
+'''
+
+[durable.journal-audit]
+members = ["Adapter.audit"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function journalStep(journal: durable.Adapter, id: string): durable.JournalResult<durable.Audit[]> {
+  return journal.audit(id)
+}
+'''
+
+[durable.journal-resolve]
+members = ["Adapter.resolve"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function journalStep(journal: durable.Adapter, id: string, op: durable.Operation, decision: durable.Resolution): durable.Failure {
+  return journal.resolve(id, op.id, op.revision, decision)
+}
+'''
+
+[durable.journal-resume]
+members = ["Adapter.resume", "Resumption"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function journalStep(journal: durable.Adapter, id: string, position: int, event: durable.Event): durable.Resumption {
+  return journal.resume(id, position, event)
+}
+'''
+
+[durable.journal-finish]
+members = ["Adapter.finish"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function journalStep(journal: durable.Adapter, id: string, result: string): durable.Failure {
+  return journal.finish(id, "completed", result)
+}
+'''
+
+[durable.payload]
+members = ["Event.key", "Event.input", "Event.output", "Event.wakeMs"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function hasReceipt(event: durable.Event): bool {
+  // Compare journal metadata without logging payload contents.
+  return event.confirmed && event.key != "" && event.wakeMs == 0 &&
+    event.input.length > 0 && event.output.length > 0
+}
+'''
+
+[durable.intent]
+members = ["Intent.created", "Intent.event"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function replayed(intent: durable.Intent): bool {
+  return !intent.created && intent.event.confirmed
+}
+'''
+
+[durable.budget]
+members = ["Operation.maxElapsedMs", "Operation.startedAt"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function remaining(op: durable.Operation, nowMs: int): int {
+  return max(0, op.maxElapsedMs - (nowMs - op.startedAt))
+}
+'''
+
+[durable.operation]
+members = ["Operation.failure", "Operation.message"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function hasDiagnostic(op: durable.Operation): bool {
+  // Keep input and failure details out of public logs.
+  return op.failure != "" && op.message != ""
+}
+'''
+
+[durable.match]
+members = ["Operation.input", "Operation.policy"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function sameRequest(op: durable.Operation, input: string, policy: string): bool {
+  return op.input == input && op.policy == policy
+}
+'''
+
+[durable.readyInput]
+members = ["Ready.id", "Ready.input"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function matches(item: durable.Ready, id: string, input: string): bool {
+  return item.id == id && item.input == input
+}
+'''
+
+[durable.active]
+members = ["Run.token", "Run.handle"]
+check_only = true
+source = '''
+import durable from "std/durable"
+import { isCancelled } from "std/task"
+
+export function active(run: durable.Run, id: string): bool {
+  return run.handle.id == id && !isCancelled(run.token)
+}
+'''
+
+[durable.position]
+members = ["Run.cursor"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function position(run: durable.Run): int {
+  // Inspect only. The workflow driver owns the replay position.
+  return run.cursor.lock((inout cursor) => cursor.position)
+}
+'''
+
+[durable.DurableStore-registry]
+members = ["DurableStore.registry"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function activeCount(owner: durable.DurableStore): int {
+  // Take a read-only snapshot; do not modify the driver's registry.
+  return owner.registry.lock((inout active) => active.length)
+}
+'''
+
+[durable.DurableStore-adapter]
+members = ["DurableStore.adapter"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function snapshot(owner: durable.DurableStore, id: string): durable.JournalResult<durable.Snapshot> {
+  return owner.adapter.snapshot(id)
+}
+'''
+
+[durable.Workflow-registry]
+members = ["Workflow.registry"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function activeCount(owner: durable.Workflow): int {
+  // Take a read-only snapshot; do not modify the driver's registry.
+  return owner.registry.lock((inout active) => active.length)
+}
+'''
+
+[durable.Workflow-adapter]
+members = ["Workflow.adapter"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function snapshot(owner: durable.Workflow, id: string): durable.JournalResult<durable.Snapshot> {
+  return owner.adapter.snapshot(id)
+}
+'''
+
+[durable.Handle-registry]
+members = ["Handle.registry"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function activeCount(owner: durable.Handle): int {
+  // Take a read-only snapshot; do not modify the driver's registry.
+  return owner.registry.lock((inout active) => active.length)
+}
+'''
+
+[durable.Handle-adapter]
+members = ["Handle.adapter"]
+check_only = true
+source = '''
+import durable from "std/durable"
+
+export function snapshot(owner: durable.Handle): durable.JournalResult<durable.Snapshot> {
+  return owner.adapter.snapshot(owner.id)
+}
+'''
+
+[log.duration]
+members = ["Span.start", "Span.name", "Span.service"]
+check_only = true
+source = '''
+import log from "std/log"
+import { nanos } from "std/time"
+
+export function summary(span: log.Span): string {
+  return `${span.service}.${span.name}: ${nanos() - span.start} ns`
+}
+'''
+
+[log.provider]
+members = ["Span.record"]
+check_only = true
+source = '''
+import log from "std/log"
+
+export function capture(span: log.Span, sink: log.MemoryLogger): log.Span {
+  // Change the sink on a local copy, leaving the parent unchanged.
+  let copy = span
+  copy.record = sink.log.sink
+  return copy
+}
+'''

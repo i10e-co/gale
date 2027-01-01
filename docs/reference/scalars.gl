@@ -1,12 +1,11 @@
-import { fromByte, toBytes } from "std/bytes"
-import { decodeAt, encode } from "std/utf8"
+import { encode, decode } from "std/text"
+import { fromCodePoint, decodeAt, codePointAt } from "std/text"
 import { print } from "std/io"
 
 export function main(): void {
-  const raw = fromByte(255)
-  assert(toBytes(raw)[0] == 255)
-  assert(decodeAt(raw, 0) == null)
-  const text = encode(955) ?? ""
-  const scalar = decodeAt(text, 0)
+  const text = fromCodePoint(955) ?? ""
+  const bytes = encode(text)
+  assert(decode(bytes) == text && codePointAt(text, 0) == 955)
+  const scalar = decodeAt(bytes, 0)
   if (scalar != null) print(scalar.size)
 }

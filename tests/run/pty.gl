@@ -1,5 +1,5 @@
-import { Pty, PtyOptions, PtyError, ptyOptions, spawnPty } from "std/pty"
-import { fromByte, fromBytes, toBytes } from "std/bytes"
+import { encode, decode } from "std/text"
+import { Pty, PtyOptions, PtyError, ptyOptions, spawnPty } from "std/terminal"
 import { cancellationToken } from "std/task"
 import { env } from "std/process"
 
@@ -12,11 +12,14 @@ function rejected(options: PtyOptions, kind: string): void {
   assert((catch (launch(options)) { e => e.kind }) == kind)
 }
 function drain(p: Pty): string throws PtyError {
-  let data = ""
+  return decode(try drainBytes(p)) ?? ""
+}
+function drainBytes(p: Pty): u8[] throws PtyError {
+  let data: u8[] = []
   while (true) {
     const part = try p.readCancellable(100, 5000, cancellationToken())
     if (part == null) return data
-    data += part
+    for (const b of part) data.push(b)
   }
 }
 function shell(command: string): Pty throws PtyError {
@@ -66,7 +69,7 @@ export function main(): void throws PtyError {
   assert((try drain(tail)) == "last")
   assert((try tail.wait()).code == 7)
   const tty = try shell("stty -echo; trap 'stty size; exit 0' WINCH; printf R; while :; do :; done")
-  assert((try tty.read(1)) == "R")
+  assert((try tty.read(1)) == encode("R"))
   assert((try tty.size()).cols == 80)
   try tty.resize(123, 37)
   assert((try tty.size()).rows == 37)
@@ -74,24 +77,25 @@ export function main(): void throws PtyError {
   assert((try tty.wait()).code == 0)
 
   const raw = try shell("stty raw -echo; printf R; dd bs=1 count=7 2>/dev/null")
-  assert((try raw.read(1)) == "R")
-  const binary = "\0" + fromByte(255) + fromByte(27) + "[2J" + fromByte(3)
-  assert((try raw.writeBytes(toBytes(binary))) == 7)
-  const first = try raw.readBytes(1)
-  assert(first != null && fromBytes(first) + (try drain(raw)) == binary)
+  assert((try raw.read(1)) == encode("R"))
+  const binary: u8[] = [0, 255, 27, 91, 50, 74, 3]
+  assert((try raw.writeBytes(binary.slice(0, 1))) == 1)
+  try raw.writeAllBytes(binary.slice(1, 7))
+  const first = try raw.read(1)
+  assert(first != null && first.concat(try drainBytes(raw)) == binary)
   assert((try raw.wait()).code == 0)
 
   const cat = try shell("exec cat")
-  try cat.writeAll("abc\r" + fromByte(4))
+  try cat.writeAll("abc\r\u{4}")
   const echoed = try drain(cat)
   assert(echoed.startsWith("abc\r\n") && echoed.endsWith("abc\r\n") && echoed.length >= 10)
   assert((try cat.wait()).code == 0)
   const victim = try shell("printf R; exec sleep 20")
-  assert((try victim.read(1)) == "R")
+  assert((try victim.read(1)) == encode("R"))
   try victim.signalGroup(15)
   assert((try victim.wait()).signal == 15)
   const fg = try shell("printf R; exec sleep 20")
-  assert((try fg.read(1)) == "R")
+  assert((try fg.read(1)) == encode("R"))
   try fg.signalForeground(2)
   assert((try fg.wait()).signal == 2)
   const bulk = try shell("dd if=/dev/zero bs=65536 count=32 2>/dev/null")

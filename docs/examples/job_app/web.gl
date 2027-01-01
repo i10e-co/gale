@@ -1,8 +1,7 @@
 // glc embed dist site.gl, then glc build web.gl -o reports
 import { env } from "std/process"
 import { NetError } from "std/net"
-import { serve } from "std/server"
-import { serveAssets } from "std/assets"
+import { serve, serveAssets } from "std/http"
 import { dispatch } from "std/rpc"
 import { api } from "./api"
 import { assets } from "./site"

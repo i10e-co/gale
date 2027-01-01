@@ -1,6 +1,6 @@
-import { client, call, subscribe } from "std/rpcClient"
-import { Contract, Feed, Route } from "std/rpc"
-import { Codec, Decoded } from "std/codec"
+import text from "std/text"
+import { client, call, subscribe, Contract, Feed, Route } from "std/rpc"
+import { Codec, Decoded } from "std/json"
 import { accept, listen, localAddress, read, writeAll, TcpListener, NetError } from "std/net"
 import { Channel, spawn, cancel } from "std/task"
 import { print } from "std/io"
@@ -18,7 +18,7 @@ function exchange(listener: TcpListener, step: int, ack: Channel<int>): bool thr
   while (!request.endsWith("\r\n\r\n{\"n\":1}")) {
     const chunk = try read(socket, 2048)
     if (chunk == null || request.length > 4096) return false
-    request += chunk
+    request += (text.decode(chunk) ?? "")
   }
   assert(request.startsWith("POST /rpc/items.get HTTP/1.1\r\n"))
   assert(request.includes("\r\nX-Test: client\r\n"))

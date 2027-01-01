@@ -21,7 +21,7 @@ For example, `glc init clock` and replace `clock/src/main.gl` with:
 
 ```gl
 import { print } from "std/io"
-import { sleep } from "std/task"
+import { sleepMs } from "std/time"
 
 function label(count: int): string { return `tick ${count}` }
 
@@ -31,7 +31,7 @@ export function main(): void {
   while (true) {
     print(label(i))
     i++
-    sleep(500)
+    sleepMs(500)
   }
 }
 ```

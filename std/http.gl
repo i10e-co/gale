@@ -1,3 +1,4 @@
+import { decode } from "std/bytes"
 import { CancellationToken, cancellationToken } from "std/task"
 
 // HTTP(S). Network failures and invalid requests throw HttpError;
@@ -18,7 +19,7 @@ export type HttpRequest = {
 export type HttpResponse = {
   // HTTP response code; legacy POST helpers use zero for transport failures.
   status: int,
-  // Complete response bytes with HTTP framing removed.
+  // Complete UTF-8 text. Use stream and readChunk for binary responses.
   body: string
 }
 // Invalid request or transport failure, separate from HTTP response status.
@@ -46,11 +47,11 @@ export type StreamingResponse = {
 // Field names are case-insensitive. Preserve repeated values (e.g. Set-Cookie)
 // separately rather than splitting or combining them at commas.
 export function responseHeaders(response: StreamingResponse, name: string): string[] {
-  const key = name.toLowerCase()
+  const key = name.toLowercaseAscii()
   let values: string[] = []
   for (const line of response.headers) {
     const colon = line.indexOf(":")
-    if (colon > 0 && line.slice(0, colon).toLowerCase() == key) {
+    if (colon > 0 && line.slice(0, colon).toLowercaseAscii() == key) {
       values.push(line.slice(colon + 1, line.length).trim())
     }
   }
@@ -72,9 +73,10 @@ extern "C" {
   function gale_http_stream_new(token: CancellationToken): HttpStream
   function gale_http_stream_with(client: HttpClient, token: CancellationToken): HttpStream
   function gale_http_begin(stream: HttpStream, method: string, url: string, body: string, headers: string, seconds: int, upload: int): string
+  function gale_http_write_bytes(stream: HttpStream, data: u8[]): string
   function gale_http_write(stream: HttpStream, data: string): string
   function gale_http_finish(stream: HttpStream): string
-  function gale_http_read(stream: HttpStream): string
+  function gale_http_read(stream: HttpStream): u8[]
   function gale_http_abort(stream: HttpStream): string
 }
 
@@ -189,11 +191,11 @@ export function streamWith(client: HttpClient, request: HttpRequest, token: Canc
 // Pull up to 16 KiB of bytes (16 MiB total), not necessarily a whole UTF-8
 // character, line or event. Only null means the HTTP framing is complete.
 // Treat all data as provisional until then; a later chunk can still fail.
-export function readChunk(body: HttpStream): string | null throws HttpError {
+export function readChunk(body: HttpStream): u8[] | null throws HttpError {
   unsafe {
     const raw = gale_http_read(body)
-    if (raw == "") return null
-    try check(raw)
+    if (raw.length == 0) return null
+    if (raw[0] != 43) try check(decode(raw) ?? "-invalid HTTP diagnostic")
     return raw.slice(1, raw.length)
   }
 }
@@ -223,6 +225,11 @@ export function beginUploadWith(client: HttpClient, request: HttpRequest, token:
     try begin(handle, request, true)
     return handle
   }
+}
+
+// Send arbitrary bytes as an upload chunk without converting them to text.
+export function writeChunkBytes(upload: HttpStream, data: u8[]): void throws HttpError {
+  unsafe { try check(gale_http_write_bytes(upload, data)) }
 }
 
 // Send a chunk immediately. An empty write does not finish the upload.

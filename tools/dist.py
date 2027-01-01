@@ -61,7 +61,7 @@ def darwin_imports(lib, notices):
         "4f96f1402e1950b1764ac6accd0d2b9c1ca197b7783caae5e838fd0a4b474028",
     )
     zig_import("LICENSE", notices / "zig.txt", "5c537d6853e005298a285d508cff9ac7192cea23576c840d485b2b586a7ff177")
-    source = (ROOT / "std/durable/adapters/sqlite.gl").read_text()
+    source = (ROOT / "packages/sqlite/src/lib.gl").read_text()
     symbols = re.findall(r"^  function (sqlite3_\w+)\(", source, re.M)
     (lib / "sqlite3.tbd").write_text(
         "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\n"

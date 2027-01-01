@@ -1,4 +1,5 @@
-import { Mutex, sleep } from "std/task"
+import { Mutex } from "std/task"
+import { sleepMs } from "std/time"
 import {
   Fault, Context, Feed, Result, Route, Router, route, typed, procedure, subscription,
   router, use, credential, reject, ok, fail, cancelled
@@ -41,7 +42,7 @@ function watch(db: Mutex<Board>, ctx: Context, feed: Feed<Board>): void {
       if (!feed.heartbeat()) return
       idle = 0
     }
-    sleep(200)
+    sleepMs(200)
     idle++
   }
 }
