@@ -20,6 +20,7 @@ on:
       - 'docs/examples/**'
       - 'toolchain/**'
       - 'std/**'
+      - 'packages/**'
       - 'runtime/**'
       - 'tools/glc/**'
       - 'tests/test_reference.py'
@@ -59,28 +60,14 @@ jobs:
           python3 tests/test_reference.py
           python3 docs/build-reference.py --test --out target/verified-reference
       - run: python3 tests/test_handbook.py
-      - name: Build the handbook and verified installer
+      - name: Build the docs and verify the installer
         id: stage
         run: |
           revision=$(git rev-parse HEAD)
           tag=$(sed -n 's/^tag=//p' tools/prepare-website.sh)
-          stable=()
-          if [[ "$tag" != v0.1.5 ]]; then
-            # Only build the pinned release, never substitute the main compiler.
-            git fetch --depth=1 --no-tags origin "refs/tags/$tag"
-            release=$(git rev-parse 'FETCH_HEAD^{commit}')
-            git worktree add --detach target/pinned-release "$release"
-            (
-              cd target/pinned-release
-              export GALE_REVISION=$release
-              cargo build --locked --release -p glc --bins --no-default-features
-              python3 docs/build-reference.py --test --out ../stable-reference
-            )
-            stable=(--stable target/stable-reference --stable-revision "$release")
-          fi
           tools/prepare-website.sh
           digest=$(python3 docs/assemble-reference.py --site target/site --revision "$revision" \
-            --development target/verified-reference --tag "$tag" "${stable[@]}")
+            --reference target/verified-reference --tag "$tag")
           python3 docs/verify-site.py target/site "$revision" "$digest"
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
@@ -94,7 +81,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: reference-${{ github.sha }}
-          path: target/site/docs/next
+          path: target/verified-reference
           if-no-files-found: error
 
   deploy:

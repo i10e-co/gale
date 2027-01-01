@@ -69,6 +69,8 @@ pub struct Snapshot {
     pub target: String,
     pub snapshot_id: String,
     pub modules: Vec<ModuleApi>,
+    pub builtins: ModuleApi,
+    pub packages: Vec<ModuleApi>,
 }
 #[derive(Serialize, Debug)]
 pub struct ModuleApi {
@@ -149,11 +151,13 @@ pub fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Clone, Serialize, Debug)]
 pub struct Example {
-    pub id: &'static str,
-    pub source: &'static str,
+    pub id: String,
+    pub source: String,
     pub stdout: &'static str,
+    #[serde(rename = "checkOnly", skip_serializing_if = "std::ops::Not::not")]
+    pub check_only: bool,
 }
 
 impl Symbol {
@@ -194,14 +198,19 @@ fn text(src: &str, span: Span) -> String {
 impl ModuleApi {
     fn extract(p: &Program, file: usize) -> Self {
         let SourceFile { path, src, module, .. } = &p.files[file];
+        let public = crate::public_module(path).unwrap_or(if path == "std/prelude" { "builtins" } else { path });
         let functions: std::collections::HashMap<_, _> =
             module.items.iter().flat_map(functions).map(|f| (f.name.span.start, f)).collect();
         let mut symbols = vec![];
         let mut imports = vec![];
         let add = |kind, owner: &str, name: &Ident, span: Span, header: String| {
-            let mut s = Symbol::new(path, kind, (!owner.is_empty()).then_some(owner), &name.name, header);
+            let mut s = Symbol::new(public, kind, (!owner.is_empty()).then_some(owner), &name.name, header);
             s.source = Some(Source {
-                path: format!("{path}.gl"),
+                path: if path == crate::resolve::SQLITE {
+                    "packages/sqlite/src/lib.gl".into()
+                } else {
+                    format!("{path}.gl")
+                },
                 start: span.start,
                 end: span.end,
                 line: p.line_col(file, span.start).0,
@@ -213,7 +222,16 @@ impl ModuleApi {
         };
         for item in &module.items {
             match item {
-                Item::Import(i) => imports.push(i.path.clone()),
+                Item::Import(i) => {
+                    let dep = if path == crate::resolve::SQLITE {
+                        i.path.as_str()
+                    } else {
+                        crate::public_module(&i.path).unwrap_or(&i.path)
+                    };
+                    if dep != public {
+                        imports.push(dep.to_owned());
+                    }
+                }
                 Item::Type(t) if t.exported => {
                     let def = p.types.iter().find(|ty| ty.file == file && ty.name == t.name.name).unwrap();
                     let mut symbol = add("type", "", &t.name, t.span, text(src, t.span));
@@ -290,22 +308,23 @@ impl ModuleApi {
                 .collect();
             match (path.as_str(), f.name.as_str()) {
                 ("std/codec", "validate" | "codec") => s.examples.push(Example {
-                    id: "validation",
-                    source: include_str!("../../../../docs/reference/validation.gl"),
+                    id: "validation".into(),
+                    source: include_str!("../../../../docs/reference/validation.gl").into(),
+                    check_only: false,
                     stdout: "schema.invalid [\"lines\",2,\"count\"]\n",
                 }),
                 ("std/io", "readFile" | "writeFile" | "print") => s.examples.push(Example {
-                    id: "files",
-                    source: include_str!("../../../../docs/reference/files.gl"),
+                    id: "files".into(),
+                    source: include_str!("../../../../docs/reference/files.gl").into(),
+                    check_only: false,
                     stdout: "Hello\n",
                 }),
-                ("std/bytes", "fromByte" | "toBytes") | ("std/utf8", "encode" | "decodeAt") => {
-                    s.examples.push(Example {
-                        id: "scalars",
-                        source: include_str!("../../../../docs/reference/scalars.gl"),
-                        stdout: "2\n",
-                    })
-                }
+                ("std/utf8", "decodeAt") => s.examples.push(Example {
+                    id: "scalars".into(),
+                    source: include_str!("../../../../docs/reference/scalars.gl").into(),
+                    check_only: false,
+                    stdout: "2\n",
+                }),
                 _ => {}
             }
             s.generics = generics(p, &f.generics);
@@ -335,7 +354,7 @@ impl ModuleApi {
             _ => &[],
         };
         for &(owner, name, signature, result, doc) in builtins {
-            let mut symbol = Symbol::new(path, "builtin", Some(owner), name, signature.to_owned());
+            let mut symbol = Symbol::new(public, "builtin", Some(owner), name, signature.to_owned());
             symbol.result = Some(result.to_owned());
             symbol.doc = Some(doc.to_owned());
             symbols.push(symbol);
@@ -359,7 +378,7 @@ impl ModuleApi {
         }
         imports.sort();
         imports.dedup();
-        Self { path: path.clone(), imports, symbols }
+        Self { path: public.into(), imports, symbols }
     }
 }
 
@@ -378,50 +397,156 @@ pub fn compiler_version() -> Result<String, String> {
     Ok(project.package.version)
 }
 
+// A short, checked example may demonstrate several related declarations.
+// Functions that need caller-owned resources are checked without invoking them.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Usage {
+    members: Vec<String>,
+    source: String,
+    #[serde(default)]
+    check_only: bool,
+}
+
+fn attach_library_usage(modules: &mut [ModuleApi]) -> Result<(), String> {
+    use std::collections::BTreeMap;
+    let mut groups: BTreeMap<String, BTreeMap<String, Usage>> =
+        toml::from_str(include_str!("../../../../docs/reference/library-usage.toml")).map_err(|e| e.to_string())?;
+    for module in modules {
+        let group = &module.path[4..];
+        let mut members: BTreeMap<_, _> = module
+            .symbols
+            .iter_mut()
+            .map(|s| {
+                let key = s.owner.as_ref().map_or_else(|| s.name.clone(), |o| format!("{o}.{}", s.name));
+                (key, s)
+            })
+            .collect();
+        for (name, usage) in groups.remove(group).unwrap_or_default() {
+            let example = Example {
+                id: format!("usage-{group}-{name}"),
+                source: usage.source,
+                stdout: "",
+                check_only: usage.check_only,
+            };
+            if usage.members.is_empty() || example.source.trim().is_empty() {
+                return Err(format!("empty usage {}", example.id));
+            }
+            for key in usage.members {
+                let s = members.get_mut(&key).ok_or_else(|| format!("unknown usage target {group}.{key}"))?;
+                s.examples.push(example.clone());
+            }
+        }
+        for s in members.values() {
+            if s.examples.is_empty() {
+                return Err(format!("missing usage for {}", s.id));
+            }
+        }
+    }
+    if !groups.is_empty() {
+        return Err(format!("unknown usage modules: {:?}", groups.keys()));
+    }
+    Ok(())
+}
+
+// Usage bodies live next to the other reviewed fixtures. Expand each into
+// a standalone program once, so CLI, editor and web views share the source.
+fn attach_usage(modules: &mut [ModuleApi], builtins: &mut ModuleApi) -> Result<(), String> {
+    use std::collections::BTreeMap;
+    type Bodies = BTreeMap<String, Vec<String>>;
+    let mut usage: BTreeMap<String, Bodies> =
+        toml::from_str(include_str!("../../../../docs/reference/usage.toml")).map_err(|e| e.to_string())?;
+    for module in modules.iter_mut().chain([builtins]) {
+        for symbol in &mut module.symbols {
+            let (group, name, import) = match (module.path.as_str(), symbol.owner.as_deref()) {
+                ("builtins", Some("string")) => {
+                    let import = if symbol.name == "ptr" { "import { load } from \"std/memory\"\n\n" } else { "" };
+                    ("string", symbol.name.clone(), import.to_owned())
+                }
+                ("std/math" | "std/text", owner) => {
+                    let group = &module.path[4..];
+                    let name = owner.map_or_else(|| symbol.name.clone(), |o| format!("{o}.{}", symbol.name));
+                    (group, name, format!("import {group} from \"std/{group}\"\n\n"))
+                }
+                _ => continue,
+            };
+            let bodies = usage
+                .get_mut(group)
+                .and_then(|entries| entries.remove(&name))
+                .filter(|bodies| !bodies.is_empty())
+                .ok_or_else(|| format!("missing usage for {}", symbol.id))?;
+            for (i, body) in bodies.iter().enumerate() {
+                let body = body.replace('\n', "\n  ");
+                symbol.examples.push(Example {
+                    id: format!("usage-{group}-{name}-{i}"),
+                    source: format!("{import}export function main(): void {{\n  {body}\n}}\n"),
+                    check_only: false,
+                    stdout: "",
+                });
+            }
+        }
+    }
+    if let Some((group, entries)) = usage.iter().find(|(_, entries)| !entries.is_empty()) {
+        return Err(format!("unknown usage entries for {group}: {:?}", entries.keys()));
+    }
+    Ok(())
+}
+
 pub fn standard() -> Result<Snapshot, String> {
-    // Load each module once, without importing any possibly conflicting names.
-    let source = STD.iter().map(|(path, _)| format!("import {{}} from \"{path}\"\n")).collect::<String>();
+    // Request every public export through the same selective loader as user code.
+    let mut groups: Vec<_> = crate::resolve::exports().iter().collect();
+    groups.sort_by_key(|(path, _)| **path);
+    let mut source = String::new();
+    for (path, names) in groups {
+        let names = names.keys().map(String::as_str).collect::<Vec<_>>().join(", ");
+        source.push_str(&format!("import {{ {names} }} from \"{path}\"\n"));
+    }
+    source.push_str(&format!("import {{}} from \"{}\"\n", crate::resolve::SQLITE));
     let p = crate::check_object(std::path::Path::new("catalog.gl"), &|_| Some(source.clone()), false);
     if let Some(d) = p.diagnostics.first() {
         return Err(format!("{}: {}", p.files[d.file].path, d.diag.message));
     }
-    // Derivation can add private, compiler-generated SourceFiles marked is_std.
-    // Only registry imports are independently addressable by users.
-    let mut modules: Vec<_> = STD
-        .iter()
-        .map(|(path, _)| {
-            let file = p
-                .files
-                .iter()
-                .position(|f| f.path == *path)
-                .ok_or_else(|| format!("missing registered module {path}"))?;
-            Ok::<_, String>(ModuleApi::extract(&p, file))
-        })
-        .collect::<Result<_, _>>()?;
-    let path = "std/package";
-    let symbols = crate::resolve::PACKAGE_NAMES
-        .iter()
-        .map(|name| {
-            let mut s = Symbol::new(path, "constant", None, name, format!("const {name}: string"));
-            s.doc = Some("Resolved from the importing package's gale.toml at compile time.".into());
-            s
-        })
-        .collect();
-    modules.push(ModuleApi { path: path.into(), imports: vec![], symbols });
-    modules.sort_by(|a, b| a.path.cmp(&b.path));
-    for m in &modules {
+    let mut catalog = std::collections::BTreeMap::new();
+    for path in STD.iter().map(|(path, _)| *path).chain([crate::resolve::SQLITE]) {
+        let file =
+            p.files.iter().position(|f| f.path == path).ok_or_else(|| format!("missing registered source {path}"))?;
+        let part = ModuleApi::extract(&p, file);
+        let group = catalog.entry(part.path.clone()).or_insert_with(|| ModuleApi {
+            path: part.path,
+            imports: vec![],
+            symbols: vec![],
+        });
+        group.imports.extend(part.imports);
+        group.symbols.extend(part.symbols);
+    }
+    for name in crate::resolve::PACKAGE_NAMES {
+        let mut s = Symbol::new("builtins", "constant", None, name, format!("const {name}: string"));
+        s.doc = Some("Resolved from the enclosing package's gale.toml at compile time.".into());
+        catalog.get_mut("builtins").unwrap().symbols.push(s);
+    }
+    for m in catalog.values_mut() {
+        m.imports.sort();
+        m.imports.dedup();
+        m.symbols.sort_by(|a, b| a.id.cmp(&b.id));
         for pair in m.symbols.windows(2) {
             if pair[0].id == pair[1].id {
                 return Err(format!("duplicate identity {}", pair[0].id));
             }
         }
     }
+    let mut builtins = catalog.remove("builtins").unwrap();
+    let packages = vec![catalog.remove(crate::resolve::SQLITE).unwrap()];
+    let mut modules: Vec<_> = catalog.into_values().collect();
+    attach_usage(&mut modules, &mut builtins)?;
+    attach_library_usage(&mut modules)?;
     let mut snapshot = Snapshot {
         compiler_version: compiler_version()?,
         revision: option_env!("GALE_REVISION"),
         target: format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS),
         snapshot_id: String::new(),
         modules,
+        builtins,
+        packages,
     };
     snapshot.snapshot_id = digest(&serde_json::to_vec(&snapshot).unwrap());
     Ok(snapshot)
@@ -430,5 +555,5 @@ pub fn standard() -> Result<Snapshot, String> {
 #[test]
 fn catalog() {
     let s = standard().unwrap();
-    assert_eq!(s.modules.len(), STD.len() + 1);
+    assert_eq!(s.modules.len(), 15);
 }

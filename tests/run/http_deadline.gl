@@ -1,3 +1,4 @@
+import { decode } from "std/text"
 import { sendCancellable, postTimeout, HttpError, HttpRequest } from "std/http"
 import { listen, localAddress, accept, read, writeAll, NetError, TcpListener } from "std/net"
 import { spawn, cancellationToken, cancel, CancellationToken } from "std/task"
@@ -8,7 +9,7 @@ import { print } from "std/io"
 function stallTLS(listener: TcpListener, token: CancellationToken): bool throws NetError {
   const client = try accept(listener, 5000)
   const hello = try read(client, 8192)
-  if (hello == null || hello.byteAt(0) != 22) return false
+  if (hello == null || hello[0] != 22) return false
   cancel(token)
   while ((try read(client, 8192)) != null) {}
   return true
@@ -25,7 +26,7 @@ function stallBody(listener: TcpListener): bool throws NetError {
   while (!request.includes("\r\n\r\n")) {
     const next = try read(client, 1024)
     if (next == null) return false
-    request += next
+    request += (decode(next) ?? "")
   }
   try writeAll(client, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\npart")
   return (try read(client, 1)) == null

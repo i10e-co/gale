@@ -1,5 +1,5 @@
 // Foreground POSIX runner for std/command. The argv, entry and token pointers
-// are borrowed across the ABI; the returned Str is newly allocated.
+// are borrowed across the ABI; the returned byte array is newly allocated.
 import {
   address, addressOf, atomicLoad, atomicStore, bytesAddress,
   functionAddress, invoke, load, loadByte, loadInt, pointer, staticWord, storeByte, storeInt
@@ -8,7 +8,7 @@ import {
 extern "C" {
   function gale_alloc(n: int): int
   function gale_free(p: int): void
-  function gale_str_new(bytes: int, len: int): int
+  function gale_bytes_new(bytes: int, len: int): int
   function gale_cancel_requested(token: int): int
   function gale_foreground_trylock(): bool
   function gale_foreground_unlock(): void
@@ -134,7 +134,7 @@ function encode(out: Capture, result: Outcome): int {
       memcpy(payload + HALF, out.data + HALF + wrap, HALF - wrap)
       memcpy(payload + CAPACITY - wrap, out.data + HALF, wrap)
     }
-    const raw = gale_str_new(p - 4, payload - p + 4 + size)
+    const raw = gale_bytes_new(p - 4, payload - p + 4 + size)
     gale_free(buf)
     return raw
   }
@@ -429,12 +429,12 @@ export function gale_command_run_cancellable(args: int, seconds: int, entry: int
 
 export function gale_command_run_streaming(args: int, seconds: int, entry: int, token: int, callback: int, context: int): int {
   unsafe {
-    if (cancelled(token)) return gale_str_new(bytesAddress("I1300\n"), 6)
+    if (cancelled(token)) return gale_bytes_new(bytesAddress("I1300\n"), 6)
     // Reject a concurrent command rather than queueing it. Share the process-
     // wide signal lock with the terminal for the entire install/restore span.
     if (!gale_foreground_trylock()) {
       const error = bytesAddress("F1250\nforeground operation already in progress")
-      return gale_str_new(error, strlen(error))
+      return gale_bytes_new(error, strlen(error))
     }
     // Both ABIs put the handler first and the mask at offset 8. Allocate
     // for Linux LP64's larger sigaction (Darwin uses just 16 bytes).

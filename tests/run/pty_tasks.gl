@@ -1,9 +1,11 @@
-import { Pty, PtyError, spawnPty, ptyOptions } from "std/pty"
-import { spawn, sleep, cancellationToken, cancel, CancellationToken, Channel } from "std/task"
-import { fromByte } from "std/bytes"
+import { decode } from "std/text"
+import { Pty, PtyError, spawnPty, ptyOptions } from "std/terminal"
+import { spawn, cancellationToken, cancel, CancellationToken, Channel } from "std/task"
+import { sleepMs } from "std/time"
 
 function reader(p: Pty, token: CancellationToken): string throws PtyError {
-  return (try p.readCancellable(100, 3000, token)) ?? "EOF"
+  const data = try p.readCancellable(100, 3000, token)
+  return data == null ? "EOF" : (decode(data) ?? "")
 }
 function writer(p: Pty, token: CancellationToken): int throws PtyError {
   try p.writeAllCancellable("x".repeat(4194304), 3000, token)
@@ -18,7 +20,7 @@ function until(p: Pty, marker: string): void throws PtyError {
   while (!text.includes(marker)) {
     const bytes = try p.readCancellable(4096, 3000, cancellationToken())
     if (bytes == null) panic(text)
-    text += bytes
+    text += (decode(bytes) ?? "")
   }
 }
 function machine(): Pty throws PtyError {
@@ -44,7 +46,7 @@ function jobControl(): void throws PtyError {
   try until(p, "PROMPT>")
   try p.writeAll("sh -c 'printf RUNNING; exec sleep 10'\r")
   try until(p, "RUNNING")
-  try p.writeAll(fromByte(26))
+  try p.writeAll("\u{1a}")
   try until(p, "PROMPT>")
   try p.writeAll("kill -KILL %1; printf ALIVE\r")
   try until(p, "ALIVE")
@@ -65,7 +67,7 @@ export function main(): void throws PtyError {
   spawn(() => { reads.send(catch (reader(a, stop)) { e => e.kind }) })
   spawn(() => { waits.send(catch (waiter(a, stop, 3000)) { e => e.kind }) })
   spawn(() => { writes.send(catch (writer(a, stop)) { e => e.kind == "cancelled" ? e.written : -1 }) })
-  sleep(100)
+  sleepMs(100)
   try a.resize(110, 33)
   assert((try a.size()).cols == 110 && (try b.size()).cols == 80)
   assert((catch (waiter(b, fresh, 20)) { e => e.kind }) == "timeout")
@@ -75,7 +77,7 @@ export function main(): void throws PtyError {
   spawn(() => { reads.send(catch (reader(a, fresh)) { e => e.kind }) })
   spawn(() => { waits.send(catch (waiter(a, fresh, 3000)) { e => e.kind }) })
   spawn(() => { writes.send(catch (writer(a, fresh)) { e => e.kind == "closed" ? 1 : -1 }) })
-  sleep(50)
+  sleepMs(50)
   a.close()
   assert(reads.receive() == "closed" && writes.receive() == 1 && waits.receive() == "9")
   assert((try a.wait()).signal == 9)

@@ -1,3 +1,4 @@
+import { decode } from "std/bytes"
 import { Codec } from "std/codec"
 import { CancellationToken, cancellationToken, isCancelled } from "std/task"
 import { millis } from "std/time"
@@ -230,7 +231,7 @@ export function use(api: Router, intercept: (Context, Route, (Context) => Reply)
 export function credential(ctx: Context): string {
   let auth = ""
   for (const line of ctx.headers) {
-    if (line.toLowerCase().startsWith("authorization:")) {
+    if (line.toLowercaseAscii().startsWith("authorization:")) {
       if (auth != "") return ""
       auth = line.slice(14, line.length).trim()
     }
@@ -290,8 +291,8 @@ export function invoke<I, O>(api: Router, spec: Contract<I, O>, ctx: Context, in
 
 // Build one JSON object from REST sources. Never splice unchecked text into
 // JSON or allow body fields to shadow a path/header binding.
-function mapped(ep: Endpoint, req: Request): string {
-  const body = req.body == "" ? "{}" : getRaw(req.body, "")
+function mapped(ep: Endpoint, req: Request, textBody: string): string {
+  const body = textBody == "" ? "{}" : getRaw(textBody, "")
   if (!body.startsWith("{")) return ""
   let text = body.slice(0, body.length - 1)
   for (const binding of ep.route.mappings) {
@@ -337,7 +338,7 @@ export function dispatch(api: Router, req: Request): Response {
     selected = ep
   }
   if (selected == null) return http(reject({ status: 404, code: "NOT_FOUND", message: "Not found" }))
-  if (req.body != "" && header(req, "content-type").split(";")[0].trim().toLowerCase() != "application/json") {
+  if (req.body.length != 0 && header(req, "content-type").split(";")[0].trim().toLowercaseAscii() != "application/json") {
     return http(reject({ status: 415, code: "CONTENT_TYPE", message: "Expected application/json" }))
   }
   let ctx = context()
@@ -345,7 +346,9 @@ export function dispatch(api: Router, req: Request): Response {
   ctx.token = req.token
   ctx.disconnected = req.disconnected
   ctx.headers = req.headers
-  const body = rpc ? req.body : mapped(selected, req)
+  const text = decode(req.body)
+  if (text == null) return http(invalid("Invalid UTF-8"))
+  const body = rpc ? text : mapped(selected, req, text)
   if (body == "") return http(invalid("Missing or invalid request data"))
   return http(execute(selected, ctx, body))
 }

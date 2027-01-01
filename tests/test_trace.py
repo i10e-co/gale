@@ -246,7 +246,7 @@ class Trace(unittest.TestCase):
     def test_dev_viewer(self):
         (self.root / "gale.toml").write_text('[package]\nname="demo"\nversion="1.0.0"\nentry="main.gl"\n')
         (self.root / "main.gl").write_text(
-            'import { begin, finish } from "std/telemetry"\nexport function main(): void { assert(finish(begin("dev", "ping", null), null)) }\n'
+            'import { begin, finish } from "std/log"\nexport function main(): void { assert(finish(begin("dev", "ping", null), null)) }\n'
         )
         run = subprocess.run([GLC, "dev", "--traces"], cwd=self.root, timeout=20, capture_output=True, check=True)
         self.assertIn(b"Local traces: http://127.0.0.1:", run.stderr)

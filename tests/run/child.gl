@@ -1,12 +1,13 @@
-import { Child, ChildError, childOptions, spawnChild } from "std/command"
+import { decode } from "std/text"
+import { Child, ChildError, childOptions, spawnChild } from "std/process"
 import { cancellationToken, cancel, spawn, Channel } from "std/task"
 
 function drain(p: Child): string throws ChildError {
-  let data = ""
+  let data: u8[] = []
   while (true) {
     const part = try p.readCancellable(4096, 3000, cancellationToken())
-    if (part == null) return data
-    data += part
+    if (part == null) return decode(data) ?? ""
+    for (const b of part) data.push(b)
   }
 }
 
@@ -39,6 +40,20 @@ export function main(): void throws ChildError {
   assert(done.receive() == payload)
   assert((try c.wait()).code == 0)
   c.close()
+  const binary = try spawnChild(childOptions("/bin/cat", []))
+  const bytes: u8[] = [0, 255, 128]
+  try binary.writeAllBytes([])
+  try binary.writeAllBytesCancellable(bytes, 3000, cancellationToken())
+  try binary.closeInput()
+  let result: u8[] = []
+  while (true) {
+    const chunk = try binary.read(2)
+    if (chunk == null) break
+    result = result.concat(chunk)
+  }
+  assert(result == bytes)
+  assert((try binary.wait()).code == 0)
+  binary.close()
   const dead = try spawnChild(childOptions("/bin/sh", ["-c", "exit 0"]))
   assert((try dead.wait()).code == 0)
   let failed = false

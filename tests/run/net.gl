@@ -1,5 +1,4 @@
-import { listen, localAddress, connect, accept, read, writeAll, finish, NetError, TcpListener, TcpStream } from "std/net"
-import { fromByte } from "std/bytes"
+import { listen, localAddress, connect, accept, read, writeBytes, writeBytesTimeout, finish, NetError, TcpListener, TcpStream } from "std/net"
 import { print } from "std/io"
 
 function waiting(listener: TcpListener): bool throws NetError {
@@ -12,12 +11,12 @@ function invalid(): bool throws NetError {
   return false
 }
 
-function drain(stream: TcpStream): string throws NetError {
-  let result = ""
+function drain(stream: TcpStream): u8[] throws NetError {
+  let result: u8[] = []
   while (true) {
     const part = try read(stream, 2)
     if (part == null) break
-    result += part
+    for (const b of part) result.push(b)
   }
   return result
 }
@@ -29,12 +28,12 @@ export function main(): void throws NetError {
   const addr = try localAddress(listener)
   const client = try connect(addr, 3000)
   const peer = try accept(listener, 3000)
-  const message = "a\0é" + fromByte(255)
-  try writeAll(client, message)
+  const message: u8[] = [97, 0, 195, 169, 255]
+  try writeBytes(client, message)
   try finish(client)
   const received = try drain(peer)
   assert(received == message)
-  try writeAll(peer, received)
+  try writeBytesTimeout(peer, received, 3000)
   try finish(peer)
   const reply = try drain(client)
   assert(reply == message)

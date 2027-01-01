@@ -9,7 +9,7 @@ export function main(): void {
   print("a,b,,c".split(","))
   print(["x", "y", "z"].join("-"))
   print("  padded  ".trim() + "|")
-  print("Hello".toUpperCase() + " " + "Hello".toLowerCase())
+  print("Hello".toUppercaseAscii() + " " + "Hello".toLowercaseAscii())
   print("abcdef".slice(1, 4))
   print("abcdef".indexOf("cd"))
   print("abcdef".includes("z"))

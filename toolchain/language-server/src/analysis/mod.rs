@@ -165,12 +165,36 @@ impl Analysis {
         word_of(&self.tokens[i]).map(|_| i)
     }
 
+    fn namespace_at(&self, dot: usize) -> Option<&'static check::reference::ModuleApi> {
+        let token = self.tokens.get(dot.checked_sub(1)?)?;
+        let def = scope::lookup(&self.defs, word_of(token)?, token.span.start)?;
+        if def.kind != DefKind::Import {
+            return None;
+        }
+        self.module.items.iter().find_map(|item| {
+            let Item::Import(imp) = item else { return None };
+            if imp.namespace.as_ref()?.span != def.name_span {
+                return None;
+            }
+            scope::module_api(&imp.path)
+        })
+    }
+
     fn resolve(&self, offset: u32) -> Option<Resolved> {
         let i = self.word_token_at(offset)?;
         let tok = &self.tokens[i];
         let name = word_of(tok)?;
 
         if i > 0 && is_dot(&self.tokens[i - 1]) {
+            if let Some(module) = self.namespace_at(i - 1) {
+                let symbol = module.symbols.iter().find(|s| s.owner.is_none() && s.name == name)?;
+                return Some(Resolved {
+                    detail: symbol.signature.clone(),
+                    doc: symbol.doc.clone(),
+                    target: None,
+                    span: tok.span,
+                });
+            }
             let ty = self.receiver_type(i - 1)?;
             let m = members_of(&self.module, &self.src, &ty).into_iter().find(|m| m.name == name)?;
             return Some(Resolved { detail: m.detail, doc: m.doc, target: m.name_span, span: tok.span });
@@ -301,6 +325,24 @@ impl Analysis {
         let base = if patched.diagnostics.len() <= self.diagnostics.len() { &patched } else { self };
 
         if let Some(i) = before.filter(|&i| is_dot(&self.tokens[i])) {
+            if let Some(module) = base.namespace_at(i) {
+                return module
+                    .symbols
+                    .iter()
+                    .filter(|s| s.owner.is_none())
+                    .map(|s| CompletionItem {
+                        label: s.name.clone(),
+                        kind: match s.kind {
+                            "function" => CompletionKind::Function,
+                            "constant" => CompletionKind::Constant,
+                            "interface" => CompletionKind::Interface,
+                            _ => CompletionKind::Type,
+                        },
+                        detail: Some(s.signature.clone()),
+                        doc: s.doc.clone(),
+                    })
+                    .collect();
+            }
             let Some(ty) = base.receiver_type(i) else { return Vec::new() };
             return members_of(&base.module, &base.src, &ty)
                 .into_iter()

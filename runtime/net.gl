@@ -6,6 +6,9 @@ extern "C" {
   function gale_obj_new(size: int, drop: int): int
   function gale_alloc(n: int): int
   function gale_free(p: int): void
+  function gale_take_bytes(buf: int): int
+  function gale_bytes_new(p: int, n: int): int
+  function gale_utf8_valid(p: int, n: int): bool
   function gale_str_new(bytes: int, len: int): int
   function gale_cancel_requested(token: int): int
   function gale_clock(): int
@@ -66,6 +69,7 @@ function text(s: string): int {
 function tagged(prefix: string, cstr: int, suffix: string): int {
   unsafe {
     const n = strlen(cstr)
+    if (!gale_utf8_valid(cstr, n)) return text("-invalid UTF-8 in socket diagnostic")
     const len = prefix.length + n + suffix.length
     const buf = gale_alloc(len)
     memcpy(buf, bytesAddress(prefix), prefix.length)
@@ -327,7 +331,7 @@ export function gale_tcp_read_cancellable(stream: int, limit: int, ms: int, toke
     const deadline = gale_clock() + (ms > 0 ? ms : socket.timeout)
     while (true) {
       const ready = waitUntil(socket.fd, 1, deadline, token)
-      if (ready != 0) return status(ready)
+      if (ready != 0) return gale_take_bytes(status(ready))
       const buf = gale_alloc(limit + 1)
       storeByte(buf, 43) // '+' precedes arbitrary binary data
       const n = recv(socket.fd, buf + 1, limit, 0)
@@ -335,9 +339,9 @@ export function gale_tcp_read_cancellable(stream: int, limit: int, ms: int, toke
         const err = gale_errno()
         gale_free(buf)
         if (err == 4 || err == (gale_darwin() ? 35 : 11)) continue
-        return status(err)
+        return gale_take_bytes(status(err))
       }
-      const result = gale_str_new(buf, n == 0 ? 0 : n + 1)
+      const result = gale_bytes_new(buf, n == 0 ? 0 : n + 1)
       gale_free(buf)
       return result
     }
@@ -349,14 +353,18 @@ export function gale_tcp_write(stream: int, data: int, finish: int): int {
 }
 
 export function gale_tcp_write_timeout(stream: int, data: int, finish: int, ms: int): int {
-  return writeBytes(stream, data, finish, ms, 0)
+  return writeBytes(stream, data, 16, finish, ms, 0)
 }
 
 export function gale_tcp_write_cancellable(stream: int, data: int, ms: int, token: int): int {
-  return writeBytes(stream, data, 0, ms, token)
+  return writeBytes(stream, data, 16, 0, ms, token)
 }
 
-function writeBytes(stream: int, data: int, finish: int, ms: int, token: int): int {
+export function gale_tcp_write_bytes(stream: int, data: int, ms: int, token: int): int {
+  return writeBytes(stream, data, 48, 0, ms, token)
+}
+
+function writeBytes(stream: int, data: int, header: int, finish: int, ms: int, token: int): int {
   const fd = value(stream).fd
   unsafe {
     if (finish != 0) {
@@ -376,7 +384,7 @@ function writeBytes(stream: int, data: int, finish: int, ms: int, token: int): i
         const ready = waitUntil(fd, 4, deadline, token)
         if (ready != 0) return status(ready)
       }
-      const n = send(fd, data + 16 + sent, len - sent, flags)
+      const n = send(fd, data + header + sent, len - sent, flags)
       if (n < 0) {
         const err = gale_errno()
         if (err == (mac ? 35 : 11)) continue

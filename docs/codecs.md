@@ -5,9 +5,7 @@ field lists, build scripts, runtime type registry or registration calls are
 needed. The following is a complete program:
 
 ```gl
-import { stringify, decode, schema, JsonError } from "std/json"
-import { codec, refine } from "std/codec"
-import { fieldNames, typeName } from "std/reflect"
+import { stringify, decode, schema, JsonError, codec, refine } from "std/json"
 import { print } from "std/io"
 
 type Line = { item: string, count: int }
@@ -43,8 +41,8 @@ errors use offset 0 and a path such as `$.lines[0].count: expected integer`.
   written in resolved field order. Each field is required, even if nullable.
   Unknown fields, duplicates, missing keys and scalar coercions are rejected.
   For `int` use signed 64-bit integer tokens, not `1e0` or `1.0`. Use finite
-  floats and UTF-8 strings; JSON has no NaN/Infinity, and `std/json.quote`
-  replaces malformed UTF-8. JavaScript clients should use strings for IDs
+  floats and UTF-8 strings; JSON has no NaN/Infinity. Use `std/text.decode`
+  to reject malformed UTF-8 before parsing. JavaScript clients should use strings for IDs
   outside the exact `number` range.
 - String-literal enums (`"open" | "closed"`) and records discriminated by
   distinct literal strings on a common field (`{ kind: "add", qty: int } |
@@ -80,7 +78,7 @@ function copy<T>(value: T): T throws JsonError {
 function treeCodec<T>(): Codec<Tree<T>> { return codec<Tree<T>>() }
 ```
 
-With `Codec` imported from `std/codec`, these functions work without a
+With `Codec` imported from `std/json`, these functions work without a
 codec parameter. For example, `treeCodec<int>()` accepts
 `{"data":1,"children":[{"data":2,"children":[]}]}`. Recursive records and
 unions, including mutually recursive types, must have finite in-memory
@@ -95,8 +93,8 @@ substitutes resolved fields and variants, and checks private in-memory Gale
 helpers once per concrete derivation. Both backends use these helpers. A
 bad instantiation is diagnosed at the concrete call, with the unsupported
 field path. An unused open function needs no codec. You can still pass a
-`Codec<T>` explicitly to override the representation. Reflection in
-`std/reflect` is limited to compile-time `typeName<T>()` and record
+`Codec<T>` explicitly to override the representation. Built-in reflection
+is limited to compile-time `typeName<T>()` and record
 `fieldNames<T>()`; there is no dynamic access to untyped memory.
 See [generic and recursive examples](../tests/run/derive_shapes.gl).
 
@@ -127,7 +125,7 @@ regeneration step when a model changes.
 
 Validation caps input at 1 MiB and 64 nested containers before invoking the decoder. On failure it inspects the compiler-derived schema with a separate depth and visit budget. A custom decoder is application code: it must bound its own work. `refine` does not transmit its callback to the client. Keep business rules and effectful checks at the server; use only safe public error messages on an RPC input codec.
 
-`codec<T>().schema` describes the structural wire type using JSON Schema draft 2020-12. `std/rpcDocs.openapi` embeds the corresponding representation in OpenAPI 3.1 and rewrites recursive references. The TypeScript generator emits synchronous Standard Schema v1 validators in `schemas[procedureName].input` and `.output`. They validate already parsed values, return the original value on success, and reject unsupported keywords rather than ignoring constraints. There is no runtime JavaScript dependency in a native application. The optional typed client generator owns the adapter so the wire schema, types and validator are generated together.
+`codec<T>().schema` describes the structural wire type using JSON Schema draft 2020-12. `std/rpc.openapi` embeds the corresponding representation in OpenAPI 3.1 and rewrites recursive references. The TypeScript generator emits synchronous Standard Schema v1 validators in `schemas[procedureName].input` and `.output`. They validate already parsed values, return the original value on success, and reject unsupported keywords rather than ignoring constraints. There is no runtime JavaScript dependency in a native application. The optional typed client generator owns the adapter so the wire schema, types and validator are generated together.
 
 The JavaScript adapter accepts safe integers only; Gale can additionally decode integers through the signed 64-bit limits. JavaScript numbers do not preserve JSON token spelling, duplicate object keys or the distinction between `2` and `2.0`. A custom codec may transform input or enforce rules not represented by its structural schema. Neither a server callback nor an arbitrary transformation is portable; the generated validator makes no such guarantee. Test those rules independently. Run `sh tests/schema/check.sh` to check the shared order and tagged union fixtures with both Gale and an independent Standard Schema consumer.
 

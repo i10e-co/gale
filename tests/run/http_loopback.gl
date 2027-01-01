@@ -1,3 +1,4 @@
+import { decode } from "std/text"
 import { send, sendCancellable, HttpError, HttpRequest } from "std/http"
 import { listen, localAddress, accept, read, writeAll, NetError, TcpListener } from "std/net"
 import { spawn, cancellationToken, cancel, CancellationToken } from "std/task"
@@ -9,7 +10,7 @@ function serve(listener: TcpListener): bool throws NetError {
   while (!request.includes("\r\n\r\n")) {
     const data = try read(client, 1024)
     if (data == null || request.length > 8192) return false
-    request += data
+    request += (decode(data) ?? "")
   }
   if (!request.startsWith("GET /item HTTP/1.") || !request.includes("X-Example: hello")) return false
   try writeAll(client, "HTTP/1.1 404 Not Found\r\nContent-Length: 3\r\nConnection: close\r\n\r\na\0b")
@@ -22,7 +23,7 @@ function interrupt(listener: TcpListener, token: CancellationToken): bool throws
   while (!request.includes("\r\n\r\n")) {
     const data = try read(client, 1024)
     if (data == null) return false
-    request += data
+    request += (decode(data) ?? "")
   }
   cancel(token)
   return (try read(client, 1)) == null

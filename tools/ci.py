@@ -52,7 +52,7 @@ def message_error(message):
     if len(title) > 100:
         return "header longer than 100 characters"
     if not HEADER.fullmatch(title):
-        return "expected type(scope): lowercase summary, e.g. fix(std/fs): close the file"
+        return "expected type(scope): lowercase summary, e.g. fix(std/io): close the file"
     if title != title.rstrip() or title.endswith(".") or "  " in title or not title.isprintable():
         return "use single spaces, no trailing whitespace or final period"
     if len(lines) > 1 and lines[1]:

@@ -89,8 +89,8 @@ impl Server {
     if (op != "outline") {
       const pos = msg.get("/params/position")
       if (pos == null) return error(id, -32602, "missing field `position`")
-      line = parseInt(pos.raw("/line")) ?? -1
-      character = parseInt(pos.raw("/character")) ?? -1
+      line = pos.integer("/line") ?? -1
+      character = pos.integer("/character") ?? -1
       if (line < 0 || line > 4294967295) {
         if (pos.get("/line") == null && !pos.raw("").startsWith("{")) return invalidType(id, pos.raw(""), "struct Position")
         return invalidNumber(id, "line", pos.raw("/line"))

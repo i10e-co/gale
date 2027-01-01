@@ -164,7 +164,7 @@ export function extract(headers: string[], trusted: bool): Propagation | null {
   for (const line of headers) {
     const colon = line.indexOf(":")
     if (colon < 0 || colon > 11) continue
-    const name = line.slice(0, colon).toLowerCase()
+    const name = line.slice(0, colon).toLowercaseAscii()
     if (name == "traceparent") {
       if (parent != null || line.length > 128) return null
       parent = parseParent(line.slice(colon + 1, line.length).trim())
@@ -183,7 +183,7 @@ export function inject(headers: string[], ctx: TraceContext, state: string, trus
   let result: string[] = []
   for (const line of headers) {
     const colon = line.indexOf(":")
-    if (colon >= 0 && ["traceparent", "tracestate", "baggage"].includes(line.slice(0, colon).trim().toLowerCase())) continue
+    if (colon >= 0 && ["traceparent", "tracestate", "baggage"].includes(line.slice(0, colon).trim().toLowercaseAscii())) continue
     result.push(line)
   }
   if (trusted && valid(ctx.trace, 32) && valid(ctx.span, 16)) {

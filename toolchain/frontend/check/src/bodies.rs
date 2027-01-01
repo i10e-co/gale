@@ -788,6 +788,17 @@ impl<'r, 'p> Checker<'r, 'p> {
 
     // ---------- Expressions ----------
 
+    // Qualified names use the same checking and lowering as named imports.
+    // A local binding with the same name still gets ordinary member lookup.
+    fn qualified(&mut self, e: &ast::Expr) -> Option<ast::Ident> {
+        let AK::Member { object, name, optional: false } = &e.kind else { return None };
+        let AK::Ident(alias) = &object.kind else { return None };
+        if !self.r.env.namespaces.contains(&(self.file, alias.name.clone())) || self.lookup(&alias.name).is_some() {
+            return None;
+        }
+        Some(ast::Ident { name: format!("{}.{}", alias.name, name.name), span: e.span })
+    }
+
     fn check_expr(&mut self, e: &ast::Expr, expected: Option<&Ty>) -> Expr {
         let allow_throw = std::mem::take(&mut self.allow_throw);
         let span = e.span;
@@ -846,7 +857,13 @@ impl<'r, 'p> Checker<'r, 'p> {
                 Expr::new(ExprKind::If { cond: Box::new(c), then: Box::new(a), else_: Box::new(b) }, ty, span)
             }
             AK::Call { callee, args } => self.check_call(callee, args, expected, span, allow_throw),
-            AK::Member { object, name, optional } => self.check_member(object, name, *optional, span),
+            AK::Member { object, name, optional } => {
+                if let Some(id) = self.qualified(e) {
+                    self.check_ident(&id, expected)
+                } else {
+                    self.check_member(object, name, *optional, span)
+                }
+            }
             AK::Index { object, index } => self.check_index(object, index, span),
             AK::Lambda { params, body } => self.check_lambda(params, body, expected, None, span),
             AK::New { ty, args } => self.check_new(ty, args, expected, span),
@@ -992,6 +1009,18 @@ impl<'r, 'p> Checker<'r, 'p> {
             return self.read_binding(&b, span);
         }
         let file = self.file;
+        if crate::resolve::PACKAGE_NAMES.contains(&id.name.as_str()) && self.r.env.lookup(file, &id.name).is_none() {
+            match self.r.package_module(file) {
+                Ok(package) => {
+                    let sym = self.r.env.own[package][&id.name].0;
+                    self.r.env.imported[file].insert(id.name.clone(), sym);
+                }
+                Err(message) => {
+                    self.err(span, message);
+                    return Expr::error(span);
+                }
+            }
+        }
         match self.r.env.lookup(file, &id.name) {
             Some(Sym::Const(c)) => {
                 let ty = self.prog().consts[c].ty.clone();
@@ -1918,7 +1947,8 @@ impl<'r, 'p> Checker<'r, 'p> {
         allow_throw: bool,
     ) -> Expr {
         let args = &arguments.values;
-        let call = match &callee.kind {
+        let qualified = self.qualified(callee).map(AK::Ident);
+        let call = match qualified.as_ref().unwrap_or(&callee.kind) {
             AK::Ident(id) => match self.lookup(&id.name) {
                 None => {
                     if let Some(t) = builtin_type(&id.name) {
@@ -1960,7 +1990,8 @@ impl<'r, 'p> Checker<'r, 'p> {
             },
             AK::Member { object, name, optional } => {
                 // `Type.function(...)` calls a function without `self`.
-                if let AK::Ident(tid) = &object.kind
+                let receiver = self.qualified(object).map(AK::Ident);
+                if let AK::Ident(tid) = receiver.as_ref().unwrap_or(&object.kind)
                     && self.lookup(&tid.name).is_none()
                     && let Some(Sym::Type(type_id)) = self.r.env.lookup(self.file, &tid.name)
                 {

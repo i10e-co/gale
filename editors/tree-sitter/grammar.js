@@ -69,7 +69,7 @@ module.exports = grammar({
     // ---------- Items ----------
 
     import_declaration: ($) =>
-      seq('import', '{', commaSep($.identifier), '}', 'from', field('source', $.string)),
+      seq('import', choice(seq('{', commaSep($.identifier), '}'), field('namespace', $.identifier)), 'from', field('source', $.string)),
 
     function_declaration: ($) =>
       seq(
@@ -179,6 +179,7 @@ module.exports = grammar({
     _type_primary: ($) =>
       choice(
         typeId($),
+        $.qualified_type,
         $.generic_type,
         $.object_type,
         $.literal_type,
@@ -204,7 +205,9 @@ module.exports = grammar({
 
     parenthesized_type: ($) => seq('(', $._type, ')'),
 
-    generic_type: ($) => seq(field('name', typeId($)), field('arguments', $.type_arguments)),
+    qualified_type: ($) => seq($.identifier, '.', typeId($)),
+
+    generic_type: ($) => seq(field('name', choice(typeId($), $.qualified_type)), field('arguments', $.type_arguments)),
 
     type_arguments: ($) => seq('<', commaSep1($._type), '>'),
 

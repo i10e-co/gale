@@ -1,3 +1,4 @@
+import { encode, decode } from "std/text"
 import { HttpClient, HttpRequest, HttpError, httpClient, closeClient, streamWith, sendWith,
   readChunk, beginUploadWith, writeChunk, finishUpload, abortStream } from "std/http"
 import { listen, localAddress, accept, read, writeAll, NetError, TcpListener, TcpStream } from "std/net"
@@ -14,7 +15,7 @@ function receive(socket: TcpStream, upload: bool): string throws NetError {
   while (!message.endsWith(ending)) {
     const more = try read(socket, 1024)
     if (more == null || message.length > 8192) return ""
-    message += more
+    message += (decode(more) ?? "")
   }
   assert(message.startsWith("POST /"))
   if (upload) assert(message.includes("Transfer-Encoding: chunked\r\n"))
@@ -57,7 +58,7 @@ function limits(listener: TcpListener, base: string): void throws HttpError {
   const client = httpClient()
   const firstToken = cancellationToken()
   const one = try streamWith(client, request(base + "/1"), firstToken)
-  assert((try readChunk(one.body)) == "x")
+  assert((try readChunk(one.body)) == encode("x"))
   // The final data byte isn't EOF: another task holding an alias may not
   // pipeline a request ahead of the unread zero chunk and trailers.
   const busy = new Channel<string>()
@@ -72,7 +73,7 @@ function limits(listener: TcpListener, base: string): void throws HttpError {
   const up = try beginUploadWith(client, request(base + "/2"), cancellationToken())
   try writeChunk(up, "x")
   const two = try finishUpload(up)
-  assert((try readChunk(two.body)) == "x" && (try readChunk(two.body)) == null)
+  assert((try readChunk(two.body)) == encode("x") && (try readChunk(two.body)) == null)
   for (let i = 3; i <= 17; i++) {
     const res = try sendWith(client, request(base + "/" + string(i)), cancellationToken())
     assert(res.status == 200 && res.body == "x")

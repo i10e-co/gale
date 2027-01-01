@@ -1,5 +1,5 @@
-import { fromBytes } from "std/bytes"
-import { runStreaming, CommandError } from "std/command"
+import { encode, decode } from "std/text"
+import { runStreaming, CommandError } from "std/process"
 import { Mutex, cancellationToken, cancel } from "std/task"
 
 export function main(): void throws CommandError {
@@ -7,23 +7,24 @@ export function main(): void throws CommandError {
   const ready = new Mutex("")
   const wait = ["/bin/sh", "-c", "printf ready >&2; exec /bin/sleep 30"]
   const stopped = try runStreaming(wait, 3, "", token, (chunk) => {
-    ready.lock((inout text) => { text += chunk })
+    ready.lock((inout text) => { text += decode(chunk) ?? "" })
     cancel(token)
   })
   assert(stopped.interrupted && !stopped.timedOut && stopped.code == 130)
-  assert(stopped.output == "ready" && stopped.omitted == 0)
-  assert(ready.lock((inout text) => text) == stopped.output)
+  assert(decode(stopped.output) == "ready" && stopped.omitted == 0)
+  assert(ready.lock((inout text) => text) == (decode(stopped.output) ?? ""))
 
-  const received = new Mutex("")
+  const empty: u8[] = []
+  const received = new Mutex(empty)
   const body = "0123456789abcdef".repeat(4096)
   const script = "printf '%s' \"$1\"; printf '\\000\\377err' >&2; exit 7"
   const argv = ["/bin/sh", "-c", script, "sh", body]
   const result = try runStreaming(argv, 5, "", cancellationToken(), (chunk) => {
-    received.lock((inout text) => { text += chunk })
+    received.lock((inout bytes) => { for (const b of chunk) bytes.push(b) })
   })
-  const all = body + fromBytes([0, 255]) + "err"
+  const all = encode(body).concat([0, 255]).concat(encode("err"))
   assert(received.lock((inout text) => text) == all)
   assert(result.code == 7 && !result.timedOut && !result.interrupted)
-  assert(result.output == all.slice(0, 15000) + all.slice(-15000, all.length))
+  assert(result.output == all.slice(0, 15000).concat(all.slice(-15000, all.length)))
   assert(result.omitted == all.length - 30000)
 }

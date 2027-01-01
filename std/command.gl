@@ -1,4 +1,5 @@
 import { Pty, PtyError, PtyExit, spawnDuplex, finishInput } from "std/pty"
+import { decode } from "std/bytes"
 import { address, addressOf, functionAddress, load, pointer } from "std/memory"
 import { CancellationToken, cancellationToken } from "std/task"
 
@@ -7,7 +8,7 @@ export type CommandResult = {
   // Process status, with interruption reported as 130. Inspect the flags separately.
   code: int,
   // Captured bytes. On truncation this joins a prefix and suffix that may split UTF-8.
-  output: string,
+  output: u8[],
   // Number of bytes missing between the retained halves of output.
   omitted: int,
   // True when execution exceeded the requested time budget.
@@ -24,15 +25,15 @@ export type CommandError = {
 type OutputChunk = extern "C" { context: int, data: int, length: int }
 
 extern "C" {
-  function gale_command_run_streaming(argv: string[], seconds: int, overrideEnv: string, token: CancellationToken, callback: int, context: int): string
-  function gale_str_new(data: *u8, length: int): string
+  function gale_command_run_streaming(argv: string[], seconds: int, overrideEnv: string, token: CancellationToken, callback: int, context: int): u8[]
+  function gale_bytes_new(data: int, length: int): u8[]
 }
 
 function deliver(p: int): void {
   unsafe {
     const chunk = load(pointer<OutputChunk>(p))
-    const send = load(pointer<(chunk: string) => void>(chunk.context))
-    send(gale_str_new(pointer<u8>(chunk.data), chunk.length))
+    const send = load(pointer<(chunk: u8[]) => void>(chunk.context))
+    send(gale_bytes_new(chunk.data, chunk.length))
   }
 }
 
@@ -48,7 +49,7 @@ export function runCancellable(argv: string[], seconds: int, overrideEnv: string
 }
 
 // Deliver byte chunks during execution and also return the bounded final capture. Chunks need not be lines.
-export function runStreaming(argv: string[], seconds: int, overrideEnv: string, token: CancellationToken, onOutput: (chunk: string) => void): CommandResult throws CommandError {
+export function runStreaming(argv: string[], seconds: int, overrideEnv: string, token: CancellationToken, onOutput: (chunk: u8[]) => void): CommandResult throws CommandError {
   let callback = onOutput
   unsafe {
     return try execute(argv, seconds, overrideEnv, token, functionAddress(deliver), address(addressOf(&callback)))
@@ -57,15 +58,16 @@ export function runStreaming(argv: string[], seconds: int, overrideEnv: string, 
 
 function execute(argv: string[], seconds: int, overrideEnv: string, token: CancellationToken, callback: int, context: int): CommandResult throws CommandError {
   if (seconds < 1 || seconds > 600) throw { message: "expected a timeout of 1 to 600 seconds" }
-  let raw = ""
+  let raw: u8[] = []
   unsafe { raw = gale_command_run_streaming(argv, seconds, overrideEnv, token, callback, context) }
-  const end = raw.indexOf("\n")
+  const end = raw.indexOf(10)
+  const header = decode(raw.slice(0, end)) ?? ""
   const output = raw.slice(end + 1, raw.length)
-  if (raw.startsWith("F")) throw { message: output }
-  const interrupted = raw.startsWith("I")
-  const code = interrupted ? 130 : (parseInt(raw.slice(1, 4)) ?? 125)
-  const omitted = parseInt(raw.slice(4, end)) ?? 0
-  return { code, output, omitted, timedOut: raw.startsWith("T"), interrupted }
+  if (header.startsWith("F")) throw { message: decode(output) ?? "invalid UTF-8 in command error" }
+  const interrupted = header.startsWith("I")
+  const code = interrupted ? 130 : (parseInt(header.slice(1, 4)) ?? 125)
+  const omitted = parseInt(header.slice(4, end)) ?? 0
+  return { code, output, omitted, timedOut: header.startsWith("T"), interrupted }
 }
 
 // A long-lived child with independent stdin and stdout. No shell or terminal.
@@ -121,12 +123,18 @@ impl Child {
     return try self.handle.waitCancellable(ms, token)
   }
   // Read at most limit bytes. A short read is data; only null indicates EOF.
-  function read(self, limit: int): string | null throws ChildError { return try self.handle.read(limit) }
+  function read(self, limit: int): u8[] | null throws ChildError { return try self.handle.read(limit) }
   // Read a bounded chunk with timeout and cancellation reported as errors, not EOF.
-  function readCancellable(self, limit: int, ms: int, token: CancellationToken): string | null throws ChildError {
+  function readCancellable(self, limit: int, ms: int, token: CancellationToken): u8[] | null throws ChildError {
     return try self.handle.readCancellable(limit, ms, token)
   }
-  // Write all supplied bytes to child input or throw with the amount already sent.
+  // Send arbitrary bytes to the input pipe, including zeros and invalid UTF-8.
+  function writeAllBytes(self, data: u8[]): void throws ChildError { try self.handle.writeAllBytes(data) }
+  // Write a binary payload under one deadline. A failure can carry a nonzero written count.
+  function writeAllBytesCancellable(self, data: u8[], ms: int, token: CancellationToken): void throws ChildError {
+    try self.handle.writeAllBytesCancellable(data, ms, token)
+  }
+  // Write all supplied UTF-8 bytes to child input or throw with the amount already sent.
   function writeAll(self, data: string): void throws ChildError { try self.handle.writeAll(data) }
   // Share one deadline across partial writes. Inspect written before deciding how to recover.
   function writeAllCancellable(self, data: string, ms: int, token: CancellationToken): void throws ChildError {

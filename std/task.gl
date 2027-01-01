@@ -1,9 +1,5 @@
 // Tasks that run at the same time, and the tools they use to share data.
 import { address, addressOf, functionAddress, load, pointer } from "std/memory"
-import { sleepMs } from "std/time"
-
-// Block the calling thread for the requested milliseconds; nonpositive durations return immediately.
-export function sleep(ms: int): void { sleepMs(ms) }
 
 // Copies share a one-way flag. A fresh operation needs a fresh token.
 export extern "C" {

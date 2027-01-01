@@ -1,8 +1,5 @@
-import { decode, stringify, schema, JsonError, getString } from "std/json"
-import { fieldNames, typeName } from "std/reflect"
-import { codec, refine } from "std/codec"
-import { typed, router, procedure, invoke, ok, route, context } from "std/rpc"
-import { typescript, openapi } from "std/rpcDocs"
+import { decode, stringify, schema, JsonError, getString, codec, refine } from "std/json"
+import { typed, router, procedure, invoke, ok, route, context, typescript, openapi } from "std/rpc"
 
 type Page<T> = { rows: T[], cursor: string | null }
 type Line = { sku: string, quantity: int, available: bool, price: float }

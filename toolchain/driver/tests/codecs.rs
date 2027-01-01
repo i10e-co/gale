@@ -32,7 +32,7 @@ type Private = { ignored: (int) => bool }
         dir.join("main.gl"),
         r#"
 import { sampleCodec, emptyCodec } from "./bindings"
-import { Codec, Decoded, refine } from "std/codec"
+import { Codec, Decoded, refine } from "std/json"
 import { Sample } from "./models"
 import { getString, getRaw } from "std/json"
 

@@ -1,6 +1,5 @@
 // Unix process terminals
 import { CancellationToken, cancellationToken, isCancelled } from "std/task"
-import { fromByte, toBytes } from "std/bytes"
 import { millis, sleepMs } from "std/time"
 import { address, bytesAddress } from "std/memory"
 
@@ -62,7 +61,7 @@ extern "C" {
   function gale_pty_io(p: Pty, data: int, count: int, writing: int, ms: int, token: CancellationToken): int
   function gale_alloc(n: int): int
   function gale_free(p: int): void
-  function gale_str_new(data: int, length: int): string
+  function gale_bytes_new(data: int, length: int): u8[]
 }
 
 // Use an 80 by 24 xterm-256color terminal and inherit the environment and working directory.
@@ -90,7 +89,7 @@ function dimensions(cols: int, rows: int): int throws PtyError {
   return cols * 65536 + rows
 }
 function validate(text: string): void throws PtyError {
-  if (text.length > 131071 || text.indexOf(fromByte(0)) >= 0) throw invalid("spawn", "oversized or NUL-containing value")
+  if (text.length > 131071 || text.indexOf("\u{0}") >= 0) throw invalid("spawn", "oversized or NUL-containing value")
 }
 function timeout(ms: int): void throws PtyError {
   if (ms < 0 || ms > 2147483647) throw invalid("timeout", "expected 0..2147483647 milliseconds")
@@ -102,7 +101,7 @@ export function spawnPty(options: PtyOptions): Pty throws PtyError {
   return try start(options, size)
 }
 
-// Shared launch validation and process ownership for std/command.
+// Shared launch validation and process ownership for std/process.
 export function spawnDuplex(executable: string, args: string[], cwd: string, env: string[], clean: bool): Pty throws PtyError {
   return try start({ executable, args, cwd, env, clean, term: "", cols: 0, rows: 0 }, 0)
 }
@@ -201,7 +200,7 @@ impl Pty {
   // Signal the terminal foreground group, which can change during job control.
   function signalForeground(self, sig: int): void throws PtyError { try send(self, 4, sig) }
   // Write the Ctrl-C byte. Its effect depends on the terminal line discipline.
-  function interrupt(self): void throws PtyError { try self.writeAll(fromByte(3)) }
+  function interrupt(self): void throws PtyError { try self.writeAll("\u{3}") }
   // Check exit status once, returning null until the child terminates.
   function poll(self): PtyExit | null throws PtyError {
     let raw = 0
@@ -230,11 +229,11 @@ impl Pty {
     }
   }
   // Read up to limit bytes, returning null at EOF. A chunk can split a UTF-8 sequence.
-  function read(self, limit: int): string | null throws PtyError {
+  function read(self, limit: int): u8[] | null throws PtyError {
     return try self.readCancellable(limit, 0, cancellationToken())
   }
   // Read 1 to 1048576 bytes at most. Cancellation and timeout throw rather than returning EOF.
-  function readCancellable(self, limit: int, timeoutMs: int, stop: CancellationToken): string | null throws PtyError {
+  function readCancellable(self, limit: int, timeoutMs: int, stop: CancellationToken): u8[] | null throws PtyError {
     try timeout(timeoutMs)
     if (limit < 1 || limit > 1048576) throw invalid("read", "expected 1..1048576 bytes")
     unsafe {
@@ -245,19 +244,10 @@ impl Pty {
         if (n < 0) throw failure("read", n, 0)
         return null
       }
-      const data = gale_str_new(buf, n)
+      const data = gale_bytes_new(buf, n)
       gale_free(buf)
       return data
     }
-  }
-  // Read a chunk as unsigned bytes, or null when the output stream ends.
-  function readBytes(self, limit: int): u8[] | null throws PtyError {
-    return try self.readBytesCancellable(limit, 0, cancellationToken())
-  }
-  // Perform a cancellable bounded read and copy the result into a byte array.
-  function readBytesCancellable(self, limit: int, timeoutMs: int, stop: CancellationToken): u8[] | null throws PtyError {
-    const data = try self.readCancellable(limit, timeoutMs, stop)
-    return data == null ? null : toBytes(data)
   }
   // Attempt a partial write, returning the number of bytes actually accepted.
   function write(self, data: string): int throws PtyError {
@@ -272,9 +262,7 @@ impl Pty {
     try timeout(timeoutMs)
     if (data.length == 0) return 0
     unsafe {
-      const n = gale_pty_io(self, address(data.ptr()), min(65536, data.length), 1, timeoutMs, stop)
-      if (n <= 0) throw failure("write", n == 0 ? -1 : n, 0)
-      return n
+      return try writeChunk(self, address(data.ptr()), data.length, 0, timeoutMs, stop)
     }
   }
   // Write a prefix of the string as raw bytes. Use the returned byte count to advance.
@@ -285,6 +273,23 @@ impl Pty {
   // Loop over partial writes until all bytes have been accepted or an error occurs.
   function writeAll(self, data: string): void throws PtyError {
     try self.writeAllCancellable(data, 0, cancellationToken())
+  }
+  // Write an entire byte array without interpreting it as UTF-8.
+  function writeAllBytes(self, data: u8[]): void throws PtyError {
+    try self.writeAllBytesCancellable(data, 0, cancellationToken())
+  }
+  // Share a deadline across all binary writes. On failure, written counts bytes already accepted.
+  function writeAllBytesCancellable(self, data: u8[], timeoutMs: int, stop: CancellationToken): void throws PtyError {
+    try timeout(timeoutMs)
+    const end = millis() + timeoutMs
+    let sent = 0
+    while (sent < data.length) {
+      const left = end - millis()
+      if (timeoutMs > 0 && left <= 0) throw failure("write", -2, sent)
+      unsafe {
+        sent += try writeChunk(self, address(data.ptr()) + sent, data.length - sent, sent, timeoutMs == 0 ? 0 : left, stop)
+      }
+    }
   }
   // Apply one deadline across all partial writes and retain progress in the error on failure.
   function writeAllCancellable(self, data: string, timeoutMs: int, stop: CancellationToken): void throws PtyError {
@@ -302,8 +307,13 @@ impl Pty {
 function writePart(p: Pty, data: string, offset: int, ms: int, stop: CancellationToken): int throws PtyError {
   if (offset == data.length) return 0
   unsafe {
-    const left = data.length - offset
-    const n = gale_pty_io(p, bytesAddress(data) + offset, left < 65536 ? left : 65536, 1, ms, stop)
+    return try writeChunk(p, bytesAddress(data) + offset, data.length - offset, offset, ms, stop)
+  }
+}
+
+function writeChunk(p: Pty, ptr: int, left: int, offset: int, ms: int, stop: CancellationToken): int throws PtyError {
+  unsafe {
+    const n = gale_pty_io(p, ptr, min(65536, left), 1, ms, stop)
     if (n <= 0) throw failure("write", n == 0 ? -1 : n, offset)
     return n
   }

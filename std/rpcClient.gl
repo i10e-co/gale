@@ -1,3 +1,4 @@
+import { decode } from "std/bytes"
 import { Contract, Result, Feed, Fault } from "std/rpc"
 import { Codec } from "std/codec"
 import { CancellationToken, cancellationToken, isCancelled } from "std/task"
@@ -36,7 +37,7 @@ function remote(status: int, body: string): Fault {
   if (doc != null) {
     const code = doc.string("/code")
     const message = doc.string("/message")
-    if (code != null && message != null && parseInt(doc.raw("/status")) == status) {
+    if (code != null && message != null && doc.integer("/status") == status) {
       return { status, code, message }
     }
   }
@@ -70,18 +71,18 @@ function receive<O>(c: Client, req: HttpRequest, output: Codec<O>, feed: Feed<O>
   const res = try streamCancellable(req, c.token)
   const body = res.body
   if (res.status < 200 || res.status >= 300) {
-    let text = ""
+    let text: u8[] = []
     while (true) {
       const part = try readChunk(body)
       if (part == null) break
-      text += part
+      for (const b of part) text.push(b)
     }
-    return remote(res.status, text)
+    return remote(res.status, decode(text) ?? "invalid UTF-8")
   }
 
   // HTTP chunks may split even a UTF-8 sequence. Only interpret complete
   // lines, and wait for the blank line before committing an event.
-  let line = ""
+  let bytes: u8[] = []
   let id: string | null = null
   let data = ""
   let hasData = false
@@ -89,12 +90,15 @@ function receive<O>(c: Client, req: HttpRequest, output: Codec<O>, feed: Feed<O>
   while (true) {
     const chunk = try readChunk(body)
     if (chunk == null) break
-    let start = 0
-    for (let i = 0; i < chunk.length; i++) {
-      if (chunk.byteAt(i) != 10) continue
-      line += chunk.slice(start, i)
-      start = i + 1
-      if (line.endsWith("\r")) line = line.slice(0, line.length - 1)
+    for (const b of chunk) {
+      if (b != 10) {
+        bytes.push(b)
+        continue
+      }
+      const text = decode(bytes)
+      if (text == null) return invalid("invalid UTF-8 in RPC event")
+      const line = text.removeSuffix("\r")
+      bytes.clear()
       if (line == "") {
         if (isCancelled(c.token)) return transport(c, "")
         let more = true
@@ -121,11 +125,9 @@ function receive<O>(c: Client, req: HttpRequest, output: Codec<O>, feed: Feed<O>
         data += part
         hasData = true
       } else return invalid("invalid RPC event")
-      line = ""
     }
-    line += chunk.slice(start, chunk.length)
   }
-  if (line != "" || id != null || hasData || heartbeat) return invalid("truncated RPC event")
+  if (bytes.length != 0 || id != null || hasData || heartbeat) return invalid("truncated RPC event")
   return null
 }
 

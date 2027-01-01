@@ -1,6 +1,6 @@
 import { store, openSession, runReport, closeSession, create, snapshot, step, decide, stop, launch } from "./jobs"
 import { Job } from "./models"
-import { sleep } from "std/task"
+import { sleepMs } from "std/time"
 
 function requireJob(value: Job | null): Job {
   if (value == null) panic("expected job")
@@ -73,7 +73,7 @@ export function main(): void {
   launch(db, c)
   launch(db, d)
   requireJob(stop(db, c.id))
-  for (let i = 0; i < 100 && snapshot(db).jobs[3].phase != "waiting"; i++) sleep(30)
+  for (let i = 0; i < 100 && snapshot(db).jobs[3].phase != "waiting"; i++) sleepMs(30)
   const resumed = snapshot(db)
   assert(resumed.jobs[2].phase == "cancelled" && step(db, c) == null)
   assert(resumed.jobs[3].phase == "waiting" && !resumed.jobs[3].trusted)

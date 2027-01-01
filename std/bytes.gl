@@ -1,25 +1,21 @@
-// Strings carry explicit lengths, not C terminators. These conversions copy
-// data and do not require valid UTF-8. Use std/utf8 for Unicode scalars.
 extern "C" {
-  function gale_byte(value: int): string
+  function gale_bytes_new(data: *u8, length: int): u8[]
   function gale_str_new(data: *u8, length: int): string
+  function gale_utf8_valid(data: *u8, length: int): bool
 }
 
-// Copy a single byte into a string. Values outside 0 through 255 fail an assertion.
-export function fromByte(value: int): string {
-  assert(value >= 0 && value <= 255)
-  unsafe { return gale_byte(value) }
+// Copy the UTF-8 bytes of value. Changing the array does not change the string.
+export function encode(value: string): u8[] {
+  unsafe { return gale_bytes_new(value.ptr(), value.length) }
 }
 
-// Copy the bytes into a string without validating UTF-8. Embedded zero bytes are preserved.
-export function fromBytes(data: u8[]): string {
-  if (data.length == 0) return ""
+// True if the entire array is valid UTF-8, including the empty array.
+export function isValidUtf8(data: u8[]): bool {
+  unsafe { return gale_utf8_valid(data.ptr(), data.length) }
+}
+
+// Copy a complete UTF-8 sequence into a string. Malformed or incomplete input returns null.
+export function decode(data: u8[]): string | null {
+  if (!isValidUtf8(data)) return null
   unsafe { return gale_str_new(data.ptr(), data.length) }
-}
-
-// Copy all bytes in order, including invalid UTF-8 sequences.
-export function toBytes(data: string): u8[] {
-  let result: u8[] = []
-  for (let i = 0; i < data.length; i++) result.push(data.byteAt(i))
-  return result
 }

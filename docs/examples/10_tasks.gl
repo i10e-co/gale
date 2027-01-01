@@ -1,6 +1,5 @@
 import { print } from "std/io"
-import { spawn, Channel, Mutex } from "std/task"
-import { Shared } from "std/shared"
+import { spawn, Channel, Mutex, Shared } from "std/task"
 
 function work(n: int): int {
   return n * n

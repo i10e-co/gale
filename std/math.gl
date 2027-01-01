@@ -1,7 +1,9 @@
-// Math functions for `float`.
+// Numeric operations. Angles are in radians.
 
 // Ratio of circumference to diameter, rounded to floating-point precision.
 export const PI = 3.141592653589793
+// One full turn in radians, equal to twice PI. A radian is the angle made by an arc as long as the circle’s radius.
+export const TAU = 6.283185307179586
 // Base of the natural logarithm, rounded to floating-point precision.
 export const E = 2.718281828459045
 
@@ -11,28 +13,89 @@ export extern "intrinsic" {
   function wrappingMul64(a: u64, b: u64): u64
   // Set each bit where the two unsigned words differ.
   function xor64(a: u64, b: u64): u64
-  // Return the principal square root; negative inputs have no real result.
+  // Return the principal square root; negative inputs return NaN.
   function sqrt(x: float): float
+  // Real cube root, including for negative inputs.
+  function cbrt(x: float): float
+  // Straight-line distance for horizontal and vertical distances x and y. This is the hypotenuse, the longest side of a right triangle.
+  function hypot(x: float, y: float): float
   // Sine of an angle in radians.
   function sin(x: float): float
   // Cosine of an angle in radians.
   function cos(x: float): float
   // Tangent of an angle in radians.
   function tan(x: float): float
+  // Inverse sine in radians; inputs outside [-1, 1] return NaN.
+  function asin(x: float): float
+  // Inverse cosine in radians; inputs outside [-1, 1] return NaN.
+  function acos(x: float): float
+  // Inverse tangent in radians, between -PI/2 and PI/2.
+  function atan(x: float): float
   // Angle of the vector (x, y) in radians, retaining quadrant information.
   function atan2(y: float, x: float): float
   // Raise the natural base e to x.
   function exp(x: float): float
-  // Natural logarithm; use positive arguments for finite real results.
-  function log(x: float): float
+  // Natural logarithm. Zero returns negative infinity; negative inputs return NaN.
+  function ln(x: float): float
+  // Base-two logarithm. Zero returns negative infinity; negative inputs return NaN.
+  function log2(x: float): float
+  // Base-ten logarithm. Zero returns negative infinity; negative inputs return NaN.
+  function log10(x: float): float
   // Raise x to y using floating-point arithmetic, not checked integer multiplication.
   function pow(x: float, y: float): float
   // Round toward negative infinity, returning an integral floating-point value.
   function floor(x: float): float
   // Round toward positive infinity, returning an integral floating-point value.
   function ceil(x: float): float
-  // Round to a nearest integer while retaining the floating-point type.
+  // Discard the fractional part, rounding toward zero.
+  function trunc(x: float): float
+  // Round to the nearest integer, with halfway cases rounded away from zero.
   function round(x: float): float
   // Return the magnitude without the sign bit.
   function abs(x: float): float
+}
+
+// Absolute value of a signed integer. Negating the minimum int overflows.
+export function absInt(x: int): int {
+  return x < 0 ? -x : x
+}
+
+// Return -1, 0 or 1 according to the sign. Preserve signed zero and NaN.
+export function sign(x: float): float {
+  if (x < 0.0) return -1.0
+  if (x > 0.0) return 1.0
+  return x
+}
+
+// Limit a value to the inclusive range [low, high]. The bounds must be ordered.
+export function clamp<T: Ord>(value: T, low: T, high: T): T {
+  assert(low <= high)
+  if (value < low) return low
+  if (value > high) return high
+  return value
+}
+
+// Convert degrees to radians, the angle unit used by sin, cos and tan.
+export function radians(degrees: float): float {
+  return degrees * (PI / 180.0)
+}
+
+// Convert radians to degrees.
+export function degrees(radians: float): float {
+  return radians * (180.0 / PI)
+}
+
+// True only for a not-a-number result.
+export function isNaN(x: float): bool {
+  return x != x
+}
+
+// True for all numbers except NaN and positive or negative infinity.
+export function isFinite(x: float): bool {
+  return x - x == 0.0
+}
+
+// True for positive or negative infinity, but not NaN.
+export function isInfinite(x: float): bool {
+  return !isFinite(x) && !isNaN(x)
 }

@@ -54,24 +54,21 @@ Hello, World!
 
 The import brings `print` into this file. `export` makes `main` visible outside it. The empty parentheses mean it takes no parameters, and `void` means it returns no value.
 
-While editing, use `glc run` to build and run in one step. Try misspelling `print` as `prnt` and run `glc check` to see the error without running the program. Correct it before continuing.
-
-Keep `hello` for the examples. For short snippets, replace only the lines inside `main` and keep the `print` import. When an example has its own `main`, replace the whole file.
+Use `glc run` to compile and run in one step. Use `glc check` to find errors without running the program.
 
 # Writing Gale
 
 ## Variables
 
-### Let and const
+### Declare a variable
 
-The short examples go inside the `main` function from [Hello World](#hello-world).
-
-Use `let` when a value can change. Use `const` when it should stay the same.
+- Use `let` if the variable will change.
+- Use `const` if the variable will not change.
 
 ```gale
 let count = 1
-count = 2
 const limit = 10
+count += 1
 print(count)
 ```
 
@@ -79,77 +76,34 @@ print(count)
 2
 ```
 
-You can assign a new value to `count`, but not to `limit`. Gale checks this before the program runs.
+Assigning a new value to `limit` is a compile error.
 
-### Type inference
+### Infer a type
 
-Gale infers a type from the initial value. This example prints the inferred types:
+Gale infers the type from the initial value.
 
 ```gale
-import { print } from "std/io"
-import { typeName } from "std/reflect"
-
-function typeOf<T>(value: T): string {
-  return typeName<T>()
-}
-
-export function main(): void {
-  const age = 25
-  const name = "Ada"
-  const active = true
-  print(typeOf(age))
-  print(typeOf(name))
-  print(typeOf(active))
-}
+const age = 25       // int
+const name = "Ada"   // string
+const active = true  // bool
 ```
 
-```text
-int
-string
-bool
-```
+### Specify a type
 
-The helper passes the inferred type `T` to `typeName` from the reflection library.
-
-### Explicit types
-
-To declare a type yourself, put it after the variable name and a colon.
+Put the type after the variable name and a colon. Specify the element type of an empty array.
 
 ```gale
 let age: int = 25
 const name: string = "Ada"
-const active: bool = true
+let scores: int[] = []
+scores.push(10)
 ```
 
-A variable keeps its type. Assign the string “twenty” to `age`, then check the project:
-
-```sh
-glc check
-```
-
-Gale reports that it expected an integer but found a string. The same check applies when Gale infers the type.
-
-### Text and arithmetic
-
-The `print` function displays the result of a calculation:
-
-```gale
-import { print } from "std/io"
-
-export function main(): void {
-  print(3 * 4)
-}
-```
-
-```text
-12
-```
-
-Put quotes around the calculation to print it as text instead.
+A variable keeps its type. Assigning a string to `age` fails even if Gale inferred `int`.
 
 ## Types
 
-### Object types
+### Declare an object type
 
 Use a named type to group fields. A field can hold another object or an array.
 
@@ -173,11 +127,11 @@ export function main(): void {
 London
 ```
 
-The dots follow the fields from the user to the address and then to the city.
+Use `.` to access a field. Chain field names to read nested values.
 
-### Standalone functions
+### Pass an object to a function
 
-A rectangle needs two measurements. If one calculation is all you need, a standalone function does the job:
+Pass the object as a parameter when the operation does not need a receiver.
 
 ```gale
 import { print } from "std/io"
@@ -200,7 +154,7 @@ export function main(): void {
 
 ### Methods
 
-Now suppose both rectangles and squares need an area. With `impl`, each type can have its own `area` method. Gale uses the type to the left of the dot to choose the method. The fields stay in `type`; adding a method adds no fields to a value.
+Define methods in an `impl` block. The receiver type selects the method. Methods do not add fields.
 
 ```gale
 import { print } from "std/io"
@@ -233,11 +187,11 @@ export function main(): void {
 
 `self` is the value before the dot. `area` only reads it. `scale` needs `inout self`, so `box` must be writable. Unlike `append(&copy)`, a method call has no explicit `&` on the receiver. Doubling both measurements multiplies the area by four.
 
-Keep a standalone function when neither argument is the natural receiver, as in `overlap(a, b)`. Choose a method when callers should be able to ask different types the same question. [Generics](#interfaces-and-type-constraints) shows how to total the area of a batch of either shape without writing a second loop.
+Use a standalone function for symmetric operations such as `overlap(a, b)`.
 
 ### Constructors and associated functions
 
-A literal works well when you have every field. What if callers usually have a single side length, or need a standard size? Put those choices on the type itself.
+Define a `constructor` for `new`. Use a named associated function for an alternative way to create a value.
 
 ```gale
 import { print } from "std/io"
@@ -273,7 +227,7 @@ export function main(): void {
 
 ### Destructuring fields and methods
 
-What if you need the original width and the scaled area? Take a copy of the field and bind both methods in one declaration.
+Destructure fields and methods in one declaration. The field keeps its original value when the method updates the receiver.
 
 ```gale
 import { print } from "std/io"
@@ -329,7 +283,7 @@ print(2.5 + 3.0)
 
 Use `int` for whole numbers and `float` for numbers with a fractional part.
 
-Suppose seven people share two tables. Integer division tells you how many people you can seat at each table before placing the extra person. Convert before dividing to get the average instead.
+Convert an operand to `float` before division to keep the fractional part.
 
 ```gale
 const people = 7
@@ -363,7 +317,7 @@ false
 
 ### Choosing a collection
 
-Use an array when position matters or duplicates should survive. Use a map when you want one value per key. A list of votes might contain the same name ten times; a vote tally needs just one count for that name.
+Use an array to keep items in order, including duplicates. Use a map to store one value per key.
 
 ### Arrays
 
@@ -380,7 +334,7 @@ print(names[0])
 Ada
 ```
 
-### Adding and removing items
+### Add and remove items
 
 ```gale
 import { print } from "std/io"
@@ -400,7 +354,7 @@ Snow
 ["Rain", "Sun", "Fog"]
 ```
 
-The program adds an item to the end, removes it, then takes a slice of the first two items without changing the list.
+`push` appends an item. `pop` removes the last item. `slice` copies a range without changing the array.
 
 ### Map, filter and reduce
 
@@ -428,7 +382,7 @@ The starting value of `reduce` is also the answer for an empty list. If you only
 
 ### Maps
 
-A map stores values by key. Here the keys are names and the values are scores.
+Store scores by name with a map. Use `set` to add or replace a value.
 
 ```gale
 let scores = new Map<string, int>()
@@ -441,9 +395,9 @@ print(scores.get("Ada"))
 10
 ```
 
-### Counting by key
+### Count by key
 
-How often does each word appear in a list? A map stores a count under each word.
+Use each word as a key. Increment its count on each occurrence.
 
 ```gale
 import { print } from "std/io"
@@ -468,11 +422,11 @@ null
 
 A missing key returns `null`. The fallback starts its count at zero.
 
-This works because a missing count and a count of zero have the same meaning here. For a price list, zero could mean “free”. Check the result of `get` before displaying a price.
+Check `has` when a stored zero must be distinct from a missing key.
 
 ### API reference
 
-[Type notation](#type-notation) · [Conversions](std.md#conversions) · [Strings](std.md#strings) · [Arrays](std.md#arrays) · [Maps](std.md#map)
+[Type notation](#type-notation) · [Integer](#built-ins--integer) · [Float](#built-ins--float) · [Strings](std.md#strings) · [Arrays](std.md#arrays) · [Maps](std.md#map)
 
 ## Control Flow
 
@@ -511,7 +465,7 @@ The percent sign gives the remainder after division. An even number has no remai
 
 ### Conditional expressions
 
-When you’re choosing between two values, use a question mark and a colon. The first value is for `true`, the second for `false`.
+Use `condition ? first : second` to select a value. Only the selected expression runs.
 
 ```gale
 const count = 2
@@ -609,7 +563,7 @@ Not found
 
 ### Unions
 
-A union lists the possible types of a value. Here an ID is either an integer or a string.
+Use `|` to allow more than one type for a value.
 
 ### Matching by type
 
@@ -640,7 +594,7 @@ Ada
 
 ### Tagged unions
 
-A download can be waiting, finished or failed. A string union such as `type State = "waiting" | "done" | "failed"` records the state, but where would you put the file name or error? Give each case exactly the fields it needs.
+Give each case a literal tag and the fields it needs. Match on the tag before accessing case-specific fields.
 
 ```gale
 import { print } from "std/io"
@@ -672,7 +626,7 @@ Saved map.png
 Retry: offline
 ```
 
-The literal `kind` identifies the case. Only the `"done"` arm binds `file`. Try adding `| { kind: "paused" }` to `Download` and running `glc check`. Even though the sample has no paused jobs, `status` now misses a case. A final `_` would accept future cases too, so use it only if they really share a fallback.
+Adding a new case requires updating every exhaustive match that lacks a fallback.
 
 ### API reference
 
@@ -704,7 +658,7 @@ export function main(): void {
 
 A `return` statement sends a result back to the caller. Functions that don’t return a value use `void` as their result type.
 
-A function that promises a value must deliver it on every path that returns. An early return keeps the empty case out of the calculation:
+Return early to handle an empty input. Every returning path must supply a value of the declared type.
 
 ```gale
 import { print } from "std/io"
@@ -727,7 +681,7 @@ export function main(): void {
 2
 ```
 
-The first item starts a page. Every ten more items start another one. Returning the count instead of printing it lets callers use it in a calculation or check it with `assert(pages(11) == 2)`.
+Return a count instead of printing it so callers can reuse it.
 
 ### Copies
 
@@ -762,11 +716,11 @@ The permission lasts only for that call. You can’t pass a constant this way.
 
 Ordinary parameters are read-only. Use a return value when the caller should choose whether to keep the result. Use `inout` when updating an existing value is the point of the call. You can’t give two parameters write access to the same variable in one call.
 
-Here `let copy = original` gives the two names independent values. `append(&copy)` changes only the second one. A [mutex](#mutexes) is different: copying the handle lets two tasks reach the same protected value.
+`let copy = original` gives the two names independent values. `append(&copy)` changes only the second one. A [mutex](#mutexes) is different: copying the handle lets two tasks reach the same protected value.
 
 ### First-class functions
 
-Functions are values. You can store one in a variable, pass it to another function or return it from a call. Here the first argument specifies which operation to repeat.
+Pass a function as an argument to select the operation at the call site.
 
 ```gale
 import { print } from "std/io"
@@ -819,7 +773,7 @@ Trying to assign to the captured `minimum` inside `popular` is a compile error. 
 
 ### Throwing functions as callbacks
 
-If a callback explicitly returns the union of the success and error types, you can pass a named, non-generic throwing function directly. For example, where `(int, int) => int | string` is expected, `divide` from the error-handling example is shorthand for `(a, b) => catch (divide(a, b)) { e => e }`. The callback returns the error as a value.
+Pass a named, non-generic throwing function to a callback that returns the union of the success and error types. A thrown error becomes a return value.
 
 ```gale
 import { print } from "std/io"
@@ -851,13 +805,13 @@ Skipped: Cannot divide by zero
 
 ### API reference
 
-[Function types](#type-notation) · [Array methods](std.md#arrays) · [Shared values](std.md#stdshared)
+[Function types](#type-notation) · [Array methods](std.md#arrays) · [Shared values](std.md#stdtask)
 
 ## Errors and Logging
 
-### Throwing errors
+### Throw an error
 
-The `throws` clause declares the error type. Here `throw` ends the call with a message if the divisor is zero.
+Declare the error type with `throws`. Use `throw` to end the call with an error.
 
 ```gale
 import { print } from "std/io"
@@ -883,13 +837,13 @@ Cannot divide by zero
 0
 ```
 
-### Catching errors
+### Catch an error
 
 The `catch` block prints the error and returns zero as a fallback. For a nonzero divisor the result is the quotient.
 
 ### Propagating errors
 
-A lower-level function often can’t choose a useful fallback. Let’s revisit [the page counter](#return-values). Now the page size comes from a setting. The calculation can reject a bad size without deciding what the user sees.
+Use `try` to pass a failure to the caller. Declare the propagated error in the enclosing function’s `throws` clause.
 
 ```gale
 import { print } from "std/io"
@@ -924,7 +878,7 @@ Use a positive page size, not 0
 
 On success `try` gives `perPage` an integer. On failure it returns the error from `pages` immediately, before division. `throws PageError` tells callers which fields they can use to explain the failure. Choose `null` when absence alone is enough information, `throws` when callers need a reason, and reserve [panics](#errors-and-panics) for broken assumptions.
 
-The `catch` expression above produces either the successful count or a message. If the caller needs an `int` instead, handle the error with an integer fallback as in `divide`.
+Return a fallback of the same type from `catch` when the caller needs a single result type.
 
 ### Handling several error types
 
@@ -948,7 +902,7 @@ export function main(): void {
 16
 ```
 
-The output above is standard output only. Run `glc run > total.txt` in the project. You’ll still see `Counting 3 entries` in the terminal, but `total.txt` will contain just `16`. Logging a failure does not propagate it or change the exit status. Use `throw` when the caller must decide how to recover.
+Redirect stdout with `glc run > total.txt`. The file contains `16`; `Counting 3 entries` stays on stderr. Logging does not propagate an error or change the exit status.
 
 ### API reference
 
@@ -956,16 +910,15 @@ The output above is standard output only. Run `glc run > total.txt` in the proje
 
 ## Schemas
 
-A Gale type can describe both the value your program uses and the JSON other programs send. Declare the fields once. `decode` checks incoming data, `stringify` writes it, and `schema` describes the format for other tools.
+Declare the record once. Derive the decoder, encoder and JSON Schema from that type.
 
 ### Typed JSON and reflection
 
-Path lookups are convenient for inspecting a document. When the whole response must fit a known record, decode it once and let Gale check field access in the rest of the program.
+Use `decode` to validate the entire document against a record type.
 
 ```gale
 import { print } from "std/io"
 import { decode, stringify, JsonError } from "std/json"
-import { fieldNames } from "std/reflect"
 
 type User = { name: string, nickname: string | null }
 
@@ -985,9 +938,9 @@ name, nickname
 
 `decode<User>` names the target because the input string alone cannot tell Gale which type you expect. `stringify` infers it from `user`. A nullable field still has to be present: removing `nickname` gives a `JsonError`. `fieldNames<User>()` comes from the type at compile time, not the order of keys in the input. See [codecs and schemas](codecs.md) for validation rules and custom checks.
 
-### Exporting a JSON Schema
+### Export a JSON Schema
 
-Suppose a ticket service accepts a seat reservation. Generate the schema from the same record the service decodes:
+Generate the schema from the same record the service decodes.
 
 ```gale
 import { print } from "std/io"
@@ -1012,7 +965,7 @@ An integer row can still be invalid for the venue. Apply `refine` after the stru
 
 ```gale
 import { print } from "std/io"
-import { codec, refine } from "std/codec"
+import { codec, refine } from "std/json"
 
 type Seat = { row: int, reserved: bool }
 
@@ -1094,13 +1047,13 @@ Guest
 
 ### API reference
 
-[Number conversion](std.md#conversions) · [Operators](#operators-strongest-first)
+[Integer conversion](#built-ins--integer) · [Float conversion](#built-ins--float) · [Operators](#operators-strongest-first)
 
 ## Generics
 
 ### Type parameters
 
-A generic function works with more than one type. Here `T` stands for the type of an item in the list.
+Use a type parameter such as `T` to accept different item types without duplicating the function.
 
 ```gale
 import { print } from "std/io"
@@ -1123,7 +1076,7 @@ Ada
 
 ### Interfaces and type constraints
 
-How much material do we need for a batch of panels? Rectangles store two measurements and squares store one. The calculation needs neither field. It needs the area of each panel.
+Constrain `T` to an interface when a function needs a specific operation, such as `area`.
 
 ```gale
 import { print } from "std/io"
@@ -1202,15 +1155,15 @@ Interfaces can take type arguments too. For example, `interface Source<T> { read
 
 ### API reference
 
-[Generic types and interfaces](#declarations) · [Built-in operations](std.md#the-prelude)
+[Generic types and interfaces](#declarations) · [Built-in operations](#built-ins)
 
 ## Modules
 
-### Project structure
+### Create a project
 
-This project prints the three most frequent words in a file. It ignores ASCII case, splits on spaces, tabs and line breaks, and keeps punctuation.
+Split file input, word counting and tests into separate modules. Export only the names other files need.
 
-Create a new project outside the hello folder:
+Create the project and a sample input file:
 
 ```sh
 glc init words
@@ -1218,11 +1171,9 @@ cd words
 printf 'Rain sun rain\nfog sun rain snow\n' > notes.txt
 ```
 
-Keep the generated greeting library and its test.
-
 ### Modules and exports
 
-Put this in `src/count.gl`:
+`src/count.gl`
 
 ```gale
 export function countWords(text: string): Map<string, int> {
@@ -1232,7 +1183,7 @@ export function countWords(text: string): Map<string, int> {
     .replaceAll("\t", " ")
   for (const part of line.split(" ")) {
     if (part.length == 0) continue
-    const word = part.toLowerCase()
+    const word = part.toLowercaseAscii()
     counts.set(word, (counts.get(word) ?? 0) + 1)
   }
   return counts
@@ -1241,11 +1192,15 @@ export function countWords(text: string): Map<string, int> {
 
 Each Gale file is a module. Other modules can import names marked `export`.
 
-Keep the counting function separate from file input so a test can give it a few words without creating a file. Export the function callers need and leave implementation helpers local to the module.
+Keep file access outside `countWords` so tests can pass strings directly.
+
+### Choose an import style
+
+Use `import { sqrt } from "std/math"` to call `sqrt(9.0)` directly. Use `import math from "std/math"` to call `math.sqrt(9.0)` or read `math.PI`. The namespace is a local name for the module, not a default export or a runtime object. See [Math](#math) for both styles.
 
 ### Imports and tests
 
-Put this in `tests/count.gl`:
+`tests/count.gl`
 
 ```gale
 import { countWords } from "../src/count"
@@ -1260,7 +1215,7 @@ export function main(): void {
 }
 ```
 
-Run `glc test`. You should see:
+Run `glc test`:
 
 ```text
 PASS tests/count.gl
@@ -1272,7 +1227,7 @@ Relative imports start from the file containing the import. Omit the .gl extensi
 
 ### File input and sorting
 
-Replace `src/main.gl` with this program:
+`src/main.gl`
 
 ```gale
 import { print, eprint, readFile, IoError } from "std/io"
@@ -1326,7 +1281,7 @@ Move the counting function to a local library so other projects can import it. E
 
 ### Library manifest
 
-From the words folder, create a new sibling folder named tally. Use a location where tally does not already exist.
+Create a sibling library in `../tally`.
 
 ```sh
 mkdir -p ../tally/src
@@ -1396,7 +1351,6 @@ The package name and version come from the nearest manifest at compile time.
 
 ```gale
 import { print } from "std/io"
-import { packageName, packageVersion } from "std/package"
 
 export function main(): void {
   print(`${packageName} ${packageVersion}`)
@@ -1405,19 +1359,444 @@ export function main(): void {
 
 In the words project this prints the name and version declared in its manifest.
 
-For the remaining examples, go back to `hello` so you can keep the finished word counter.
-
 ### API reference
 
 [File access](std.md#stdio) · [Project commands](#project-commands)
+
+# Guides
+
+## Create a Full-Stack App
+
+Build a React form that greets someone by name. React handles the form and displays the reply. Gale validates the name, returns JSON and serves the built React app. Both use the same address, so you don’t need a second server or a CORS configuration.
+
+### Create the project
+
+Install [Gale](#getting-started) and [Node.js](https://nodejs.org/) 22.12 or later with npm. Check both tools before you start:
+
+```sh
+glc --version
+node --version
+npm --version
+```
+
+Create a Gale project with a `web` directory for React. Vite turns the JSX into files the browser can load.
+
+```sh
+glc init greetings
+cd greetings
+mkdir web
+cd web
+npm init -y
+npm install react@19 react-dom@19
+npm install --save-dev vite@8
+cd ..
+```
+
+Run the remaining commands from `greetings/`, the directory containing `gale.toml`.
+
+### Write the Gale API
+
+Replace `src/main.gl` with this handler. A request to `/api/greet?name=Ada` should return `{"message":"Hello, Ada!"}`. Send a `400` response for invalid input so React can show the user what to fix.
+
+```gale
+import { serve, response, param, serveDirectory } from "std/http"
+import { NetError } from "std/net"
+import { quote } from "std/json"
+
+export function main(): void throws NetError {
+  try serve("127.0.0.1:8787", req => {
+    if (req.path == "/api/greet") {
+      if (req.method != "GET") return response(405, "text/plain", "GET only")
+      const name = param(req.query, "name").trim()
+      if (name.length == 0 || name.length > 80) {
+        return response(400, "application/json", `{"error":"Enter a short, non-empty name."}`)
+      }
+      const message = quote("Hello, " + name + "!")
+      return response(200, "application/json", `{"message":${message}}`)
+    }
+    if (req.path.startsWith("/api/")) return response(404, "text/plain", "Not found")
+    return serveDirectory(req, "web/dist", false)
+  })
+}
+```
+
+`quote` escapes names containing quotes or backslashes. `serveDirectory` reads only the built site in `web/dist`, not your project source.
+
+### Check the API first
+
+In one terminal, start Gale and leave it running:
+
+```sh
+glc run
+```
+
+In a second terminal, run:
+
+```sh
+curl 'http://127.0.0.1:8787/api/greet?name=Ada'
+```
+
+```text
+{"message":"Hello, Ada!"}
+```
+
+The API works before you build React. A `404` at `/` is expected until Vite creates `web/dist/index.html`.
+
+### Create the React form
+
+Create `web/index.html` with a place for React to mount the app:
+
+```html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Greetings</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/main.jsx"></script>
+  </body>
+</html>
+```
+
+Create `web/main.jsx`. Use a relative URL so requests go to the Gale server that served the page. `URLSearchParams` encodes spaces, ampersands and other special characters in the name.
+
+```jsx
+import React, { useState } from 'react';
+import { createRoot } from 'react-dom/client';
+
+function App() {
+  const [message, setMessage] = useState('');
+  const [pending, setPending] = useState(false);
+
+  async function greet(event) {
+    event.preventDefault();
+    const query = new URLSearchParams(new FormData(event.currentTarget));
+    setPending(true);
+    try {
+      const response = await fetch(`/api/greet?${query}`);
+      const data = await response.json();
+      setMessage(response.ok ? data.message : data.error);
+    } catch {
+      setMessage('Could not load a greeting. Is Gale running?');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <main>
+      <h1>Greetings</h1>
+      <form onSubmit={greet}>
+        <label>Name <input name="name" required /></label>
+        <button disabled={pending}>{pending ? 'Sending…' : 'Greet'}</button>
+      </form>
+      <output>{message}</output>
+    </main>
+  );
+}
+
+createRoot(document.getElementById('root')).render(<App />);
+```
+
+### Run the app
+
+In the second terminal, start Vite in watch mode from `greetings/`:
+
+```sh
+cd web
+npx vite build --watch
+```
+
+Open [the app](http://127.0.0.1:8787/) after the first build. Enter `Ada Lovelace` and select **Greet**. You should see `Hello, Ada Lovelace!` without a page reload.
+
+- Enter only spaces to see the validation message from Gale.
+- Change the heading in `web/main.jsx`. Wait for Vite to rebuild, then refresh the browser.
+- Change the greeting in `src/main.gl`. Stop Gale with `Ctrl+C` and run `glc run` again.
+
+If the form doesn’t appear, check that `web/dist/index.html` exists and that you started Gale from `greetings/`. When you’re ready to share the app, [build a production release](#deploy-a-gale-app).
+
+## Create an MCP Server
+
+Give an AI client a `greet` tool. When you ask the client to greet Ada, it can call your Gale program with `{"name":"Ada"}` and get `Hello, Ada!` back. You can test the whole exchange in a terminal without an AI account.
+
+### Decide what the tool accepts
+
+The client starts your program and communicates over standard input and output. Each line is one JSON-RPC message. The [Model Context Protocol](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle) defines the conversation:
+
+- `initialize` agrees on a protocol version. This example supports `2025-06-18`.
+- `tools/list` tells the client that `greet` takes a required string called `name`.
+- `tools/call` runs the tool and returns text.
+
+### Handle requests from the client
+
+Use stdout only for replies. A debug message on stdout looks like a broken reply to the client. Send logs to [stderr](#use-structured-logging) instead.
+
+Save as `greet.gl`:
+
+```gale
+import { readLine } from "std/io"
+import { parse, quote } from "std/json"
+import { writeText } from "std/terminal"
+
+function reply(id: string, body: string): void {
+  writeText(`{"jsonrpc":"2.0","id":${id},${body}}` + "\n")
+}
+
+function errorReply(id: string, code: int, message: string): void {
+  reply(id, `"error":{"code":${code},"message":${quote(message)}}`)
+}
+
+function handle(line: string): void {
+  const doc = catch (parse(line)) { e => {
+    errorReply("null", -32700, "Parse error")
+    return
+  } }
+  const method = doc.string("/method")
+  if (doc.string("/jsonrpc") != "2.0" || method == null) {
+    errorReply("null", -32600, "Invalid request")
+    return
+  }
+  const id = doc.raw("/id")
+  if (id == "") return
+  if (doc.string("/id") == null && parseInt(id) == null) {
+    errorReply("null", -32600, "Invalid id")
+    return
+  }
+  if (method == "initialize") {
+    reply(id, `"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"greetings","version":"1.0.0"}}`)
+  } else if (method == "ping") {
+    reply(id, `"result":{}`)
+  } else if (method == "tools/list") {
+    reply(id, `"result":{"tools":[{"name":"greet","description":"Greet one person","inputSchema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}}]}`)
+  } else if (method == "tools/call") {
+    const name = doc.string("/params/arguments/name")
+    if (doc.string("/params/name") != "greet" || name == null) {
+      errorReply(id, -32602, "Expected greet with a name")
+      return
+    }
+    const text = quote("Hello, " + name + "!")
+    reply(id, `"result":{"content":[{"type":"text","text":${text}}]}`)
+  } else {
+    errorReply(id, -32601, "Method not found")
+  }
+}
+
+export function main(): void {
+  while (true) {
+    const line = readLine()
+    if (line == null) break
+    handle(line)
+  }
+}
+```
+
+### Test the handshake and tool call
+
+```sh
+glc build greet.gl -o greet
+./greet <<'MESSAGES'
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"greet","arguments":{"name":"Ada"}}}
+MESSAGES
+```
+
+Look for three replies, with IDs `1`, `2` and `3`. The initialized notification has no ID and gets no reply. The last line should be:
+
+```text
+{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"Hello, Ada!"}]}}
+```
+
+Try replacing `{"name":"Ada"}` in the last request with `{}`. The tool should return error `-32602` instead of a greeting.
+
+### Connect a client
+
+Run `pwd` in the directory where you built `greet`. In your client’s MCP settings, add a local server using the `stdio` transport. For clients that use `mcpServers` in JSON, replace the example path with the full path to your executable:
+
+```json
+{
+  "mcpServers": {
+    "greetings": { "command": "/absolute/path/to/greet", "args": [] }
+  }
+}
+```
+
+Restart the client, check its tool list and ask it to “Use the greet tool to greet Ada.” If the tool is missing, check the executable path and run the terminal test again.
+
+Keep this demo local and read-only. It doesn’t enforce the handshake order or limit message size.
+
+## Use Structured Logging
+
+How many orders did request `req-42` load? Record the request ID and count as separate fields so you can answer that question without parsing a sentence.
+
+### Write one event per request
+
+Save this as `orders.gl`. The child logger attaches `req-42` to every event it writes. Level `1` means info. Keep the event name `orders.loaded` the same across requests and put the changing values in fields.
+
+```gale
+import { logger, child, emit, Field, info } from "std/log"
+import { print, eprint } from "std/io"
+
+export function main(): void {
+  const log = child(logger(), "req-42")
+  const fields: Field[] = [{ key: "count", value: 3 }]
+  const written = emit(log, info, "orders.loaded", () => fields, null)
+  if (!written) eprint("Log sink unavailable")
+  print("Ready")
+}
+```
+
+### Separate logs from output
+
+```sh
+glc build orders.gl -o orders
+./orders 2> events.jsonl
+cat events.jsonl
+```
+
+`Ready` goes to the terminal. The `2>` redirects stderr to `events.jsonl`, one JSON object per line. The count is a string (`"3"`) so readers don’t lose precision on large integers.
+
+### Find a request
+
+If you have [jq](https://jqlang.org/) installed, filter by request ID and print just the event name and count:
+
+```sh
+jq -r 'select(.request == "req-42") | "\(.name): \(.fields.count)"' events.jsonl
+```
+
+```text
+orders.loaded: 3
+```
+
+### Report a failure once
+
+Catch the typed error at the boundary that handles it. Build a diagnostic from a stable code, source file and line. Add context with `wrap`, then pass it as the final argument to `emit`. Never include raw request bodies, credentials or exception text. Check the return value instead of recursively logging a sink failure.
+
+Use [Log](#log) for severity levels and approved fields. Use [tracing](#trace-one-operation) to correlate events with spans.
+
+## Deploy a Gale App
+
+Deploy the [React and Gale app](#create-a-full-stack-app) as a single directory. It needs two things at runtime: the Gale executable and the files Vite builds. You don’t need Node.js or npm on the server.
+
+### Build for the target host
+
+Start in `greetings/` on a build machine with the same OS and CPU architecture as the target and compatible system libraries. Stop the Vite watcher first. Keep `web/package-lock.json` in source control so `npm ci` installs the same dependencies on each build.
+
+```sh
+glc --version
+glc check
+glc test
+(cd web && npm ci && npx vite build)
+glc build --release
+file .gale/release/greetings
+```
+
+Inspect linked libraries with `ldd .gale/release/greetings` on Linux or `otool -L .gale/release/greetings` on macOS. Install required libraries on the target.
+
+### Package the app
+
+Create a fresh release directory. Preserve the `web/dist` path because Gale resolves it relative to the directory where you start the process.
+
+```sh
+mkdir release
+mkdir release/web
+cp .gale/release/greetings release/
+cp -R web/dist release/web/
+```
+
+### Install and smoke-test
+
+Copy the entire `release/` directory to a new location on the target. Keep the previous release intact. Start the app as an unprivileged user from the new directory:
+
+```sh
+cd release
+./greetings
+```
+
+In another terminal on that host, check both the page and the API:
+
+```sh
+curl -fsS 'http://127.0.0.1:8787/'
+curl -fsS 'http://127.0.0.1:8787/api/greet?name=Ada'
+```
+
+Expect HTML followed by `{"message":"Hello, Ada!"}`. If the API works but `/` returns `404`, check the working directory and `web/dist/index.html`. If port 8787 is in use, test on a staging host instead of stopping a live service. Stop the test process before starting the managed service.
+
+### Route traffic and roll back
+
+Configure the service manager with the absolute executable path, working directory, restart policy and stderr collection. Terminate HTTPS at a reverse proxy. Set the upstream Host to `127.0.0.1:8787`. For browser requests with a public Origin, configure explicit trusted origins in [HTTP](#http) rather than disabling origin validation.
+
+Switch traffic after the health check passes. On failure, restore the previous release directory, restart the service and repeat the check. Keep persistent data outside release directories.
+
+## Test a Gale App
+
+Test a shopping cart total, including an empty cart and a discount. Gale runs test programs directly, so you don’t need a separate test framework.
+
+### Create a library
+
+```sh
+glc init totals --lib
+cd totals
+```
+
+Create `src/total.gl`. Use whole cents so the test can compare exact amounts:
+
+```gale
+export function total(values: int[]): int {
+  let sum = 0
+  for (const value of values) sum += value
+  return sum
+}
+```
+
+### Write the tests
+
+Create `tests/total.gl`. Each assertion checks a different cart: no items, a single item, then two items with a two-cent discount.
+
+```gale
+import { total } from "../src/total"
+
+export function main(): void {
+  assert(total([]) == 0)
+  assert(total([7]) == 7)
+  assert(total([10, -2, 4]) == 12)
+}
+```
+
+### Run the tests
+
+```sh
+glc check
+glc test
+```
+
+`glc check` checks the types without running tests. `glc test` runs the programs under `tests/`. A failed assertion exits the test program with a nonzero status.
+
+### See a failure
+
+Change the last expected total from `12` to `14`. Run just that file:
+
+```sh
+glc run tests/total.gl
+```
+
+The last assertion fails because `14` ignores the discount. Restore `12` and run `glc test` again to confirm the fix.
+
+### Cover edge cases
+
+Test empty input, one item and several items. For throwing functions, use `catch` to assert the expected error. For filesystem tests, create a fresh working directory and verify both file contents and failure behavior.
 
 # Standard Libraries
 
 ## IO
 
-### Standard input
+### Read standard input
 
-This program counts nonempty lines after trimming whitespace.
+Read until `readLine` returns `null`. Trim each line before counting nonempty entries.
 
 ```gale
 import { print, readLine } from "std/io"
@@ -1447,9 +1826,9 @@ A blank line produces an empty string. Only `null` marks the end of input.
 
 ### Pools and handles
 
-Suppose two routes end in the same city. Storing a copy of the city in each route means a rename needs two updates. An array index avoids the copies, but removing an earlier city can make that index point to the wrong one. A handle lets both routes refer to one entry and tells you when that entry is gone.
+Use a pool when several objects refer to the same item. A handle identifies the item even if other entries are removed.
 
-A pool stores values. Adding an item returns a handle you can use to look it up later. This example links two cities without copying either one.
+Call `add` to get a handle. Store handles instead of copying the linked objects.
 
 ```gale
 import { print } from "std/io"
@@ -1479,7 +1858,7 @@ Removed
 Nice
 ```
 
-### Removing items
+### Remove items
 
 Removing a value invalidates its handle, even if the pool reuses the slot. Use `get` when an item might have been removed. It returns `null` for a stale handle. Indexing with a stale handle causes a panic.
 
@@ -1529,7 +1908,7 @@ Decide who owns the result before starting a task:
 
 ### Tasks and channels
 
-Add up two groups of numbers in separate tasks. We need both answers, but it doesn't matter which arrives first.
+Send each partial sum to one channel. Receive one result per task before calculating the total.
 
 ```gale
 import { print } from "std/io"
@@ -1555,7 +1934,7 @@ Each task sends its sum through the channel. The two sums can arrive in either o
 
 ### Mutexes
 
-A mutex lets only one task at a time work with the value inside it. Here the tasks update one count. Each sends a message after its update so we know when to read it.
+Protect a shared counter with a mutex. Signal completion after each update.
 
 ```gale
 import { print } from "std/io"
@@ -1587,8 +1966,7 @@ Copies of a mutex share one value. Keep the locked section short. Don’t wait f
 
 ```gale
 import { print } from "std/io"
-import { Shared } from "std/shared"
-import { cancellationToken, cancel, isCancelled } from "std/task"
+import { Shared, cancellationToken, cancel, isCancelled } from "std/task"
 
 export function main(): void {
   const message = Shared.of("Ready")
@@ -1613,7 +1991,7 @@ Cloning a shared handle gives another owner access to the same value. Reading it
 
 Cancellation is cooperative. The worker must check the token or pass it to a cancellable operation.
 
-In this example `worker` is another copy of the token, not a running task. Both copies see the same flag. Cancelling it does not wake a task blocked in a plain `receive()`. Plan how every waiting task will get its last message.
+Copies of a token share the cancellation flag. Cancellation does not wake a task blocked in `receive()`. Arrange a final message for each waiting task.
 
 ## Process
 
@@ -1643,7 +2021,7 @@ Arguments follow the double dash. The first argument supplies the name. With no 
 
 Backticks allow a string to include the value of `name`.
 
-Try `glc run -- ""`. This time the program prints `Hello, !`. An empty string is still an argument. `first()` returns `null` only when there are no arguments, and `??` supplies a default only for `null`.
+An empty string is an argument. `first()` returns `null` only when no argument was supplied.
 
 ### Multiple arguments
 
@@ -1669,18 +2047,17 @@ Hello, Sam!
 
 The loop prints a greeting for each argument. Put a full name in quotes to pass it as one argument.
 
-## Command
-
-### Child processes
+### Run a child process
 
 ```gale
 import { print } from "std/io"
-import { run, CommandError } from "std/command"
+import { decode } from "std/text"
+import { run, CommandError } from "std/process"
 
 export function main(): void throws CommandError {
   const result = try run(["/bin/echo", "$HOME"], 5, "")
   print(result.code)
-  print(result.output.trim())
+  print((decode(result.output) ?? "invalid UTF-8").trim())
 }
 ```
 
@@ -1693,13 +2070,13 @@ Use an absolute executable path followed by separate arguments. No shell expands
 
 A failed launch can throw `CommandError`. A program that runs and exits with a nonzero code still gives you a result. Check `code`, `timedOut`, `interrupted` and `omitted` before treating the output as complete. Output combines the two output streams and may contain arbitrary bytes. Filter untrusted text with `plain` from `std/terminal` before displaying it in a terminal.
 
-For incremental output, see [streaming commands](std.md#stdcommand).
+For incremental output, see [streaming commands](#run-a-child-process).
 
 ## JSON
 
-### Reading a document
+### Read a document
 
-JSON is a text format for exchanging data. Here a user has a name but hasn’t set a nickname.
+Use a JSON Pointer to read a single field. Distinguish a missing field from a JSON `null`.
 
 ```gale
 import { print } from "std/io"
@@ -1728,52 +2105,28 @@ The nickname field exists and contains JSON null. The email field is missing, so
 
 When you know the whole shape, use [typed decoding](#typed-json-and-reflection) instead.
 
-## UTF-8
-
-### UTF-8 text
-
-```gale
-import { print } from "std/io"
-import { fromBytes, toBytes } from "std/bytes"
-import { decodeAt } from "std/utf8"
-
-export function main(): void {
-  const data = fromBytes([65, 0, 255])
-  print(toBytes(data))
-  print(decodeAt(data, 2) == null)
-  const text = "café"
-  const letter = decodeAt(text, 3)
-  if (letter != null) print(text.slice(3, 3 + letter.size))
-}
-```
-
-```text
-[65, 0, 255]
-true
-é
-```
-
-A zero byte doesn't end a Gale string, and a string can contain bytes that aren't valid UTF-8. `decodeAt` checks a byte position. For a valid Unicode value, advance by `size`, not by one. At byte 3 of `café` the size is 2. At byte 2 of `data` the byte 255 can't start a UTF-8 sequence, so the result is `null`.
+## Text
 
 ## HTTP
 
 ### HTTP requests
 
-A server can return a valid HTTP response even when the resource isn’t found. This example runs a local server and client.
+Check the status separately from transport errors. A 404 is a valid HTTP response.
 
 ```gale
 import { print } from "std/io"
+import { decode } from "std/text"
 import { listen, localAddress, accept, read, writeAll, TcpListener, NetError } from "std/net"
 import { send, HttpError } from "std/http"
 import { spawn } from "std/task"
 
 function reply(server: TcpListener): bool throws NetError {
   const client = try accept(server, 5000)
-  let request = ""
-  while (!request.includes("\r\n\r\n")) {
+  let request: u8[] = []
+  while (!(decode(request) ?? "").includes("\r\n\r\n")) {
     const chunk = try read(client, 1024)
     if (chunk == null || request.length > 8192) return false
-    request += chunk
+    for (const b of chunk) request.push(b)
   }
   const head = "HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n"
   try writeAll(client, head + "Connection: close\r\n\r\nGone")
@@ -1837,7 +2190,8 @@ At the top of a file, use imports, `const`, `type`, `interface`, `impl`, named f
 
 | Form | Read it as |
 |---|---|
-| `import { a, b } from "./lib"` | Bring in two named exports from a nearby module. There are no default imports or import aliases. |
+| `import { a, b } from "./lib"` | Bring in two named exports from a nearby module. |
+| `import math from "std/math"` | Access exported names through a namespace, such as `math.sqrt` and `math.PI`. |
 | `const x = 1` or `let x: int = 1` | A fixed name or a writable name with an initial value. |
 | `type Pair<T> = { left: T, right: T }` | A named struct with two fields of the same type. |
 | `type Id = int \| string` | One of two types. Use `match` to tell them apart. |
@@ -1858,7 +2212,7 @@ At the top of a file, use imports, `const`, `type`, `interface`, `impl`, named f
 | `int`, `float` | Signed 64-bit integer (`i64`) and 64-bit floating-point number (`f64`). See [conversions](#strings-and-numbers). |
 | `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64` | Signed (`i`) or unsigned (`u`) integers. The suffix counts bits. |
 | `isize`, `usize`, `f32` | Signed or unsigned pointer-sized integer, or 32-bit floating-point number. |
-| `bool`, `string` | Truth value or immutable byte string. `length` counts bytes, not [Unicode characters](#utf-8-text). |
+| `bool`, `string` | Truth value or immutable UTF-8 text. `length` counts bytes, not [Unicode characters](std.md#strings). |
 | `type Grid = int[][]` | A type alias for an array of rows. Each row is an array of integers. |
 | `void`, `never` | Returns with no value, or never returns to the caller, as with `exit`. |
 | `T[]`, `T[4]` | A growable array, or four items stored inline. |
@@ -1992,7 +2346,7 @@ while
 
 ### Project commands
 
-From the `hello` project, try:
+Check a project from its root or a subdirectory:
 
 ```sh
 cd src
@@ -2043,7 +2397,7 @@ The backend option also works with build, run, dev, bench and install.
 
 ### Single files
 
-Pass a `.gl` file to `glc check`, `glc run` or `glc build`. No project is required. Try this from the Gale source folder:
+Pass a `.gl` file to `glc check`, `glc run` or `glc build`. No project is required. From the Gale repository root:
 
 ```sh
 glc check docs/examples/01_hello.gl
@@ -2062,7 +2416,7 @@ Run `glc help file` for single-file options.
 
 ### Native objects
 
-An object file contains compiled code that still needs to be linked with other code. For example, this builds the standalone example from the Gale source folder without the usual Gale runtime:
+Compile a native object when another linker will produce the final executable.
 
 ```sh
 glc build tests/standalone/hello.gl --no-runtime --no-std -o target/standalone-hello
@@ -2073,7 +2427,7 @@ target/standalone-hello
 Hello, Gale!
 ```
 
-This example calls the operating system's `write` function. It still needs system libraries. These options apply to single files:
+Link the system libraries required by external calls such as `write`.
 
 | Option | Meaning |
 |---|---|
@@ -2123,7 +2477,7 @@ Using the array length as an index passes type checking but fails at run time:
 panic: index 3 is out of range for length 3
 ```
 
-The valid indexes here are 0, 1 and 2. The `last` method returns `null` for an empty array.
+Valid indexes range from zero to `length - 1`. Use `last()` to get `null` for an empty array.
 
 ### Errors and panics
 
@@ -2158,7 +2512,7 @@ Use `assert` to check something the code promises, such as a test result. For in
 
 Benchmark release builds with the same inputs and verify that both produce the same result.
 
-From the `hello` project, run `mkdir -p benches` and save this as `benches/sum.gl`:
+Create `benches/sum.gl` in the project:
 
 ```gale
 export function main(): void {
@@ -2177,7 +2531,7 @@ The range ends just before 100,000. The assertion checks the sum.
 
 The time includes starting the program, making the array, adding the numbers and exiting. It excludes compilation. A result of `0 ms` means the reported time rounded to zero. Increase the amount of work before drawing a conclusion.
 
-To ask a different question, replace the file with this version:
+Compare the array sum with a loop that accumulates the same values:
 
 ```gale
 export function main(): void {
@@ -2187,7 +2541,7 @@ export function main(): void {
 }
 ```
 
-Run the benchmark again. This version computes the sum without building an array.
+Run `glc bench --iterations 7` again to compare medians.
 
 ### Common performance costs
 
@@ -2239,7 +2593,7 @@ export function main(): void {
 
 `sizeOf` reports the size in bytes, including padding. `alignOf` reports the required alignment.
 
-Here the tag and three flag bytes occupy the first four bytes. The four-byte length starts at offset 4. A growable `u8[]` would not put three flag bytes there, even if its current length happened to be three.
+The tag and three flag bytes occupy the first four bytes. The four-byte length starts at offset 4. A growable `u8[]` would not put three flag bytes there, even if its current length happened to be three.
 
 Padding and byte order can vary. Encode fields explicitly when writing data to a file or network.
 
@@ -2284,7 +2638,7 @@ For an ordinary array search, use `includes`. When calling C, check the followin
 
 - The declaration must agree with the C library. `*u8` is an address of byte data. `i32` and `usize` match the C search value and byte count on these systems.
 - The array is nonempty, stays alive and doesn't change during the call. Because the elements are bytes, the number of elements is also the number of readable bytes.
-- `memchr` only reads. We check the result while the array is still alive and never keep the pointer. A C null pointer is address zero, not Gale's `null` union case.
+- `memchr` only reads. Check the result before releasing the array. Do not retain the pointer. A C null pointer is address zero, not Gale's `null` union case.
 
 The `unsafe` block tells readers which checks you took on yourself. Gale can't verify that an external function respects those promises. A wrong declaration or byte count can corrupt memory. Prefer a short wrapper with ordinary Gale inputs and results. For more examples, see [memory operations](std.md#stdmemory) and [a pipe with an inline array](../tests/run/inline_os.gl).
 
@@ -2294,25 +2648,6 @@ The `unsafe` block tells readers which checks you took on yourself. Gale can't v
 
 ## Library Guide
 
-### Standard library modules
+### Choose a module
 
-| To do this | Start here |
-|---|---|
-| Read a file or write text | [std/io](std.md#stdio): `readFile` and `writeFile` can throw `IoError`. `writeFile` replaces the contents. |
-| Inspect folders or save a file in one step | [std/fs](std.md#stdfs): `cwd`, `readOptional`, `readDir`, `writeAtomic`. Check each result for an error. |
-| Work with a file name | [std/path](std.md#stdpath): `join`, `parent`, `basename`. These work on text, without looking at the disk. |
-| Read settings or arguments | [std/process](std.md#stdprocess): `env("HOME")` can be `null`. `args()` leaves out the program name. |
-| Measure a duration or pause | [std/time](std.md#stdtime): `nanos`, `millis`, `sleepMs`. |
-| Calculate a distance | [std/math](std.md#stdmath): `sqrt(3.0 * 3.0 + 4.0 * 4.0)` gives `5`. |
-| Give a child its own Unix terminal | [std/pty](pty.md): `ptyOptions`, `spawnPty`. Drain output, wait and close. |
-| Interact with a terminal | [std/terminal](std.md#stdterminal): `isInteractive`, `writeText`, `displayWidth`. Don't mix line input and raw byte reads. |
-| Exchange data | [std/net](std.md#stdnet) for TCP, [std/http](std.md#stdhttp) for HTTP and HTTPS, [std/json](std.md#stdjson) for structured data. |
-
-### Larger applications
-
-| If you need to… | Start with… |
-|---|---|
-| Accept HTTP requests | [std/server](std.md#stdserver) for handlers, streaming and shutdown; [std/assets](assets.md) for static content. |
-| Share a typed contract between server and client | [RPC](rpc.md), [std/rpcClient](std.md#stdrpcclient) and [API documentation](rpcDocs.md). |
-| Resume work after a restart | [Durable workflows](durable.md). Unlike a running task, a recorded workflow can recover progress. Decide how to handle retries before calling an external service. |
-| Convert bytes to text | [std/bytes](std.md#stdbytes) and [std/utf8](std.md#stdutf8). Decide how to handle invalid sequences. |
+<!-- module-index -->

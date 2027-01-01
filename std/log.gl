@@ -6,6 +6,15 @@ import { quote, parse, Document } from "std/json"
 
 import { Mutex } from "std/task"
 
+// Detailed events, filtered by the default logger.
+export const debug: int = 0
+// Routine events, the default minimum severity.
+export const info: int = 1
+// Recoverable problems that deserve attention.
+export const warn: int = 2
+// Failures that prevent an operation from completing.
+export const error: int = 3
+
 // Structured fields are filtered before a sink receives them.
 export type Field = {
   // One of the keys in the event vocabulary.
@@ -56,7 +65,7 @@ function label(text: string): string {
 
 // JSON lines on standard error. No files, worker threads, or network calls.
 export function logger(): Logger {
-  return { minimum: 1, request: "", trace: "", span: "", sink: record => {
+  return { minimum: info, request: "", trace: "", span: "", sink: record => {
     eprint(record)
     return true
   } }
@@ -113,11 +122,11 @@ function fields(data: Field[]): string {
   return `"fields":{${parts.join(",")}},"omitted":${data.length - parts.length}`
 }
 
-// Construct fields lazily. False means the sink rejected the event; callers
+// Construct fields lazily. False means invalid severity or a rejected event; callers
 // must not retry recursively. Numbers in fields are decimal strings for JS.
 export function emit(log: Logger, level: int, name: string, make: () => Field[], failure: Diagnostic | null): bool {
+  if (level < debug || level > error) return false
   if (level < log.minimum) return true
-  if (level < 0 || level > 3) return false
   let out = `{"level":${level},"name":${quote(label(name))},"monotonicMs":${millis()},"timeUnixMs":${unixMillis()}`
   out += `,"request":${quote(label(log.request))},"trace":${quote(label(log.trace))},"span":${quote(label(log.span))},`
   out += fields(make())
@@ -166,7 +175,7 @@ export function readable(record: string): string {
   if (record.length > 4096) return "invalid record"
   const doc: Document | null = catch (parse(record)) { e => null }
   if (doc == null) return "invalid record"
-  const level = parseInt(doc.raw("/level"))
+  const level = doc.integer("/level")
   if (level == null || level < 0 || level > 3) return "invalid record"
   const levels = ["debug", "info", "warn", "error"]
   let text = levels[level] + " " + label(doc.string("/name") ?? "")
@@ -178,7 +187,7 @@ export function readable(record: string): string {
   if (code != null) {
     text += " " + label(code) + " " + summary(code)
     const source = doc.string("/diagnostic/source") ?? ""
-    if (source != "") text += " " + label(source) + ":" + string(parseInt(doc.raw("/diagnostic/line")) ?? 0)
+    if (source != "") text += " " + label(source) + ":" + string(doc.integer("/diagnostic/line") ?? 0)
     for (let i = 0; i < 8; i++) {
       const cause = doc.string("/diagnostic/causes/" + string(i))
       if (cause == null) break

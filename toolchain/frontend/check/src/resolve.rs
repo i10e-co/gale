@@ -15,19 +15,66 @@ use crate::types::{self, GenericId, Ty, TypeId};
 // Both the resolver and the language server use these embedded sources.
 pub(crate) const PACKAGE_NAMES: [&str; 2] = ["packageName", "packageVersion"];
 
+// Keep concrete source paths for diagnostics, incremental builds and linking.
+// Only these public groups participate in name resolution for user imports.
 macro_rules! std_modules {
-    ($($name:literal),* $(,)?) => {
+    ($($name:literal => [$($part:literal),+]),* $(,)?) => {
         pub const STD: &[(&str, &str)] = &[
-            $((concat!("std/", $name), include_str!(concat!("../../../../std/", $name, ".gl")))),*
+            ("std/prelude", include_str!("../../../../std/prelude.gl")),
+            $($((concat!("std/", $part), include_str!(concat!("../../../../std/", $part, ".gl"))),)+)*
         ];
+        pub fn public_module(source: &str) -> Option<&'static str> {
+            match source {
+                $($(concat!("std/", $part))|+ => Some(concat!("std/", $name)),)*
+                _ => None,
+            }
+        }
     };
 }
 
 std_modules! {
-    "prelude", "io", "log", "telemetry", "math", "memory", "process", "task", "shared", "pool",
-    "bytes", "utf8", "command", "fs", "path", "time", "terminal", "pty", "net", "http", "json",
-    "server", "assets", "codec", "rpc", "rpcDocs", "rpcClient", "reflect", "durable",
-    "durable/adapters/sqlite",
+    "math" => ["math"], "text" => ["bytes", "utf8"], "io" => ["io", "fs", "path"],
+    "process" => ["process", "command"], "terminal" => ["terminal", "pty"], "time" => ["time"],
+    "task" => ["task", "shared"], "json" => ["json", "codec"], "log" => ["log", "telemetry"],
+    "net" => ["net"], "http" => ["http", "server", "assets"], "rpc" => ["rpc", "rpcClient", "rpcDocs"],
+    "durable" => ["durable"], "memory" => ["memory"], "pool" => ["pool"],
+}
+
+pub const SQLITE: &str = "gale/sqlite";
+
+// Index the actual exported names once. Importing just serve must not load
+// the HTTP client (and its host TLS libraries), even though both are std/http.
+type Exports = HashMap<&'static str, std::collections::BTreeMap<String, &'static str>>;
+pub(crate) fn exports() -> &'static Exports {
+    static INDEX: std::sync::OnceLock<Exports> = std::sync::OnceLock::new();
+    INDEX.get_or_init(|| {
+        let mut index = Exports::new();
+        for &(path, source) in STD {
+            let Some(group) = public_module(path) else { continue };
+            let names = index.entry(group).or_default();
+            let mut add = |name: ast::Ident| {
+                assert!(names.insert(name.name, path).is_none(), "duplicate export in {group}");
+            };
+            for item in syntax::parse(source).0.items {
+                match item {
+                    Item::Const { exported: true, decl } => add(decl.name),
+                    Item::Function(f) if f.exported => add(f.name),
+                    Item::Type(t) if t.exported => add(t.name),
+                    Item::Interface(i) if i.exported => add(i.name),
+                    Item::Extern(e) if e.exported => {
+                        for f in e.functions {
+                            add(f.name);
+                        }
+                        for t in e.types {
+                            add(t.name);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        index
+    })
 }
 
 /// Reads a source file. The language server gives the text of open
@@ -49,6 +96,7 @@ pub struct Env {
     pub own: Vec<HashMap<String, (Sym, bool)>>,
     /// Names each file imported.
     pub imported: Vec<HashMap<String, Sym>>,
+    pub namespaces: std::collections::HashSet<(FileId, String)>,
     pub prelude: Option<FileId>,
 }
 
@@ -76,6 +124,7 @@ pub struct Resolver<'p> {
     /// Generic parameters visible in each function and impl.
     pub fn_scope: HashMap<FnId, Vec<(String, GenericId)>>,
     // Defer checking until forward-referenced structs have their fields.
+    packages: HashMap<PathBuf, FileId>,
     inline_arrays: Vec<(FileId, Span, Ty)>,
 }
 
@@ -101,6 +150,7 @@ impl<'p> Resolver<'p> {
             fn_syntax: HashMap::new(),
             const_syntax: Vec::new(),
             fn_scope: HashMap::new(),
+            packages: HashMap::new(),
             inline_arrays: Vec::new(),
         };
         let mut by_path: HashMap<String, FileId> = HashMap::new();
@@ -118,9 +168,11 @@ impl<'p> Resolver<'p> {
             if by_path.contains_key(&key) {
                 continue;
             }
-            let is_std = key.starts_with("std/");
+            let is_std = key.starts_with("std/") || key == SQLITE;
             let text = if std_entry.as_deref() == Some(key.as_str()) {
                 loader(Path::new(&entry_path))
+            } else if key == SQLITE {
+                Some(include_str!("../../../../packages/sqlite/src/lib.gl").to_owned())
             } else if is_std {
                 STD.iter().find(|(k, _)| *k == key).map(|(_, s)| s.to_string())
             } else {
@@ -149,21 +201,45 @@ impl<'p> Resolver<'p> {
                 r.prog.diagnostics.push(FileDiagnostic { file: id, diag: d });
             }
             for item in &module.items {
-                if let Item::Import(imp) = item
-                    && imp.path != "std/package"
-                {
-                    let target = match import_key(&key, &imp.path) {
-                        Ok(target) => target,
-                        Err(e) => {
-                            r.error(id, imp.span, e);
-                            continue;
-                        }
+                let Item::Import(imp) = item else { continue };
+                // Library implementation files import their exact peers. Applications
+                // and optional packages see only the public module registry.
+                if imp.path.starts_with("std/") && !key.starts_with("std/") {
+                    let Some(names) = exports().get(imp.path.as_str()) else {
+                        r.error(id, imp.span, format!("the standard library has no module `{}`", imp.path));
+                        continue;
                     };
-                    // Keep the exact resolution used for loading. Do not re-read
-                    // a dependency's manifest while binding imported names.
-                    imports.insert((id, imp.span.start), target.clone());
-                    queue.push_back((target, Some((id, imp.span))));
+                    for name in &imp.names {
+                        if let Some(&part) = names.get(&name.name) {
+                            imports.insert((id, name.span.start), part.to_owned());
+                            queue.push_back((part.to_owned(), Some((id, name.span))));
+                        } else if imp.namespace.is_none() {
+                            // A candidate namespace reference may instead be a local
+                            // variable's field. Check missing members at the use site.
+                            r.error_help(
+                                id,
+                                name.span,
+                                format!("\"{}\" has no export named `{}`", imp.path, name.name),
+                                format!(
+                                    "it exports {}",
+                                    names.keys().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")
+                                ),
+                            );
+                        }
+                    }
+                    continue;
                 }
+                let target = match import_key(&key, &imp.path) {
+                    Ok(target) => target,
+                    Err(e) => {
+                        r.error(id, imp.span, e);
+                        continue;
+                    }
+                };
+                for name in &imp.names {
+                    imports.insert((id, name.span.start), target.clone());
+                }
+                queue.push_back((target, Some((id, imp.span))));
             }
             r.prog.files.push(SourceFile { path: key.clone(), src, module, is_std });
             by_path.insert(key, id);
@@ -326,15 +402,15 @@ impl<'p> Resolver<'p> {
         id
     }
 
-    fn package_module(&mut self, from: FileId, packages: &mut HashMap<PathBuf, FileId>) -> Result<FileId, String> {
+    pub fn package_module(&mut self, from: FileId) -> Result<FileId, String> {
         let project = crate::project::Project::find(import_dir(&self.prog.files[from].path))?;
-        if let Some(&file) = packages.get(&project.root) {
+        if let Some(&file) = self.packages.get(&project.root) {
             return Ok(file);
         }
         let file = self.prog.files.len();
-        packages.insert(project.root, file);
+        self.packages.insert(project.root, file);
         self.prog.files.push(SourceFile {
-            path: "std/package".into(),
+            path: "<package>".into(),
             src: String::new(),
             module: ast::Module { items: Vec::new() },
             is_std: true,
@@ -352,28 +428,31 @@ impl<'p> Resolver<'p> {
     }
 
     fn connect_imports(&mut self, by_path: &HashMap<String, FileId>, imports: &HashMap<(FileId, u32), String>) {
-        let mut packages = HashMap::new();
         for file in 0..self.prog.files.len() {
             let items = self.prog.files[file].module.items.clone();
             for item in &items {
                 let Item::Import(imp) = item else { continue };
-                let target = if imp.path == "std/package" {
-                    match self.package_module(file, &mut packages) {
-                        Ok(target) => target,
-                        Err(e) => {
-                            self.error(file, imp.span, e);
-                            continue;
-                        }
+                if let Some(alias) = &imp.namespace {
+                    let key = (file, alias.name.clone());
+                    if self.env.lookup(file, &alias.name).is_some()
+                        || builtin_type(&alias.name).is_some()
+                        || !self.env.namespaces.insert(key)
+                    {
+                        self.error(file, alias.span, format!("`{}` is already declared in this file", alias.name));
+                        continue;
                     }
-                } else if let Some(&target) = imports.get(&(file, imp.span.start)).and_then(|key| by_path.get(key)) {
-                    target
-                } else {
-                    continue;
-                };
+                }
                 for name in &imp.names {
+                    let Some(&target) = imports.get(&(file, name.span.start)).and_then(|key| by_path.get(key)) else {
+                        continue;
+                    };
                     match self.env.own[target].get(&name.name) {
                         Some((sym, true)) => {
-                            if self.env.own[file].contains_key(&name.name) {
+                            if let Some(alias) = &imp.namespace {
+                                self.env.imported[file].insert(format!("{}.{}", alias.name, name.name), *sym);
+                            } else if self.env.own[file].contains_key(&name.name)
+                                || self.env.namespaces.contains(&(file, name.name.clone()))
+                            {
                                 self.error(
                                     file,
                                     name.span,
@@ -383,6 +462,7 @@ impl<'p> Resolver<'p> {
                                 self.env.imported[file].insert(name.name.clone(), *sym);
                             }
                         }
+                        _ if imp.namespace.is_some() => continue,
                         Some((_, false)) => self.error_help(
                             file,
                             name.span,
@@ -993,7 +1073,7 @@ fn import_dir(from: &str) -> &Path {
 
 /// Packages are looked up from the importing file, including transitive imports.
 fn import_key(from: &str, path: &str) -> Result<String, String> {
-    if path.starts_with("std/") {
+    if path.starts_with("std/") || path == SQLITE {
         return Ok(path.to_string());
     }
     let base = import_dir(from);

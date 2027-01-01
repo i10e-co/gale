@@ -42,6 +42,15 @@ pub fn lookup<'d>(defs: &'d [Def], name: &str, offset: u32) -> Option<&'d Def> {
     defs.iter().rev().find(|d| d.name == name && d.visible_at(offset))
 }
 
+pub(super) fn module_api(path: &str) -> Option<&'static check::reference::ModuleApi> {
+    static API: std::sync::OnceLock<Option<check::reference::Snapshot>> = std::sync::OnceLock::new();
+    if !path.starts_with("std/") && !path.starts_with("gale/") {
+        return None;
+    }
+    let api = API.get_or_init(|| check::reference::standard().ok()).as_ref()?;
+    api.modules.iter().chain(&api.packages).find(|m| m.path == path)
+}
+
 pub fn collect(src: &str, module: &Module) -> Vec<Def> {
     let mut c = Collector { src, module, defs: Vec::new(), file: Span::new(0, src.len()) };
     c.top_level();
@@ -84,14 +93,19 @@ impl<'a> Collector<'a> {
         for item in &self.module.items {
             match item {
                 Item::Import(imp) => {
-                    // A query process can analyze both the original and patched tree.
-                    static API: std::sync::OnceLock<Option<check::reference::Snapshot>> = std::sync::OnceLock::new();
-                    let module = imp
-                        .path
-                        .starts_with("std/")
-                        .then(|| API.get_or_init(|| check::reference::standard().ok()))
-                        .and_then(|api| api.as_ref())
-                        .and_then(|api| api.modules.iter().find(|m| m.path == imp.path));
+                    if let Some(alias) = &imp.namespace {
+                        self.add(Def {
+                            name: alias.name.clone(),
+                            kind: DefKind::Import,
+                            name_span: alias.span,
+                            visible: self.file,
+                            ty: None,
+                            detail: format!("import {} from {:?}", alias.name, imp.path),
+                            doc: None,
+                        });
+                        continue;
+                    }
+                    let module = module_api(&imp.path);
                     for name in &imp.names {
                         let symbol =
                             module.and_then(|m| m.symbols.iter().find(|s| s.owner.is_none() && s.name == name.name));

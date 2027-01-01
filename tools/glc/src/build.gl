@@ -1,8 +1,7 @@
-import { print } from "std/io"
-import { readDir, readOptional } from "std/fs"
+import { print, readDir, readOptional } from "std/io"
 import { env } from "std/process"
 import { nanos } from "std/time"
-import { basename, join, parent } from "std/path"
+import { basename, join, parent } from "std/io"
 import { Project, glFile } from "./project"
 import { canonical, discard, ensureDir, execute, exists, publish, symlink, tempDir } from "./os"
 import { declaresMain } from "./source"
@@ -152,7 +151,7 @@ export function build(cc: Compiler, project: Project, cmd: string, output: strin
     return
   }
   const path = try destination(cc, project, output, cmd == "install")
-  const leaf = basename(path).toLowerCase()
+  const leaf = basename(path).toLowercaseAscii()
   if (leaf.endsWith(".gl") || leaf.endsWith(".toml")) throw "refusing to overwrite source or manifest"
   if (leaf == "" || leaf == "." || leaf == "..") throw path + ": expected a file name"
   const folder = parent(path)

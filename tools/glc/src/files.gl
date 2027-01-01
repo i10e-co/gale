@@ -1,6 +1,5 @@
 // Publish formatted files without losing their existing permission bits.
-import { cwd, linkMode, readDir, readOptional } from "std/fs"
-import { join, parent } from "std/path"
+import { cwd, linkMode, readDir, readOptional, join, parent } from "std/io"
 import { canonical, createNew, discard, publish, symlink, tempDir } from "./os"
 import { glFile, Project } from "./project"
 

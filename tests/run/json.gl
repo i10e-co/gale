@@ -1,5 +1,5 @@
 import { getRaw, getString, quote } from "std/json"
-import { fromByte } from "std/bytes"
+import { decode } from "std/text"
 import { print } from "std/io"
 
 function invalid(text: string): void {
@@ -8,19 +8,15 @@ function invalid(text: string): void {
 }
 
 export function main(): void {
-  const text = "\0\t\n\r\"\\/" + fromByte(8) + fromByte(12) + fromByte(31) + "é水"
+  const text = "\0\t\n\r\"\\/" + "\u{8}\u{c}\u{1f}" + "é水"
   assert(quote(text) == "\"\\u0000\\t\\n\\r\\\"\\\\/\\b\\f\\u001fé水\"")
   assert(getString(quote(text), "") == text)
   const escaped = "\"\\u0041\\u0000\\u00e9\\u6C34\\uD834\\uDD1E\\/\""
   assert(getString(escaped, "") == "A\0é水𝄞/")
   assert(getRaw(escaped, "") == "\"A\\u0000é水𝄞/\"")
-  // Parsing is strict UTF-8. Quoting arbitrary bytes replaces each malformed subsequence.
-  const truncated = fromByte(226) + fromByte(130)
-  const surrogate = fromByte(237) + fromByte(160) + fromByte(128)
-  assert(quote(truncated + "a" + surrogate) == "\"�a���\"")
-  invalid("\"" + truncated + "\"")
-  invalid("{\"" + surrogate + "\":0}")
-  assert(getRaw("{\"�\":true}", "/" + truncated) == "")
+  // Malformed byte sequences fail before reaching the JSON parser.
+  assert(decode([34, 226, 130, 34]) == null && decode([237, 160, 128]) == null)
+  assert(getString(quote("�"), "") == "�")
 
   const doc = " \t{\"z\": 0, \"a\": {\"b\": null, \"a\": [true, false, \"\"]}, \"\\u007a\": 2}\r\n"
   assert(getRaw(doc, "") == `{"a":{"a":[true,false,""],"b":null},"z":2}`)

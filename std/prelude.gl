@@ -45,7 +45,7 @@ export extern "intrinsic" {
   }
 
   impl string {
-    // The text from byte `start` up to, but not including, byte `end`.
+    // Bytes from start up to end, excluding end. Negative offsets count from the end. Returns empty if either boundary splits a code point.
     slice(self, start: int, end: int): string
     // The byte index of the first `part`, or -1.
     indexOf(self, part: string): int
@@ -59,19 +59,19 @@ export extern "intrinsic" {
     split(self, separator: string): string[]
     // The text without spaces, tabs and line breaks at the start and the end.
     trim(self): string
-    // Return an uppercase copy; do not rely on locale-dependent case folding.
-    toUpperCase(self): string
-    // Return a lowercase copy; do not rely on locale-dependent case folding.
-    toLowerCase(self): string
+    // Change ASCII a–z to A–Z. Leave all other characters unchanged.
+    toUppercaseAscii(self): string
+    // Change ASCII A–Z to a–z. Leave all other characters unchanged.
+    toLowercaseAscii(self): string
     // Substitute literal matches throughout the string, without regular expressions.
     replaceAll(self, from: string, to: string): string
     // Concatenate count copies. Output size grows with both count and byte length.
     repeat(self, count: int): string
-    // The character that starts at a byte index, as a string.
+    // The code point starting at this byte, or empty inside a code point. Out-of-range indices fail.
     charAt(self, index: int): string
     // The byte at an index.
     byteAt(self, index: int): u8
-    // Each character as a string.
+    // Each Unicode code point as a string.
     chars(self): string[]
     // The address of the first byte. Only for `unsafe` code.
     ptr(self): *u8
@@ -230,6 +230,101 @@ extern "C" {
   function gale_sb_new(): *u8
   function gale_sb_str(builder: *u8, value: string): void
   function gale_sb_finish(builder: *u8): string
+}
+
+function stringSpace(b: u8): bool { return b == 32 || b == 9 || b == 10 || b == 13 }
+
+function padding(width: int, fill: string): string {
+  const count = fill.codePointCount()
+  if (count == 0) return ""
+  let end = 0
+  for (let i = 0; i < width % count; i++) end += fill.charAt(end).length
+  return fill.repeat(width / count) + fill.slice(0, end)
+}
+
+impl string {
+  // True when the string contains no bytes.
+  function isEmpty(self): bool { return self.length == 0 }
+
+  // Count Unicode code points in one pass. A visible character can contain several code points.
+  function codePointCount(self): int {
+    let count = 0
+    for (let i = 0; i < self.length; i++) {
+      const b = self.byteAt(i)
+      if (b < 128 || b >= 192) count++
+    }
+    return count
+  }
+
+  // Remove spaces, tabs, CR and LF from the start only.
+  function trimStart(self): string {
+    let i = 0
+    while (i < self.length && stringSpace(self.byteAt(i))) i++
+    return self.slice(i, self.length)
+  }
+
+  // Remove spaces, tabs, CR and LF from the end only.
+  function trimEnd(self): string {
+    let i = self.length
+    while (i > 0 && stringSpace(self.byteAt(i - 1))) i--
+    return self.slice(0, i)
+  }
+
+  // The byte offset of the last match, -1 if absent, or length for an empty part.
+  function lastIndexOf(self, part: string): int {
+    if (part.isEmpty()) return self.length
+    for (let i = self.length - part.length; i >= 0; i--) {
+      if (self.byteAt(i) != part.byteAt(0)) continue
+      let n = 1
+      while (n < part.length && self.byteAt(i + n) == part.byteAt(n)) n++
+      if (n == part.length) return i
+    }
+    return -1
+  }
+
+  // Replace the first literal match. An empty search string leaves the text unchanged.
+  function replace(self, from: string, to: string): string {
+    const i = self.indexOf(from)
+    if (i < 0 || from.isEmpty()) return self
+    return self.slice(0, i) + to + self.slice(i + from.length, self.length)
+  }
+
+  // Remove one matching prefix. Otherwise return the original text.
+  function removePrefix(self, prefix: string): string {
+    return self.startsWith(prefix) ? self.slice(prefix.length, self.length) : self
+  }
+
+  // Remove one matching suffix. Otherwise return the original text.
+  function removeSuffix(self, suffix: string): string {
+    return self.endsWith(suffix) ? self.slice(0, self.length - suffix.length) : self
+  }
+
+  // Repeat fill on the left up to width code points. Empty fill or a smaller width leaves the text unchanged.
+  function padStart(self, width: int, fill: string): string {
+    const n = self.codePointCount()
+    return width <= n ? self : padding(width - n, fill) + self
+  }
+
+  // Repeat fill on the right up to width code points. Never cut a code point in half.
+  function padEnd(self, width: int, fill: string): string {
+    const n = self.codePointCount()
+    return width <= n ? self : self + padding(width - n, fill)
+  }
+
+  // Split on LF, CRLF or CR. Keep blank lines, without adding a line after a final break.
+  function lines(self): string[] {
+    let result: string[] = []
+    let start = 0
+    for (let i = 0; i < self.length; i++) {
+      const b = self.byteAt(i)
+      if (b != 10 && b != 13) continue
+      result.push(self.slice(start, i))
+      if (b == 13 && i + 1 < self.length && self.byteAt(i + 1) == 10) i++
+      start = i + 1
+    }
+    if (start < self.length) result.push(self.slice(start, self.length))
+    return result
+  }
 }
 
 impl string[] {
@@ -394,4 +489,12 @@ impl<K: Hash, V> Map<K, V> {
     self.removed = 0
     for (let e = 0; e < self.entryKeys.length; e++) self.place(self.entryKeys[e], e + 1)
   }
+}
+
+// Structural facts resolved at compile time. No runtime type registry.
+export extern "intrinsic" {
+  // Return the compiler name of the concrete type, not a stable serialization identifier.
+  function typeName<T>(): string
+  // List record fields in declaration order without constructing a value.
+  function fieldNames<T>(): string[]
 }

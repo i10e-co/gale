@@ -1,3 +1,4 @@
+import { encode } from "std/text"
 import { disconnected, listen, localAddress, connect, accept, read, readCancellable, writeAll, writeAllCancellable, writeAllTimeout, finish, NetError, TcpListener, TcpStream } from "std/net"
 import { spawn, Channel, cancellationToken, cancel } from "std/task"
 
@@ -55,7 +56,7 @@ export function main(): void throws NetError {
   assert(catch (cancelled(peer)) { e => e.operation == "write" && !e.timedOut && e.message == "cancelled" })
   try writeAllTimeout(peer, "!", 1000)
   assert(catch (cancelledRead(client)) { e => e.operation == "read" && !e.timedOut && e.message == "cancelled" })
-  assert((try readCancellable(client, 1, 5000, cancellationToken())) == "!")
+  assert((try readCancellable(client, 1, 5000, cancellationToken())) == encode("!"))
   const copy = peer
   try writeAll(copy, "")
   try finish(copy)
@@ -64,7 +65,7 @@ export function main(): void throws NetError {
   assert(disconnected(client))
   try writeAll(client, "x")
   assert(!disconnected(peer))
-  assert((try read(peer, 1)) == "x")
+  assert((try read(peer, 1)) == encode("x"))
 
   // Two tasks race to accept one connection. The loser must not block if
   // the winner takes the queued connection after both polls became ready.
@@ -76,6 +77,6 @@ export function main(): void throws NetError {
     })
   }
   assert(results.receive() + results.receive() == 1)
-  assert((try read(second, 1)) == "!")
+  assert((try read(second, 1)) == encode("!"))
   assert((try read(second, 1)) == null)
 }

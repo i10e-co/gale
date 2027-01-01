@@ -213,7 +213,7 @@ fn abi(p: &Program, keys: &[String]) -> String {
         .unwrap();
     }
     for c in &p.consts {
-        if !p.files[c.file].is_std || p.files[c.file].path == "std/package" {
+        if !p.files[c.file].is_std || p.files[c.file].path == "<package>" {
             writeln!(shape, "{}:{}:{:?}:{:?}", c.file, c.name, c.ty, c.value.kind).unwrap();
         }
     }
@@ -299,7 +299,7 @@ fn candidate(
     let runtime = dir.join("libgale.a");
     let mut link = Command::new("cc");
     link.arg(&obj).arg("-o").arg(&image);
-    if prog.files.iter().any(|f| f.is_std && f.path == "std/durable/adapters/sqlite") {
+    if prog.files.iter().any(|f| f.is_std && f.path == "gale/sqlite") {
         link.arg(if cfg!(target_os = "macos") { "-lsqlite3" } else { "-l:libsqlite3.so.0" });
     }
     let http = prog.files.iter().any(|f| f.path == "std/http");

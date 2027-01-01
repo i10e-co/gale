@@ -1,4 +1,4 @@
-import { logger, child, diagnostic, wrap, emit, Field, memoryLogger, readable } from "std/log"
+import { debug, info, warn, error, logger, child, diagnostic, wrap, emit, Field, memoryLogger, readable } from "std/log"
 import { readFile, IoError } from "std/io"
 import { route, typed, procedure, router, context, invoke, fail, ok } from "std/rpc"
 import { getString, getRaw } from "std/json"
@@ -15,7 +15,9 @@ export function main(): void {
   }
   const log = child(base, "req-1")
   assert(base.request == "")
-  assert(emit(log, 0, "disabled", () => panic("not lazy"), null))
+  assert(log.minimum == info && warn == 2)
+  assert(!emit(log, -1, "invalid", () => [], null))
+  assert(emit(log, debug, "disabled", () => panic("not lazy"), null))
   let r = route("orders.load")
   r.errors = [{ status: 503, code: "unavailable", message: "Unavailable" }]
   const spec = typed<string, string>(r)
@@ -24,7 +26,7 @@ export function main(): void {
       e as IoError => {
         const cause = diagnostic("io.read", "orders.gl", 5)
         const fields: Field[] = [{ key: "token", value: "secret-canary" }, { key: "status", value: 503 }]
-        assert(emit(log, 3, "orders.failure", () => fields, wrap(cause, "orders.load")))
+        assert(emit(log, error, "orders.failure", () => fields, wrap(cause, "orders.load")))
         return fail<string>({ status: 503, code: "unavailable", message: e.message })
       }
     }

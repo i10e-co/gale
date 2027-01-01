@@ -1,5 +1,5 @@
 import { codecField } from "std/codec"
-import { decodeAt, encode } from "std/utf8"
+import { fromCodePoint } from "std/utf8"
 
 // Byte offset in the original input, or input.length for unexpected EOF.
 export type JsonError = {
@@ -85,6 +85,29 @@ impl Document {
     return value.text
   }
 
+  // Read a signed integer at a JSON Pointer. Missing, fractional, out-of-range and quoted values return null.
+  function integer(self, pointer: string): int | null {
+    const value = self.get(pointer)
+    if (value == null || value.kind != scalar) return null
+    return parseInt(value.text)
+  }
+
+  // Read a JSON number as a float. Large integers can lose precision. Never coerce strings.
+  function number(self, pointer: string): float | null {
+    const value = self.get(pointer)
+    if (value == null || value.kind != scalar) return null
+    return parseFloat(value.text)
+  }
+
+  // Read a JSON boolean without treating false as a missing value.
+  function boolean(self, pointer: string): bool | null {
+    const value = self.get(pointer)
+    if (value == null || value.kind != scalar) return null
+    if (value.text == "true") return true
+    if (value.text == "false") return false
+    return null
+  }
+
   // Serialize the selected subtree, including JSON quotes for strings. Missing paths yield an empty string.
   function raw(self, pointer: string): string {
     const value = self.get(pointer)
@@ -137,19 +160,6 @@ function write(value: Document, inout out: string): void {
   }
 }
 
-// Consume the valid prefix of a malformed UTF-8 sequence. For example a
-// truncated three-byte sequence can need one replacement, not two.
-function invalidWidth(s: string, i: int): int {
-  const first = int(s.byteAt(i))
-  if (first < 194 || first > 244 || i + 1 == s.length) return 1
-  const second = int(s.byteAt(i + 1))
-  if (second < 128 || second > 191 || (first == 224 && second < 160) ||
-      (first == 237 && second >= 160) || (first == 240 && second < 144) ||
-      (first == 244 && second >= 144)) return 1
-  if (first >= 240 && i + 2 < s.length && s.byteAt(i + 2) >= 128 && s.byteAt(i + 2) <= 191) return 3
-  return 2
-}
-
 // Keep the appended value local. Both backends can grow a unique string in
 // place this way, even across many small escaped spans.
 function appendSpan(inout out: string, s: string, start: int, end: int): void {
@@ -159,24 +169,16 @@ function appendSpan(inout out: string, s: string, start: int, end: int): void {
   }
 }
 
-// Gale strings may contain arbitrary bytes. As before, quoting is lossy
-// for invalid UTF-8; parsing an invalid byte sequence is an error instead.
+// Quote a UTF-8 string, escaping JSON control characters, quotes and backslashes.
 export function quote(value: string): string {
   let out = "\""
   let start = 0
   let i = 0
   while (i < value.length) {
     const c = int(value.byteAt(i))
-    if (c >= 32 && c < 128 && c != 34 && c != 92) {
+    if (c >= 32 && c != 34 && c != 92) {
       i++
       continue
-    }
-    if (c >= 128) {
-      const ch = decodeAt(value, i)
-      if (ch != null) {
-        i += ch.size
-        continue
-      }
     }
     appendSpan(&out, value, start, i)
     if (c == 34) out += "\\\""
@@ -190,9 +192,6 @@ export function quote(value: string): string {
       const hex = "0123456789abcdef"
       const escaped = "\\u00" + hex.charAt(c / 16) + hex.charAt(c % 16)
       out += escaped
-    } else {
-      out += "�"
-      i += invalidWidth(value, i) - 1
     }
     i++
     start = i
@@ -296,8 +295,8 @@ function readEscape(s: string, inout pos: int): string throws JsonError {
   if (c == 110) return "\n"
   if (c == 114) return "\r"
   if (c == 116) return "\t"
-  if (c == 98) return encode(8) ?? ""
-  if (c == 102) return encode(12) ?? ""
+  if (c == 98) return fromCodePoint(8) ?? ""
+  if (c == 102) return fromCodePoint(12) ?? ""
   if (c != 117) throw { offset: pos - 1, message: "invalid escape" }
   let code = try hexQuad(s, &pos)
   if (code >= 0xd800 && code <= 0xdbff) {
@@ -307,7 +306,7 @@ function readEscape(s: string, inout pos: int): string throws JsonError {
     if (low < 0xdc00 || low > 0xdfff) throw { offset: pos - 4, message: "invalid low surrogate" }
     code = 0x10000 + (code - 0xd800) * 1024 + low - 0xdc00
   }
-  const decoded = encode(code)
+  const decoded = fromCodePoint(code)
   if (decoded == null) throw { offset: pos - 4, message: "unpaired surrogate" }
   return decoded
 }
@@ -327,11 +326,7 @@ function readString(s: string, inout pos: int): string throws JsonError {
       out += part
       start = pos
     } else if (c < 32) throw { offset: pos, message: "control character in string" }
-    else if (c >= 128) {
-      const ch = decodeAt(s, pos)
-      if (ch == null) throw { offset: pos, message: "invalid UTF-8" }
-      pos += ch.size
-    } else pos++
+    else pos++
   }
   throw { offset: pos, message: "unterminated string" }
 }

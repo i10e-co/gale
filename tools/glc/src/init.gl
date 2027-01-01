@@ -1,5 +1,4 @@
-import { print } from "std/io"
-import { basename, join, parent } from "std/path"
+import { print, basename, join, parent } from "std/io"
 import { canonical, createNew, ensureDir, exists, symlink } from "./os"
 import { validName } from "./project"
 

@@ -1,11 +1,10 @@
 # Generate OpenAPI and TypeScript from a router
 
-`std/rpcDocs` reads metadata and codec schemas from a `std/rpc` router. Neither generator calls a handler or starts the server. Both return strings; for example, run this from a build script after mounting all the routes:
+`std/rpc` reads metadata and codec schemas from a `std/rpc` router. Neither generator calls a handler or starts the server. Both return strings; for example, run this from a build script after mounting all the routes:
 
 ```gl
-import { Router } from "std/rpc"
-import { openapi, typescript } from "std/rpcDocs"
-import { writeAtomic } from "std/fs"
+import { Router, openapi, typescript } from "std/rpc"
+import { writeAtomic } from "std/io"
 
 function generate(api: Router): void {
   assert(writeAtomic("openapi.json", openapi(api)) == "")

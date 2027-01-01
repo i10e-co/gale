@@ -1,5 +1,4 @@
 import { print, eprint } from "std/io"
-import { packageName, packageVersion } from "std/package"
 import { args, executablePath, exit } from "std/process"
 import { execute, setGlc } from "./os"
 import { embed } from "./embed"

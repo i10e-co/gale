@@ -49,7 +49,7 @@ function stringTooLarge(): never {
   unsafe { gale_panic(bytesAddress("out of memory"), bytesAddress("string")) }
 }
 
-// String bytes need not be UTF-8 and can contain NUL. Keep an extra NUL
+// UTF-8 text can contain NUL. Keep an extra NUL
 // beyond the explicit length for callers that do want a C string.
 function strSize(len: int): int {
   if (len < 0 || len > maxSize - strHeader - 1) stringTooLarge()
@@ -66,10 +66,49 @@ function strAlloc(len: int): int {
   }
 }
 
-export function gale_byte(b: int): int {
-  const s = strAlloc(1)
-  unsafe { storeByte(s + strHeader, b) }
-  return s
+// Decode just the first scalar. Negative means invalid or incomplete input.
+export function gale_utf8_at(p: int, len: int): int {
+  if (len <= 0) return -1
+  unsafe {
+    const first = loadByte(p)
+    if (first < 128) return first
+    if (first < 194 || first > 244) return -1
+    const size = first < 224 ? 2 : first < 240 ? 3 : 4
+    if (size > len) return -1
+    let value = first & (size == 2 ? 31 : size == 3 ? 15 : 7)
+    for (let i = 1; i < size; i++) {
+      const b = loadByte(p + i)
+      if (b < 128 || b > 191) return -1
+      value = value * 64 + b % 64
+    }
+    if ((size == 3 && value < 2048) || (size == 4 && value < 65536) ||
+        (value >= 0xd800 && value <= 0xdfff) || value > 0x10ffff) return -1
+    return value
+  }
+}
+
+export function gale_utf8_valid(p: int, len: int): bool {
+  let i = 0
+  while (i < len) {
+    const value = gale_utf8_at(p + i, len - i)
+    if (value < 0) return false
+    i += value < 128 ? 1 : value < 2048 ? 2 : value < 65536 ? 3 : 4
+  }
+  return true
+}
+
+export function gale_bytes_new(p: int, len: int): int {
+  const a = gale_array_new(len, 1, 0, 0)
+  unsafe { if (len != 0) memcpy(a + arrayHeader, p, len) }
+  return a
+}
+
+// Consume an owned length-prefixed runtime buffer (status + binary data).
+// Only the raw ABI uses this layout. Gale code receives an ordinary byte array.
+export function gale_take_bytes(buf: int): int {
+  const result = gale_bytes_new(buf + strHeader, length(buf))
+  unsafe { gale_free(buf) }
+  return result
 }
 
 export function gale_str_new(p: int, len: int): int {
@@ -166,6 +205,10 @@ export function gale_str_hash(s: int, seed: int): int {
 export function gale_str_slice(s: int, start: int, end: int): int {
   const first = clampIndex(start, length(s))
   const last = clampIndex(end, length(s))
+  unsafe {
+    if ((first < length(s) && (loadByte(s + strHeader + first) & 192) == 128) ||
+        (last < length(s) && (loadByte(s + strHeader + last) & 192) == 128)) return strAlloc(0)
+  }
   return gale_str_new(s + strHeader + first, last > first ? last - first : 0)
 }
 
@@ -282,8 +325,7 @@ export function gale_str_replace_all(s: int, from: int, to: int): int {
   return result
 }
 
-// Byte-indexed even for malformed UTF-8. Only the lead byte determines
-// the width; the last character can be truncated.
+// Valid UTF-8, starting at a code point boundary.
 function charWidth(first: int, remaining: int): int {
   if (first < 0xc0 || first >= 0xf8) return 1
   const width = first < 0xe0 ? 2 : first < 0xf0 ? 3 : 4
@@ -299,6 +341,7 @@ export function gale_str_byte_at(s: int, i: int, loc: int): u8 {
 
 export function gale_str_char_at(s: int, i: int, loc: int): int {
   const first = gale_str_byte_at(s, i, loc)
+  if ((int(first) & 192) == 128) return strAlloc(0)
   return gale_str_new(s + strHeader + i, charWidth(int(first), length(s) - i))
 }
 

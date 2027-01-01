@@ -1,5 +1,5 @@
-import { fromBytes } from "std/bytes"
-import { clock } from "std/process"
+import { decode } from "std/text"
+import { millis } from "std/time"
 import { readByte, writeText } from "std/terminal"
 
 extern "C" {
@@ -11,7 +11,7 @@ export function contentLength(header: string): int throws string {
   for (const field of header.split("\r\n")) {
     const colon = field.indexOf(":")
     if (colon <= 0) throw "malformed header"
-    if (field.slice(0, colon).toLowerCase() == "content-length") {
+    if (field.slice(0, colon).toLowercaseAscii() == "content-length") {
       const raw = field.slice(colon + 1, field.length).trim()
       length = parseInt(raw) ?? -1
       if (length < 0 || length > 67108864) throw "invalid Content-Length"
@@ -24,10 +24,10 @@ export function contentLength(header: string): int throws string {
 // Do not use readLine: a buffered read could consume bytes belonging to the
 // body, which has no trailing delimiter. Never read into the following frame.
 export function readFrame(inout buffer: u8[], shutdown: bool): string | null throws string {
-  const deadline = clock() + 30000
+  const deadline = millis() + 30000
   let header: u8[] = []
   while (true) {
-    const b = readByte(shutdown ? max(0, deadline - clock()) : -1)
+    const b = readByte(shutdown ? max(0, deadline - millis()) : -1)
     if (b == -2) throw "timed out waiting for exit notification"
     if (b < 0) {
       if (header.length == 0) return null
@@ -41,31 +41,31 @@ export function readFrame(inout buffer: u8[], shutdown: bool): string | null thr
     if (n > 8192) throw "header too long"
     if (n >= 4 && header[n - 4] == 13 && header[n - 3] == 10 && header[n - 2] == 13 && b == 10) break
   }
-  const size = try contentLength(fromBytes(header.slice(0, header.length - 4)))
+  const fields = decode(header.slice(0, header.length - 4))
+  if (fields == null) throw "invalid UTF-8 in header"
+  const size = try contentLength(fields)
   // After shutdown only the exit notification is legal. Enforce its deadline
   // even if a peer sends the header but stalls partway through that frame.
-  if (shutdown) {
-    let bytes: u8[] = []
-    while (bytes.length < size) {
-      const b = readByte(max(0, deadline - clock()))
+  let body: u8[] = []
+  while (body.length < size) {
+    if (shutdown) {
+      const b = readByte(max(0, deadline - millis()))
       if (b == -2) throw "timed out waiting for exit notification"
       if (b < 0) throw "incomplete message body"
-      bytes.push(u8(b))
+      body.push(u8(b))
+      continue
     }
-    return fromBytes(bytes)
-  }
-  let body = ""
-  while (body.length < size) {
     // Both lengths are in bytes. The caller supplies one reusable buffer;
     // POSIX read can fill at most its length and may return a short count.
     const count = min(size - body.length, buffer.length)
     let n = 0
     unsafe { n = read(0, buffer.ptr(), usize(count)) }
     if (n <= 0) throw "incomplete message body"
-    const chunk = fromBytes(buffer.slice(0, n))
-    body += chunk
+    for (let i = 0; i < n; i++) body.push(buffer[i])
   }
-  return body
+  const text = decode(body)
+  if (text == null) throw "invalid UTF-8 in message body"
+  return text
 }
 
 export function writeFrame(body: string): void {

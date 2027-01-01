@@ -1,4 +1,5 @@
-import { PtyError, spawnPty, ptyOptions } from "std/pty"
+import { encode, decode } from "std/text"
+import { PtyError, spawnPty, ptyOptions } from "std/terminal"
 import { print } from "std/io"
 import { cancellationToken } from "std/task"
 
@@ -6,15 +7,15 @@ export function main(): void throws PtyError {
   const options = ptyOptions("/bin/sh", ["-c", "stty -echo; printf R; read line; printf 'got:%s' \"$line\""])
   const p = try spawnPty(options)
   const token = cancellationToken()
-  assert((try p.readCancellable(1, 3000, token)) == "R")
+  assert((try p.readCancellable(1, 3000, token)) == encode("R"))
   try p.writeAll("Gale\r")
-  let result = ""
+  let result: u8[] = []
   while (true) {
     const bytes = try p.readCancellable(128, 3000, token)
     if (bytes == null) break
-    result += bytes
+    for (const b of bytes) result.push(b)
   }
-  assert((try p.wait()).code == 0 && result == "got:Gale")
+  assert((try p.wait()).code == 0 && decode(result) == "got:Gale")
   p.close()
-  print(result)
+  print(decode(result) ?? "")
 }

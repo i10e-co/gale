@@ -19,6 +19,17 @@ class Reference(unittest.TestCase):
     def setUpClass(cls):
         cls.snapshot = BUILD["query"](GLC, "docs.snapshot")
 
+    def test_handbook_projection(self):
+        modules = json.loads((ROOT / "docs/reference/handbook.json").read_text())
+        self.assertEqual(set(modules), {m["path"] for m in BUILD["sections"](self.snapshot)})
+        for module in BUILD["sections"](self.snapshot):
+            projected = modules[module["path"]]
+            self.assertEqual(len(projected), len(module["symbols"]))
+            for entry, symbol in zip(projected, module["symbols"]):
+                self.assertEqual(entry.get("examples", []), symbol["examples"])
+                for key in ("id", "name", "kind", "owner", "signature", "doc"):
+                    self.assertEqual(entry[key], symbol[key], symbol["id"])
+
     def test_contracts(self):
         for request, expected in json.loads((ROOT / "docs/reference/contracts.json").read_text()):
             with self.subTest(id=request["id"]):
@@ -85,7 +96,8 @@ class Reference(unittest.TestCase):
                 check=True,
             )
             self.assertEqual(
-                set(json.loads(run.stdout)["result"]["passed"]), set(BUILD["examples"](self.snapshot["modules"]))
+                set(json.loads(run.stdout)["result"]["passed"]),
+                set(BUILD["examples"](BUILD["sections"](self.snapshot))),
             )
             self.assertFalse(Path(tmp, "greeting.txt").exists())
             with subprocess.Popen(
@@ -103,7 +115,7 @@ class Reference(unittest.TestCase):
 
     def test_documentation_coverage(self):
         snapshot = BUILD["query"](GLC, "docs.snapshot")
-        for module in snapshot["modules"]:
+        for module in BUILD["sections"](snapshot):
             for symbol in module["symbols"]:
                 self.assertTrue(symbol["doc"].strip(), symbol["id"])
                 self.assertNotIn("//", symbol["signature"], symbol["id"])
@@ -111,23 +123,7 @@ class Reference(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "undocumented"):
             BUILD["validate"](snapshot)
 
-    def test_release_handbook_uses_only_pinned_tables(self):
-        build = runpy.run_path(str(ROOT / "docs/build-handbook.py"))["build"]
-        with tempfile.TemporaryDirectory() as tmp:
-            docs = Path(tmp)
-            lessons = docs / "handbook.md"
-            shutil.copy(ROOT / "docs/handbook.md", lessons)
-            with self.assertRaises(FileNotFoundError):
-                build(False, source_path=lessons)
-            (docs / "reference").mkdir()
-            shutil.copy(ROOT / "docs/std.md", docs / "std.md")
-            tables = json.loads((ROOT / "docs/reference/handbook.json").read_text())
-            tables["names"] = ["Pinned release only."]
-            (docs / "reference/handbook.json").write_text(json.dumps(tables))
-            self.assertIn("Pinned release only.", build(False, source_path=lessons))
-            self.assertNotIn("Pinned release only.", build(False))
-
-    def test_release_separation(self):
+    def test_single_docs_site(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             revision = "a" * 40
@@ -135,26 +131,30 @@ class Reference(unittest.TestCase):
             BUILD["render"]({**self.snapshot, "revision": revision}, development)
             site = root / "site"
             (site / "docs").mkdir(parents=True)
-            (site / "index.html").write_text('<a href="./handbook/#library-guide">Library</a>')
+            shutil.copy(ROOT / "website/index.html", site / "index.html")
             page = site / "docs/index.html"
-            page.write_text(
-                '<main id="reader"><article id="start">/releases/download/v0.1.5/install.sh</article></main>'
-            )
+            build = runpy.run_path(str(ROOT / "docs/build-handbook.py"))["build"]
+            page.write_text(build(False, repo="https://github.com/i10e-co/gale", release_tag="v0.1.5"))
             (site / "install.sh").write_text("/releases/download/v0.1.5")
             with self.assertRaisesRegex(ValueError, "revision"):
                 ASSEMBLE["assemble"](site, development, "b" * 40, "v0.1.5")
-            self.assertFalse((site / "docs/next").exists())
-            ASSEMBLE["assemble"](site, development, revision, "v0.1.5")
-            self.assertTrue((site / "docs/next/std/telemetry/index.html").is_file())
-            self.assertIn("predates", (site / "docs/v0.1.5/index.html").read_text())
             self.assertFalse((site / "docs/std").exists())
-            self.assertFalse((site / "docs/v0.1.5/api.json").exists())
-            self.assertIn("./docs/next/std/", (site / "index.html").read_text())
-            self.assertIn("handbook only", (site / "docs/versions/index.html").read_text())
+            ASSEMBLE["assemble"](site, development, revision, "v0.1.5")
+            self.assertTrue((site / "docs/std/log/index.html").is_file())
+            self.assertEqual(json.loads((site / "docs/api.json").read_bytes())["revision"], revision)
+            for obsolete in ["handbook", "docs/next", "docs/v0.1.5", "docs/versions", "docs/versions.json"]:
+                self.assertFalse((site / obsolete).exists())
+            home = (site / "index.html").read_text()
+            self.assertIn('href="./docs/std/"', home)
+            self.assertIn('href="./docs/"', home)
+            self.assertNotIn("/handbook/", home)
+            self.assertIn('id="built-in-data-types"', page.read_text())
+            self.assertIn('href="std/"', page.read_text())
+            self.assertNotIn("Versions and targets", (site / "docs/std/index.html").read_text())
             verify = runpy.run_path(str(ROOT / "docs/verify-site.py"))["verify"]
             digest = ASSEMBLE["digest"](site / "site-manifest.json")
             verify(site, revision, digest)
-            self.assertIn(f"/blob/{revision}/docs/rpcDocs.md", (site / "docs/next/codecs.md").read_text())
+            self.assertIn(f"/blob/{revision}/docs/rpcDocs.md", (site / "docs/codecs.md").read_text())
             # Simulate two independent consumers, then roll back from the retained
             # bytes rather than rerendering either host's current checkout.
             for host in ("public", "mirror"):
@@ -167,7 +167,7 @@ class Reference(unittest.TestCase):
                 verify(restored, revision, digest)
             with self.assertRaisesRegex(ValueError, "digest"):
                 verify(site, revision, "0" * 64)
-            (site / "docs/next/api.md").write_text("stale")
+            (site / "docs/api.md").write_text("stale")
             with self.assertRaisesRegex(ValueError, "digest"):
                 verify(site, revision, digest)
             (development / "api.md").write_text("stale")
@@ -175,16 +175,13 @@ class Reference(unittest.TestCase):
                 ASSEMBLE["verify_bundle"](development, revision)
 
     def test_exports(self):
-        for module in self.snapshot["modules"]:
-            if module["path"] == "std/package":
-                continue
-            source = (ROOT / (module["path"] + ".gl")).read_text()
+        for module in BUILD["sections"](self.snapshot):
             for s in module["symbols"]:
                 span = s["source"]
-                if s["kind"] == "builtin":
+                if s["kind"] == "builtin" or s["name"] in {"packageName", "packageVersion"}:
                     self.assertIsNone(span)
                     continue
-                declaration = source.encode()[span["start"] : span["end"]].decode()
+                declaration = (ROOT / span["path"]).read_bytes()[span["start"] : span["end"]].decode()
                 self.assertIn(s["name"], declaration, s["id"])
 
     def test_deterministic_bundle_and_drift(self):

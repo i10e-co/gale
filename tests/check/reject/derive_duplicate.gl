@@ -1,4 +1,4 @@
 // error: duplicate JSON union variant `string` after type substitution
-import { codec } from "std/codec"
+import { codec } from "std/json"
 type Either<T> = T | string
 function bad(): void { codec<Either<string>>() }

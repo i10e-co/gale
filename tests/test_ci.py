@@ -14,7 +14,7 @@ from tools import ci
 class Commits(unittest.TestCase):
     def test_headers_and_bodies(self):
         for message in [
-            "fix(std/fs): close the file\n\nExplain why.\n",
+            "fix(std/io): close the file\n\nExplain why.\n",
             "feat!: remove an obsolete flag",
             "ci: " + "a" * 96,
         ]:

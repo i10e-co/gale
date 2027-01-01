@@ -1,7 +1,11 @@
-import { fromByte } from "std/bytes"
+import { decode } from "std/bytes"
+import { address } from "std/memory"
 
-// Offsets and sizes are in bytes. A Unicode scalar need not be a whole
-// grapheme or occupy one display column.
+extern "C" {
+  function gale_utf8_at(data: int, length: int): int
+}
+
+// One Unicode code point and its encoded length. A visible character can contain several code points.
 export type Scalar = {
   // Unicode scalar value, not an encoded byte or UTF-16 code unit.
   value: int,
@@ -9,32 +13,33 @@ export type Scalar = {
   size: int
 }
 
-// Decode one scalar at a byte offset. Returns null for invalid offsets, malformed or truncated UTF-8.
-export function decodeAt(data: string, offset: int): Scalar | null {
+// Decode one code point at a byte offset. Invalid offsets, malformed sequences and incomplete input return null.
+export function decodeAt(data: u8[], offset: int): Scalar | null {
   if (offset < 0 || offset >= data.length) return null
-  const first = int(data.byteAt(offset))
-  if (first < 128) return { value: first, size: 1 }
-  if (first < 194 || first > 244) return null
-  const size = first < 224 ? 2 : first < 240 ? 3 : 4
-  if (size > data.length - offset) return null
-  let value = first & (size == 2 ? 31 : size == 3 ? 15 : 7)
-  for (let i = 1; i < size; i++) {
-    const byte = int(data.byteAt(offset + i))
-    if (byte < 128 || byte > 191) return null
-    value = value * 64 + byte % 64
+  unsafe {
+    const value = gale_utf8_at(address(data.ptr()) + offset, data.length - offset)
+    if (value < 0) return null
+    return { value, size: value < 128 ? 1 : value < 2048 ? 2 : value < 65536 ? 3 : 4 }
   }
-  if ((size == 3 && value < 2048) || (size == 4 && value < 65536) ||
-      (value >= 0xd800 && value <= 0xdfff) || value > 0x10ffff) return null
-  return { value, size }
 }
 
-// Encode one Unicode scalar as UTF-8. Returns null for surrogates and out-of-range values.
-export function encode(value: int): string | null {
+// Read the code point starting at byte index. Return null outside the string or inside a multi-byte character.
+export function codePointAt(value: string, index: int): int | null {
+  if (index < 0 || index >= value.length) return null
+  unsafe {
+    const point = gale_utf8_at(address(value.ptr()) + index, value.length - index)
+    if (point < 0) return null
+    return point
+  }
+}
+
+// Turn one Unicode code point into text. Surrogates and values outside 0 through 0x10ffff return null.
+export function fromCodePoint(value: int): string | null {
   if (value < 0 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) return null
-  if (value < 128) return fromByte(value)
-  const last = fromByte(128 + value % 64)
-  if (value < 2048) return fromByte(192 + value / 64) + last
-  const tail = fromByte(128 + value / 64 % 64) + last
-  if (value < 65536) return fromByte(224 + value / 4096) + tail
-  return fromByte(240 + value / 262144) + fromByte(128 + value / 4096 % 64) + tail
+  if (value < 128) return decode([u8(value)])
+  const last = u8(128 + value % 64)
+  if (value < 2048) return decode([u8(192 + value / 64), last])
+  const third = u8(128 + value / 64 % 64)
+  if (value < 65536) return decode([u8(224 + value / 4096), third, last])
+  return decode([u8(240 + value / 262144), u8(128 + value / 4096 % 64), third, last])
 }

@@ -13,5 +13,5 @@ Install the Gale compiler and project manager (`glc`) for the current user only.
 5. Verify `glc --version` prints `glc {version}`. If needed, check `~/.local/bin/glc --version` and explain how to open a new terminal to refresh PATH. Report the executable path and any mismatch.
 6. Suggest `glc init hello`, `cd hello`, then `glc run` in a fresh directory. Do not overwrite an existing project.
 
-- [Getting Started](https://gale.i10e.co/handbook/#getting-started)
+- [Getting Started](https://gale.i10e.co/docs/#getting-started)
 - [Release](https://github.com/i10e-co/gale/releases/tag/v{version})

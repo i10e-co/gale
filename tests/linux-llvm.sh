@@ -23,7 +23,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/src/runtime" "$work/trace" "$work/tmp"
 export TMPDIR="$work/tmp"
-cp -R .cargo Cargo.toml Cargo.lock docs install.sh interop std tests toolchain tools "$work/src/"
+cp -R .cargo Cargo.toml Cargo.lock docs install.sh interop packages std tests toolchain tools "$work/src/"
 cp runtime/*.gl runtime/gale.h "$work/src/runtime/"
 cd "$work/src"
 export CARGO_TARGET_DIR="$work/target"

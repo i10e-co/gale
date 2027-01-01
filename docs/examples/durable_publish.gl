@@ -1,7 +1,7 @@
 // Publish a batch of drafts to an HTTP service without idempotency support.
 // Usage and operator commands: docs/durable.md. No arguments => no network.
 import { open, Run, DurableError, retry, transient, permanent, stopIfUncertain, completed, notExecuted, abandoned } from "std/durable"
-import { sqlite } from "std/durable/adapters/sqlite"
+import { sqlite } from "gale/sqlite"
 import { sendCancellable } from "std/http"
 import { args } from "std/process"
 import { print } from "std/io"

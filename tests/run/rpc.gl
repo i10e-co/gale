@@ -1,6 +1,7 @@
-import { Codec, Decoded, refine } from "std/codec"
+import text from "std/text"
+import { Codec, Decoded, refine } from "std/json"
 import { Context, Result, Fault, route, contract, procedure, subscription, router, mount, use, bearer, context, invoke, dispatch, ok, fail } from "std/rpc"
-import { Request } from "std/server"
+import { Request } from "std/http"
 import { cancel, Channel, cancellationToken } from "std/task"
 import { getString, quote } from "std/json"
 
@@ -40,24 +41,24 @@ export function main(): void {
     return result
   })
   const api = bearer(mount(router([]), "people", inner), "token", "Ada")
-  let req: Request = { method: "GET", path: "/hello/Ann", body: "", query: "", headers: [], token: cancellationToken(), disconnected: () => false }
+  let req: Request = { method: "GET", path: "/hello/Ann", body: [], query: "", headers: [], token: cancellationToken(), disconnected: () => false }
   assert(dispatch(api, req).status == 401)
   assert(trace.tryReceive() == null)
   req.headers = ["Authorization: Bearer token", "Content-Type: application/json", "Last-Event-ID: 1"]
-  assert(dispatch(api, req).body == `{"text":"AdaAnn"}`)
+  assert(dispatch(api, req).body == text.encode(`{"text":"AdaAnn"}`))
   assert(trace.receive() == "in:Ada" && trace.receive() == "out")
   req.method = "POST"
   req.path = "/rpc/people.greet"
-  req.body = `{"text":"deny"}`
+  req.body = text.encode(`{"text":"deny"}`)
   const denied = dispatch(api, req)
-  assert(denied.status == 403 && !denied.body.includes("sensitive"))
-  req.body = `{"text":"bug"}`
+  assert(denied.status == 403 && !(text.decode(denied.body) ?? "").includes("sensitive"))
+  req.body = text.encode(`{"text":"bug"}`)
   assert(dispatch(api, req).status == 500)
-  req.body = "not json"
+  req.body = text.encode("not json")
   assert(dispatch(api, req).status == 400)
-  req.body = `{"text":""}`
+  req.body = text.encode(`{"text":""}`)
   assert(dispatch(api, req).status == 400)
-  req.body = `{"text":"Hi"}`
+  req.body = text.encode(`{"text":"Hi"}`)
   req.path = "/rpc/people.watch"
   const stream = dispatch(api, req)
   assert(stream.streaming)

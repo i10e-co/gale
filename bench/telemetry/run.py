@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def compiler(work):
-    for folder in ("std", "runtime", "toolchain", "tools/glc", "docs/reference"):
+    for folder in ("std", "packages", "runtime", "toolchain", "tools/glc", "docs/reference"):
         shutil.copytree(ROOT / folder, work / folder, ignore=shutil.ignore_patterns("target"))
     for file in ("Cargo.toml", "Cargo.lock", "rustfmt.toml"):
         shutil.copy2(ROOT / file, work / file)
@@ -65,7 +65,7 @@ def run(work, glc, backend, mode, collector):
     binary = work / "bench"
     source.write_text(
         MAIN.replace(
-            "IMPORTS", "" if mode == "plain" else 'import { begin, finish, capturing } from "std/telemetry"'
+            "IMPORTS", "" if mode == "plain" else 'import { begin, finish, capturing } from "std/log"'
         ).replace(
             "WORK", "" if mode == "plain" else 'if (capturing() && !finish(begin("bench", "work", null), null)) lost++'
         )

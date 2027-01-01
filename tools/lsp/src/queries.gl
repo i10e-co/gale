@@ -1,8 +1,9 @@
-import { run, CommandError, CommandResult } from "std/command"
-import { modified, randomUUID, readOptional, removeFile, writeAtomic } from "std/fs"
+import { decode } from "std/text"
+import { run, CommandError, CommandResult } from "std/process"
+import { modified, randomUUID, readOptional, removeFile, writeAtomic } from "std/io"
 import { Document, parse, quote } from "std/json"
 import { env, executablePath } from "std/process"
-import { join, parent } from "std/path"
+import { join, parent } from "std/io"
 import { Source } from "./documents"
 
 // Resolve symlinks before looking for the matching compiler query service.
@@ -25,7 +26,7 @@ export function compilerPath(): string {
   return ""
 }
 
-// std/command has no stdin and limits output capture. Pass large sources and
+// std/process has no stdin and limits output capture. Pass large sources and
 // results through private files, never argv or a shell. Each invocation is a
 // single compiler query, not a long-lived child with a second document store.
 function query(compiler: string, op: string, input: string): Document throws string {
@@ -53,7 +54,7 @@ function query(compiler: string, op: string, input: string): Document throws str
   const removed = removeFile(output)
   if (cleanup != "" || removed != "") throw "could not remove compiler query files"
   if (result == null) throw "cannot run gale-query: " + failure
-  if (result.code != 0) throw "gale-query failed: " + result.output.trim()
+  if (result.code != 0) throw "gale-query failed: " + (decode(result.output) ?? "invalid UTF-8").trim()
   if (reply.missing || reply.error != "") throw "cannot read compiler result"
   const data: Document | null = catch (parse(reply.data)) { e => null }
   if (data == null) throw "invalid compiler result"

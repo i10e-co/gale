@@ -1,4 +1,5 @@
-import { Mutex, spawn, sleep } from "std/task"
+import { Mutex, spawn } from "std/task"
+import { sleepMs } from "std/time"
 import { Board, Job, Decision, Session, Agent } from "./models"
 
 // Each owner gets a separate store. Append-only so IDs are stable, even
@@ -149,7 +150,7 @@ export function launch(db: Mutex<Board>, start: Job): void {
   spawn(() => {
     let current = start
     while (current.phase == "preparing" || current.phase == "publishing") {
-      sleep(750)
+      sleepMs(750)
       const next = step(db, current)
       if (next == null) return
       current = next

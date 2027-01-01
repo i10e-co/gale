@@ -1,4 +1,4 @@
-import { parse, Document, JsonError, quote } from "std/json"
+import { codecField, parse, Document, JsonError, quote } from "std/json"
 import { print } from "std/io"
 
 function subtree(source: string): Document | null throws JsonError {
@@ -33,6 +33,16 @@ export function main(): void throws JsonError {
     assert(user.raw("/missing") == "")
   }
   assert(user.raw("") == `{"active":true,"id":5,"info":[null,""],"name":"Ada"}`)
+  const values = try parse(`[0,2.5,false,true,"3",null,9223372036854775808,"true"]`)
+  assert(values.integer("/0") == 0 && values.number("/0") == 0.0)
+  assert(values.integer("/1") == null && values.number("/1") == 2.5)
+  assert(values.boolean("/2") == false && values.boolean("/3") == true)
+  assert(values.integer("/6") == null && values.boolean("/7") == null)
+  for (const path of ["/4", "/5", "/missing", ""]) {
+    assert(values.integer(path) == null && values.number(path) == null && values.boolean(path) == null)
+  }
+  const keyed = try parse(`{"a/b~1":42}`)
+  assert((try codecField(keyed, "a/b~1", "root")).integer("") == 42)
   const many = try parse(`{"z":1,"i":9,"h":8,"g":7,"f":6,"e":5,"d":4,"c":3,"b":2,"a":1,"z":"last"}`)
   assert(many.string("/z") == "last")
   assert(many.raw("") == `{"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8,"i":9,"z":"last"}`)

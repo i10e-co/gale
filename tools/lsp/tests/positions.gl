@@ -1,5 +1,5 @@
 import { filePath, source } from "../src/documents"
-import { encode } from "std/utf8"
+import { fromCodePoint } from "std/text"
 
 export function main(): void {
   assert(filePath("file:///tmp/a%20b.gl") == "/tmp/a b.gl")
@@ -8,7 +8,7 @@ export function main(): void {
   assert(filePath("untitled:1") == null)
 
   // The supplementary scalar occupies four bytes and two UTF-16 units.
-  const text = "a\nhé" + (encode(0x10400) ?? "") + "x\n"
+  const text = "a\nhé" + (fromCodePoint(0x10400) ?? "") + "x\n"
   const doc = source("untitled:1", text)
   const x = text.indexOf("x")
   assert(doc.offset(1, 4) == x)

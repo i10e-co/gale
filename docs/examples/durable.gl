@@ -1,7 +1,6 @@
-import { sqlite } from "std/durable/adapters/sqlite"
+import { sqlite } from "gale/sqlite"
 import { open, Run, DurableError, Outcome, withIdempotencyKey } from "std/durable"
-import { writeAtomic } from "std/fs"
-import { print } from "std/io"
+import { writeAtomic, print } from "std/io"
 
 // A local mailbox: retrying a key replaces the same file, not a second letter.
 function deliver(message: string, key: string): Outcome {
@@ -14,7 +13,7 @@ function deliver(message: string, key: string): Outcome {
 function onboard(run: Run, user: string): string throws DurableError {
   const profile = try run.step("profile", user, () => {
     print("Looking up profile")
-    return user.toUpperCase()
+    return user.toUppercaseAscii()
   })
   try run.sleep("welcome-delay", 2000)
   const message = "Welcome, " + profile + "!"

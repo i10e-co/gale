@@ -60,6 +60,7 @@ struct Parser<'a> {
     toks: Vec<Token>,
     pos: usize,
     diags: Vec<Diagnostic>,
+    qualified: Vec<(String, Ident)>,
 }
 
 fn is_p(t: &Token, p: P) -> bool {
@@ -85,7 +86,7 @@ fn describe(kind: &Tk) -> String {
 impl<'a> Parser<'a> {
     fn new(src: &'a str, toks: Vec<Token>) -> Self {
         debug_assert!(matches!(toks.last().map(|t| &t.kind), Some(Tk::Eof)));
-        Parser { src, toks, pos: 0, diags: Vec::new() }
+        Parser { src, toks, pos: 0, diags: Vec::new(), qualified: Vec::new() }
     }
 
     // ---------- Token helpers ----------
@@ -223,6 +224,17 @@ impl<'a> Parser<'a> {
                 }
             }
         }
+        // Collect references after parsing so imports can follow their uses.
+        // Resolving only referenced names keeps namespace imports selective.
+        for item in &mut items {
+            if let Item::Import(Import { namespace: Some(alias), names, .. }) = item {
+                for (base, member) in &self.qualified {
+                    if base == &alias.name && !names.iter().any(|n| n.name == member.name) {
+                        names.push(member.clone());
+                    }
+                }
+            }
+        }
         Module { items }
     }
 
@@ -274,15 +286,19 @@ impl<'a> Parser<'a> {
 
     fn parse_import(&mut self) -> PResult<Import> {
         let start = self.expect_kw(K::Import)?;
-        self.expect_p(P::LBrace, "after `import`")?;
         let mut names = Vec::new();
-        while !self.at_p(P::RBrace) {
-            names.push(self.expect_ident("a name to import")?);
-            if !self.eat_p(P::Comma) {
-                break;
+        let namespace = if self.eat_p(P::LBrace) {
+            while !self.at_p(P::RBrace) {
+                names.push(self.expect_ident("a name to import")?);
+                if !self.eat_p(P::Comma) {
+                    break;
+                }
             }
-        }
-        self.expect_p(P::RBrace, "to close the import list")?;
+            self.expect_p(P::RBrace, "to close the import list")?;
+            None
+        } else {
+            Some(self.expect_ident("a namespace or `{` after `import`")?)
+        };
         if !self.at_word("from") {
             return Err(self.err_here(format!("expected `from` after the import list, found {}", self.found())));
         }
@@ -295,7 +311,7 @@ impl<'a> Parser<'a> {
         };
         self.bump();
         self.end_stmt()?;
-        Ok(Import { names, path, span: start.to(self.prev_span()) })
+        Ok(Import { namespace, names, path, span: start.to(self.prev_span()) })
     }
 
     fn parse_function(&mut self, exported: bool, kind: FnKind) -> PResult<Function> {
@@ -541,8 +557,16 @@ impl<'a> Parser<'a> {
                         .with_help("use `T | null` for a value that can be missing"));
                 }
                 self.bump();
+                let name = if self.eat_p(P::Dot) {
+                    let member = self.expect_ident("an exported type")?;
+                    let full = Ident { name: format!("{name}.{}", member.name), span: start.to(member.span) };
+                    self.qualified.push((name, member));
+                    full
+                } else {
+                    Ident { name, span: start }
+                };
                 let args = self.parse_type_args()?;
-                TypeKind::Named { name: Ident { name, span: start }, args }
+                TypeKind::Named { name, args }
             }
             Tk::Kw(K::Null) => {
                 self.bump();
@@ -908,6 +932,9 @@ impl<'a> Parser<'a> {
                 let optional = is_p(t, P::QuestionDot);
                 self.bump();
                 let name = self.expect_member_name()?;
+                if !optional && let ExprKind::Ident(base) = &e.kind {
+                    self.qualified.push((base.name.clone(), name.clone()));
+                }
                 let span = e.span.to(name.span);
                 e = Expr { kind: ExprKind::Member { object: Box::new(e), name, optional }, span };
             } else if is_p(t, P::LBracket) && same_line {
@@ -1189,6 +1216,7 @@ impl<'a> Parser<'a> {
                         return Err(sub.err_here("unexpected text inside `${ }`"));
                     }
                     self.diags.append(&mut sub.diags);
+                    self.qualified.append(&mut sub.qualified);
                     segments.push(TemplateSegment::Expr(e));
                 }
             }

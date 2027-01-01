@@ -1,11 +1,10 @@
-import { begin, finish, measure, parseParent, traceparent, extract, inject, tracestate, spawnSpan } from "std/telemetry"
+import { begin, finish, measure, parseParent, traceparent, extract, inject, tracestate, spawnSpan } from "std/log"
 import { diagnostic, wrap } from "std/log"
 import { Channel, spawn, cancellationToken, cancel } from "std/task"
 import { print, readFile, IoError } from "std/io"
 import { listen, localAddress, NetError } from "std/net"
-import { serveUntil } from "std/server"
-import { route, typed, procedure, router, dispatch, fail } from "std/rpc"
-import { client, call } from "std/rpcClient"
+import { serveUntil } from "std/http"
+import { route, typed, procedure, router, dispatch, fail, client, call } from "std/rpc"
 
 export function main(): void throws NetError {
   assert(parseParent("00-00000000000000000000000000000000-0000000000000001-01") == null)

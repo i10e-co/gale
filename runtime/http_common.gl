@@ -38,7 +38,7 @@ export function fieldName(line: string): string {
     const c = int(line.byteAt(i))
     if ((c < 32 && c != 9) || c == 127) return ""
   }
-  return line.slice(0, sep).toLowerCase()
+  return line.slice(0, sep).toLowercaseAscii()
 }
 
 export function text(p: int, n: int): string {

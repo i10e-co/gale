@@ -14,7 +14,7 @@ import time
 MAIN = """import { render, State } from "pkg/text"
 import { print } from "std/io"
 import { args, env } from "std/process"
-import { sleep } from "std/task"
+import { sleepMs } from "std/time"
 
 extern "C" { function getpid(): i32 }
 export function main(): void {
@@ -25,7 +25,7 @@ export function main(): void {
   while (true) {
     state.n++
     print(display(state))
-    sleep(30)
+    sleepMs(30)
   }
 }
 """

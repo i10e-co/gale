@@ -6,7 +6,7 @@ self-contained HTML page with one view for each chapter, a contents
 menu, search, syntax colors for Gale code and copy buttons.
 
     python3 docs/build-handbook.py            # writes docs/handbook.html
-    python3 docs/build-handbook.py --pages OWNER/REPO  # writes target/site/index.html
+    python3 docs/build-handbook.py --pages OWNER/REPO  # writes target/site/docs/index.html
     python3 docs/build-handbook.py --body out # writes the page without
                                               # <html>/<head>/<body> tags,
                                               # and links to other docs
@@ -237,48 +237,152 @@ def fragment(text):
     return re.sub(r"[^a-z0-9 -]", "", text.lower()).replace(" ", "-")
 
 
-def add_libraries(pages, inline, source_dir):
-    """Attach the standard library reference to its tutorials, one page per module."""
-    titles = {
-        "The prelude": "Prelude",
-        "io": "IO",
-        "utf8": "UTF-8",
-        "pty": "PTY",
-        "fs": "FS",
-        "http": "HTTP",
-        "json": "JSON",
-        "rpc": "RPC",
-        "rpcClient": "RPC Client",
-        "rpcDocs": "RPC Docs",
-        "durable/adapters/sqlite": "SQLite Adapter",
+def declarations(symbols, inline, group_heading, sections, prefix=""):
+    """Group the complete compiler projection by declaration kind and receiver."""
+    groups = {}
+    for symbol in symbols:
+        owner = symbol["owner"]
+        title = (
+            owner + " members"
+            if owner
+            else {"type": "Types", "function": "Functions", "constant": "Constants", "interface": "Interfaces"}[
+                symbol["kind"]
+            ]
+        )
+        groups.setdefault(title, []).append(symbol)
+    out = []
+    for title in sorted(groups, key=lambda name: (name != "Functions", name.endswith(" members"), name)):
+        entries = groups[title]
+        if prefix:
+            title = prefix + " " + title
+        # Generic and array receiver names can share the same prose slug.
+        key = re.sub(r"[^a-z0-9]+", "-", title.lower().replace("[]", "-array-")).strip("-")
+        out.append(group_heading(f"api-{key}", html.escape(title)))
+        for symbol in entries:
+            label = (symbol["owner"] + "." if symbol["owner"] else "") + symbol["name"]
+            anchor = re.sub(r"[^A-Za-z0-9_-]+", "-", symbol["id"].replace("[]", "-array"))
+            sections.append(f'<a class="member" href="#{anchor}">{html.escape(label)}</a>')
+            show_usage = bool(symbol.get("examples"))
+            heading = f"<h3>{html.escape(label)}</h3>" if show_usage else ""
+            out.append(
+                f'<section class="declaration" id="{anchor}" data-symbol="{html.escape(symbol["id"])}" data-name="{html.escape(label)}">'
+                f"{heading}<pre><code>{html.escape(symbol['signature'])}</code></pre>"
+                f"<p>{inline(symbol['doc'])}</p>"
+            )
+            if show_usage:
+                out.append("<h4>Usage</h4>")
+                for example in symbol["examples"]:
+                    out.append(render_blocks(["```gale", *example["source"].splitlines(), "```"], inline))
+                    if example["stdout"]:
+                        out.append(render_blocks(["```text", *example["stdout"].splitlines(), "```"], inline))
+            out.append("</section>")
+    return "".join(out)
+
+
+def builtin_pages(lines, symbols, inline):
+    # Keep the original array, string and API section fragments as deep links.
+    categories = {
+        "String": ("string",),
+        "Integer": ("parseInt", "range"),
+        "Float": ("parseFloat",),
+        "Boolean": (),
+        "Array": ("T[]", "T[N]", "float[]", "int[]", "string[]"),
+        "Map": ("Map", "Map<K, V>"),
+        "Comparison and hashing": ("min", "max", "hashOf"),
+        "Assertions and failures": ("assert", "panic"),
+        "Type information": ("fieldNames", "typeName"),
+        "Package metadata": ("packageName", "packageVersion"),
     }
-    tables = json.loads((source_dir / "reference/handbook.json").read_text())
+    parent = {"name": "Built-ins", "part": "Writing Gale", "lines": []}
+    children = {}
+    page = parent
+    for line in lines:
+        if line.startswith("### ") and line[4:] in categories:
+            name = line[4:]
+            slug = fragment(name) + ("s" if name in {"Array", "String"} else "")
+            key = "built-ins--" + slug
+            inline.chapter_links["std.md#" + slug] = "#" + key
+            page = {"id": key, "name": name, "part": "Writing Gale", "parent": "Built-ins", "lines": [], "symbols": []}
+            children[name] = page
+        else:
+            page["lines"].append(line)
+    if children.keys() != categories.keys():
+        raise ValueError("Missing built-in category guide")
+    owners = {owner: children[name] for name, owners in categories.items() for owner in owners}
+    for symbol in symbols:
+        owners[symbol["owner"] or symbol["name"]]["symbols"].append(symbol)
+    inline.chapter_links["#built-ins--api-string-members"] = "#built-ins--api-string-members"
+    return [parent, *children.values()]
+
+
+def add_libraries(pages, inline):
+    """Keep the API pages generated; put longer walkthroughs under Library Guide."""
+    titles = {"io": "IO", "http": "HTTP", "json": "JSON", "rpc": "RPC"}
+    modules = json.loads((HERE / "reference/handbook.json").read_text())
+    catalog = json.loads((HERE / "reference/catalog.json").read_text())
     tutorials = {p["name"]: p for p in pages if p["part"] == "Standard Libraries"}
+    prose = {}
+    for section in (HERE / "std.md").read_text().split("\n## ")[1:]:
+        path, text = section.split("\n", 1)
+        if path in prose:
+            raise ValueError(f"Duplicate module: {path}")
+        prose[path] = text.strip().splitlines()
+    if modules.keys() != prose.keys():
+        raise ValueError(f"Module guide mismatch: {modules.keys() ^ prose.keys()}")
+    # Built-ins are language features, not imports. The optional SQLite package
+    # belongs with the workflow that uses it, outside the std/durable API.
+    start = next(i for i, p in enumerate(pages) if p["part"] == "Guides")
+    pages[start:start] = builtin_pages(prose.pop("builtins"), modules.pop("builtins"), inline)
+    prose["std/durable"].extend(["", *prose.pop("gale/sqlite")])
+    sqlite = modules.pop("gale/sqlite")
+    lessons = []
     extra = []
-    for section in (source_dir / "std.md").read_text().split("\n## ")[1:]:
-        module, text = section.split("\n", 1)
-        key = module.removeprefix("std/")
-        title = titles.get(key, key.capitalize())
-        page = tutorials.get(title)
-        if not page:
-            page = {"name": title, "part": "Standard Libraries", "lines": []}
-            extra.append(page)
-        page["module"] = module
-        if page["lines"]:
-            page["lines"] += ["### API reference", ""]
-        for line in text.strip().splitlines():
-            marker = re.fullmatch(r"<!-- api:(\w+) -->", line)
-            page["lines"].extend(tables[marker[1]] if marker else [line])
-        target = "#" + fragment(title)
-        inline.chapter_links["std.md#" + fragment(module)] = target
-        if title == "Prelude":
-            for heading in re.findall(r"^### (.*)", text, re.M):
-                inline.chapter_links["std.md#" + fragment(heading)] = target + "--" + slug(heading)
+    index = []
+    listed = set()
+    for group, entries in catalog.items():
+        index.extend(["### " + group, ""])
+        for name, summary in entries.items():
+            module = "std/" + name
+            if module in listed:
+                raise ValueError(f"Duplicate catalog entry: {module}")
+            listed.add(module)
+            title = titles.get(name, name.capitalize())
+            page = tutorials.pop(title, None)
+            if not page:
+                page = {"name": title, "part": "Standard Libraries", "lines": []}
+                extra.append(page)
+            target = "#" + fragment(title)
+            inline.chapter_links["std.md#" + fragment(module)] = target
+            lines = [*page["lines"], "", *prose[module]]
+            page.update(module=module, symbols=modules[module], lines=[])
+            item = f"- [{module}]({target}): {summary}"
+            if any(line.strip() for line in lines):
+                guide_id = name + "-guide"
+                lesson = {
+                    "id": guide_id,
+                    "name": title + " guide",
+                    "parent": "Library Guide",
+                    "part": "Reference",
+                    "lines": [f"[View {module} API]({target})", "", *lines],
+                }
+                if name == "durable":
+                    lesson["package"] = sqlite
+                lessons.append(lesson)
+                page["lines"] = [f"{summary} [Read the guide](#{guide_id})"]
+                item += f" [Guide](#{guide_id})"
+            index.append(item)
+    if tutorials or listed != modules.keys():
+        raise ValueError("Library catalog does not match the compiler or tutorials")
+    guide = next(p for p in pages if p["name"] == "Library Guide")
+    marker = guide["lines"].index("<!-- module-index -->")
+    guide["lines"][marker : marker + 1] = index
     end = next(i for i, p in enumerate(pages) if p["part"] == "Reference")
     pages[end:end] = sorted(extra, key=lambda page: page["name"])
+    position = pages.index(guide) + 1
+    pages[position:position] = sorted(lessons, key=lambda page: page["name"])
 
 
-def parse(md: str, inline: Inline, source_dir=HERE):
+def parse(md: str, inline: Inline):
     pages = []
     part = None
     in_code = False
@@ -292,19 +396,10 @@ def parse(md: str, inline: Inline, source_dir=HERE):
         elif pages:
             pages[-1]["lines"].append(line)
 
-    # Older verified releases use numbered chapters and link out to their own reference.
-    numbered = md.startswith("# Part 1.")
-    if not numbered:
-        add_libraries(pages, inline, source_dir)
+    add_libraries(pages, inline)
     # Resolve links before rendering so the offline copy also supports forward links.
     for page in pages:
-        if numbered:
-            number, page["name"] = page["name"].split(". ", 1)
-            page["part"] = re.sub(r"^Part \d+\. ", "", page["part"])
-            key = slug(page["name"])
-            inline.chapter_links[f"#{number}-{fragment(page['name'])}"] = "#" + key
-        else:
-            key = fragment(page["name"])
+        key = page.get("id", fragment(page["name"]))
         page["id"] = key
         inline.chapter_links["#" + key] = "#" + key
         for line in page["lines"]:
@@ -358,14 +453,14 @@ def installation(version, command, inline, hosted):
 </div>'''
 
 
-def build(body_only: bool, install_command=None, repo="", release_tag=None, source_path=HERE / "handbook.md") -> str:
+def build(body_only: bool, install_command=None, repo="", release_tag=None) -> str:
     version = gale_version(release_tag)
     command = install_command or install_for(version, repo or REPO)
-    md = source_path.read_text()
+    md = (HERE / "handbook.md").read_text()
     md = re.sub(r"<!-- gale-install -->.*?<!-- /gale-install -->", "INSTALL_PANEL", md, flags=re.S)
     md = md.replace("glc X.Y.Z", f"glc {version}", 1)
     inline = Inline(plain_doc_links=body_only or bool(install_command), repo=repo)
-    pages = parse(md, inline, source_path.parent)
+    pages = parse(md, inline)
     panel = installation(version, command, inline, bool(repo))
     pages[0]["html"] = pages[0]["html"].replace("<p>INSTALL_PANEL</p>", panel)
     menu, articles, outlines, pagers = [], [], [], []
@@ -379,20 +474,36 @@ def build(body_only: bool, install_command=None, repo="", release_tag=None, sour
         if page["part"] != part:
             part = page["part"]
             menu.append(f'<div class="group">{html.escape(part)}</div>')
-        menu.append(f'<a href="#{key}">{name}</a>')
+        child = ' class="child"' if page.get("parent") else ""
+        link = f'<a{child} href="#{key}">{name}</a>'
+        if i + 1 < len(pages) and pages[i + 1].get("parent") == page["name"]:
+            menu.append(f"<details><summary>{link}</summary>")
+        else:
+            menu.append(link)
+        if child and (i + 1 == len(pages) or not pages[i + 1].get("parent")):
+            menu.append("</details>")
         sections = []
 
-        def heading(match):
-            anchor = f"{key}--{match[1]}"
+        def heading(slug, title):
+            prefix = "built-ins" if page.get("parent") == "Built-ins" and slug.endswith("-members") else key
+            anchor = f"{prefix}--{slug}"
             if anchor in ids:
                 raise ValueError(f"Duplicate heading: {anchor}")
             ids.add(anchor)
-            sections.append(f'<a href="#{anchor}">{match[2]}</a>')
-            return f'<h2 id="{anchor}">{match[2]}</h2>'
+            sections.append(f'<a href="#{anchor}">{title}</a>')
+            return f'<h2 id="{anchor}">{title}</h2>'
 
-        content = re.sub(r'<h3 data-anchor="([^"]+)">(.*?)</h3>', heading, page["html"])
+        pattern = r'<h3 data-anchor="([^"]+)">(.*?)</h3>'
+        content = re.sub(pattern, lambda m: heading(m[1], m[2]), page["html"])
+        if "package" in page:
+            content += declarations(page["package"], inline, heading, sections, "gale/sqlite")
+        if "symbols" in page:
+            content += declarations(page["symbols"], inline, heading, sections)
         label = page.get("module", part)
         eyebrow = f'<div class="eyebrow">{html.escape(label)}</div>' if label else ""
+        if page.get("parent"):
+            parent = page["parent"]
+            eyebrow = f'<a class="eyebrow" href="#{fragment(parent)}">{html.escape(parent)}</a>'
         articles.append(f'<article id="{key}">{eyebrow}<h1 tabindex="-1">{name}</h1>{content}</article>')
         outlines.append(f'<div data-page="{key}">{"".join(sections)}</div>')
         links = []
@@ -447,7 +558,6 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--body", type=Path)
     mode.add_argument("--pages", metavar="OWNER/REPO")
-    mode.add_argument("--release-docs", type=Path, help="render verified release Markdown for the hosted docs")
     parser.add_argument("--release-tag", help="latest published GitHub release, e.g. v0.1.0")
     args = parser.parse_args()
     out = args.body or HERE / "handbook.html"
@@ -456,17 +566,10 @@ def main():
         if not re.fullmatch(r"[\w.-]+/[\w.-]+", args.pages):
             parser.error("--pages requires OWNER/REPO")
         repo = "https://github.com/" + args.pages
-        out = HERE.parent / "target/site/index.html"
-        out.parent.mkdir(exist_ok=True, parents=True)
-        (out.parent / "llms.txt").write_text(agent_guide(gale_version(args.release_tag), repo))
-    if args.release_docs:
-        if not args.release_tag:
-            parser.error("--release-docs requires --release-tag")
         out = HERE.parent / "target/site/docs/index.html"
         out.parent.mkdir(exist_ok=True, parents=True)
-        page = build(False, repo=REPO, release_tag=args.release_tag, source_path=args.release_docs)
-    else:
-        page = build(bool(args.body), repo=repo, release_tag=args.release_tag)
+        (out.parent.parent / "llms.txt").write_text(agent_guide(gale_version(args.release_tag), repo))
+    page = build(bool(args.body), repo=repo, release_tag=args.release_tag)
     out.write_text(page)
     print(f"wrote {out}")
 

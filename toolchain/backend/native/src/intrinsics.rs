@@ -272,9 +272,10 @@ impl<'p> Lower<'p> {
                 fb.ins(Inst::FUnary { d, op, s: x });
                 Val::S(d)
             }
-            "sin" | "cos" | "tan" | "exp" | "log" | "pow" | "atan2" => {
+            "sin" | "cos" | "tan" | "exp" | "ln" | "pow" | "atan2" | "asin" | "acos" | "atan" | "log2" | "log10"
+            | "cbrt" | "hypot" | "trunc" => {
                 let vals: Vec<V> = args.iter().zip(&at).map(|(a, t)| self.arg_owned(fb, a, t).v()).collect();
-                let name = if key == "abs" { "_fabs".to_string() } else { format!("_{key}") };
+                let name = if key == "ln" { "_log".to_string() } else { format!("_{key}") };
                 Val::S(fb.rt(&name, vals, Some(Cls::F64), Effect::pure()).unwrap())
             }
             "args" => Val::S(fb.rt("_gale_args", vec![], Some(Cls::I), Effect::pure()).unwrap()),
@@ -359,8 +360,8 @@ impl<'p> Lower<'p> {
                     "string.endsWith" => ("_gale_str_ends_with", true),
                     "string.split" => ("_gale_str_split", false),
                     "string.trim" => ("_gale_str_trim", false),
-                    "string.toUpperCase" => ("_gale_str_upper", false),
-                    "string.toLowerCase" => ("_gale_str_lower", false),
+                    "string.toUppercaseAscii" => ("_gale_str_upper", false),
+                    "string.toLowercaseAscii" => ("_gale_str_lower", false),
                     "string.replaceAll" => ("_gale_str_replace_all", false),
                     "string.repeat" => ("_gale_str_repeat", false),
                     "string.charAt" => ("_gale_str_char_at", false),
