@@ -9,14 +9,14 @@ python3 tests/test_handbook.py
 
 Commit the generated `docs/handbook.html` alongside your edits. Open it directly for an offline preview. With Gale built, run `GLC=target/release/glc python3 tests/test_handbook.py` to check the examples and the multi-package word counter.
 
-To preview the current handbook, open `http://127.0.0.1:8000/handbook/` after running:
+To preview the current documentation, open `http://127.0.0.1:8000/docs/` after running:
 
 ```sh
 tools/prepare-website.sh
 python3 -m http.server 8000 --bind 127.0.0.1 --directory target/site
 ```
 
-`tools/prepare-website.sh` verifies the installer and release Markdown against their pinned digests. Update the tag and both digests together. `/docs/` renders the release lessons; `/handbook/` previews the current lessons and incorporates module pages from `docs/std.md`. The original release download is unchanged. `brand/web/` supplies the fonts, logos and palette.
+`tools/prepare-website.sh` verifies the installer and release Markdown against their pinned digests. Update the tag and both digests together. `/docs/` renders the current lessons with module pages from `docs/std.md`. The pinned lessons live only at `/docs/vX.Y.Z/`. The original release download is unchanged. `brand/web/` supplies the fonts, logos and palette.
 
 The release tag sets the displayed version, the manual command, the agent prompt and `/llms.txt` (generated from [the template](llms.txt)). The prompt uses the public URL so it can be pasted into an agent outside the local preview. Offline builds use the CLI manifest version. Distribution builds can provide their own installer command.
 

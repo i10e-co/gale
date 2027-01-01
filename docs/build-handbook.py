@@ -6,7 +6,7 @@ self-contained HTML page with one view for each chapter, a contents
 menu, search, syntax colors for Gale code and copy buttons.
 
     python3 docs/build-handbook.py            # writes docs/handbook.html
-    python3 docs/build-handbook.py --pages OWNER/REPO  # writes target/site/index.html
+    python3 docs/build-handbook.py --pages OWNER/REPO  # writes target/site/docs/index.html
     python3 docs/build-handbook.py --body out # writes the page without
                                               # <html>/<head>/<body> tags,
                                               # and links to other docs
@@ -456,15 +456,18 @@ def main():
         if not re.fullmatch(r"[\w.-]+/[\w.-]+", args.pages):
             parser.error("--pages requires OWNER/REPO")
         repo = "https://github.com/" + args.pages
-        out = HERE.parent / "target/site/index.html"
+        out = HERE.parent / "target/site/docs/index.html"
         out.parent.mkdir(exist_ok=True, parents=True)
-        (out.parent / "llms.txt").write_text(agent_guide(gale_version(args.release_tag), repo))
+        (out.parent.parent / "llms.txt").write_text(agent_guide(gale_version(args.release_tag), repo))
     if args.release_docs:
         if not args.release_tag:
             parser.error("--release-docs requires --release-tag")
-        out = HERE.parent / "target/site/docs/index.html"
-        out.parent.mkdir(exist_ok=True, parents=True)
         page = build(False, repo=REPO, release_tag=args.release_tag, source_path=args.release_docs)
+        out = HERE.parent / "target/site/docs" / ("v" + gale_version(args.release_tag)) / "index.html"
+        out.parent.mkdir(exist_ok=True, parents=True)
+        page = page.replace('href="../brand/', 'href="../../brand/').replace(
+            'href="../llms.txt"', 'href="../../llms.txt"'
+        )
     else:
         page = build(bool(args.body), repo=repo, release_tag=args.release_tag)
     out.write_text(page)

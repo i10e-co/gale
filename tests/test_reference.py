@@ -134,10 +134,12 @@ class Reference(unittest.TestCase):
             development = root / "dev"
             BUILD["render"]({**self.snapshot, "revision": revision}, development)
             site = root / "site"
-            (site / "docs").mkdir(parents=True)
-            (site / "index.html").write_text('<a href="./handbook/#library-guide">Library</a>')
+            (site / "docs/v0.1.5").mkdir(parents=True)
+            shutil.copy(ROOT / "website/index.html", site / "index.html")
             page = site / "docs/index.html"
-            page.write_text(
+            build = runpy.run_path(str(ROOT / "docs/build-handbook.py"))["build"]
+            page.write_text(build(False, repo="https://github.com/i10e-co/gale", release_tag="v0.1.5"))
+            (site / "docs/v0.1.5/index.html").write_text(
                 '<main id="reader"><article id="start">/releases/download/v0.1.5/install.sh</article></main>'
             )
             (site / "install.sh").write_text("/releases/download/v0.1.5")
@@ -150,7 +152,12 @@ class Reference(unittest.TestCase):
             self.assertFalse((site / "docs/std").exists())
             self.assertFalse((site / "docs/v0.1.5/api.json").exists())
             self.assertIn("./docs/next/std/", (site / "index.html").read_text())
-            self.assertIn("handbook only", (site / "docs/versions/index.html").read_text())
+            self.assertIn('href="./docs/"', (site / "index.html").read_text())
+            self.assertFalse((site / "handbook").exists())
+            self.assertIn('id="built-in-data-types"', page.read_text())
+            self.assertIn('href="v0.1.5/"', page.read_text())
+            self.assertNotIn("predates", page.read_text())
+            self.assertIn("docs only", (site / "docs/versions/index.html").read_text())
             verify = runpy.run_path(str(ROOT / "docs/verify-site.py"))["verify"]
             digest = ASSEMBLE["digest"](site / "site-manifest.json")
             verify(site, revision, digest)

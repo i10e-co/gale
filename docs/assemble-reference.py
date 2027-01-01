@@ -40,13 +40,15 @@ def assemble(site, development, revision, tag, stable=None, stable_revision=None
     if not re.fullmatch(r"[a-z0-9_-]+", main["target"]):
         raise ValueError("invalid target")
     docs = site / "docs"
-    handbook = (docs / "index.html").read_text()
-    if f"/releases/download/{tag}/install.sh" not in handbook:
-        raise ValueError("handbook installer does not match stable release")
+    versioned = docs / tag
+    if (
+        (site / "handbook").exists()
+        or set(docs.iterdir()) != {docs / "index.html", versioned}
+        or set(versioned.iterdir()) != {versioned / "index.html"}
+    ):
+        raise ValueError("refusing to mix bundles in an existing tree")
     if not (site / "install.sh").is_file() or f"/releases/download/{tag}" not in (site / "install.sh").read_text():
         raise ValueError("wrong installer")
-    if set(docs.iterdir()) != {docs / "index.html"}:
-        raise ValueError("refusing to mix bundles in an existing tree")
     if stable is None:
         if tag != "v0.1.5" or stable_revision is not None:
             raise ValueError("no verified stable reference for this release")
@@ -56,18 +58,14 @@ def assemble(site, development, revision, tag, stable=None, stable_revision=None
             raise ValueError("a separate pinned stable build is required")
         verify_bundle(stable, stable_revision, tag[1:])
         availability = '<a href="std/">Standard library reference</a>'
-        shutil.copytree(stable, docs, dirs_exist_ok=True)
-    versioned = docs / tag
-    if stable is not None:
-        shutil.copytree(stable, versioned)
-    else:
-        versioned.mkdir()
+        shutil.copytree(stable, versioned, dirs_exist_ok=True)
     shutil.copytree(development, docs / "next")
-    for root, prefix in ((docs, ""), (versioned, "../")):
-        page = handbook.replace('href="../brand/', f'href="{prefix}../brand/').replace(
-            'href="../llms.txt"', f'href="{prefix}../llms.txt"'
-        )
-        links = f'<p>Stable {tag} · {availability} <a href="{prefix}next/std/">Development reference</a></p>'
+    current_links = f'<p><a href="next/std/">API reference</a> · <a href="{tag}/">Stable {tag}</a></p>'
+    stable_links = f'<p>Stable {tag} · {availability} <a href="../">Current docs</a></p>'
+    for root, links in ((docs, current_links), (versioned, stable_links)):
+        page = (root / "index.html").read_text()
+        if f"/releases/download/{tag}/install.sh" not in page:
+            raise ValueError("installer does not match stable release")
         if '<main id="reader"' not in page or "<article " not in page:
             raise ValueError("unexpected handbook layout")
         page = re.sub(r"(<article [^>]*>)", lambda m: m[1] + links, page, count=1)
@@ -83,15 +81,15 @@ def assemble(site, development, revision, tag, stable=None, stable_revision=None
             raise ValueError("invalid target")
         links.insert(0, f'<a href="../{tag}/std/">{tag} · {stable_target}</a>')
     else:
-        links.insert(0, f'<a href="../{tag}/">{tag} · handbook only</a>')
+        links.insert(0, f'<a href="../{tag}/">{tag} · docs only</a>')
     (selector / "index.html").write_text(
         '<!doctype html><meta charset="utf-8"><title>Gale versions</title><h1>Version and target</h1>'
         + "<p>".join(links)
     )
     home = site / "index.html"
     if home.is_file():
-        destination = "./docs/std/" if stable else "./docs/next/std/"
-        home.write_text(home.read_text().replace('href="./handbook/#library-guide"', f'href="{destination}"'))
+        destination = "./docs/next/std/"
+        home.write_text(home.read_text().replace('href="./docs/#library-guide"', f'href="{destination}"'))
     targets = {
         "stable": {"tag": tag, "revision": stable_revision, "reference": stable is not None},
         "next": {"revision": revision, "target": main["target"], "snapshotId": main["snapshotId"]},

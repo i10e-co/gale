@@ -19,8 +19,6 @@ HASHES
 )
 # Use the same verified release for both installation methods and the agent guide.
 python3 docs/build-handbook.py --pages i10e-co/gale --release-tag "$tag"
-mkdir -p target/site/handbook
-mv target/site/index.html target/site/handbook/index.html
 # Modern handbooks include tables and guides from the same pinned checkout.
 lessons="$out/handbook.md"
 if [ "$tag" != v0.1.5 ]; then

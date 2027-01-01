@@ -19,7 +19,7 @@ export function main(): void {
 }
 ```
 
-[Learn Gale](https://gale.i10e.co/handbook/) · [Handbook source](docs/handbook.md) · [Roadmap](ROADMAP.md) · [Compiler and backends](toolchain/) · [External functions and intrinsics](interop/) · [Brand kit](brand/)
+[Learn Gale](https://gale.i10e.co/docs/) · [Documentation source](docs/handbook.md) · [Roadmap](ROADMAP.md) · [Compiler and backends](toolchain/) · [External functions and intrinsics](interop/) · [Brand kit](brand/)
 
 ## Install Gale
 
