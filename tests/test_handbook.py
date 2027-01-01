@@ -42,23 +42,43 @@ class Handbook(unittest.TestCase):
         self.assertIn(command, guide)
         self.assertIn("glc 1.2.3", guide)
         self.assertIn('href="../llms.txt"', site)
-        self.assertIn('Install Gale 1.2.3 for me using the instructions at https://gale.i10e.co/llms.txt', site)
+        self.assertIn("Install Gale 1.2.3 for me using the instructions at https://gale.i10e.co/llms.txt", site)
         self.assertIn('value="agent" checked>With Agent', site)
         self.assertIn('value="manual">Manual', site)
         self.assertIn("<pre><code>glc 1.2.3</code></pre>", site)
         self.assertIn('href="#syntax-reference--type-notation"', site)
         self.assertIn('href="#prelude--arrays"', site)
         pages = re.findall(r'<article id="([^"]+)"', site)
-        self.assertEqual(pages[:14], [
-            "getting-started", "variables", "types", "built-in-data-types", "control-flow", "functions",
-            "errors-and-logging", "schemas", "null", "generics", "modules", "io", "pool", "task",
-        ])
-        self.assertEqual(re.findall(r'<div class="group">([^<]+)</div>', site),
-                         ["Writing Gale", "Standard Libraries", "Reference", "On this page"])
+        self.assertEqual(
+            pages[:14],
+            [
+                "getting-started",
+                "variables",
+                "types",
+                "built-in-data-types",
+                "control-flow",
+                "functions",
+                "errors-and-logging",
+                "schemas",
+                "null",
+                "generics",
+                "modules",
+                "io",
+                "pool",
+                "task",
+            ],
+        )
+        self.assertEqual(
+            re.findall(r'<div class="group">([^<]+)</div>', site),
+            ["Writing Gale", "Standard Libraries", "Reference", "On this page"],
+        )
         self.assertEqual(re.findall(r'<h2 id="getting-started--([^"]+)"', site), ["installation", "hello-world"])
         modules = re.findall(r'<div class="eyebrow">(std/[^<]+)</div>', site)
-        self.assertCountEqual(modules, ["std/" + path.stem for path in (ROOT / "std").glob("*.gl")
-                                        if path.stem != "prelude"] + ["std/durable/adapters/sqlite"])
+        self.assertCountEqual(
+            modules,
+            ["std/" + path.stem for path in (ROOT / "std").glob("*.gl") if path.stem != "prelude"]
+            + ["std/durable/adapters/sqlite"],
+        )
         book = build(False, install_command="bash install.sh --offline-example")
         self.assertIn("bash install.sh --offline-example", book)
         self.assertNotIn('href="std.md', book)
@@ -75,7 +95,9 @@ class Handbook(unittest.TestCase):
     @unittest.skipUnless(os.getenv("GLC"), "set GLC to run the examples")
     def test_examples(self):
         glc = Path(os.environ["GLC"]).resolve()
-        chapters = dict(part.split("\n", 1) for part in re.split(r"^## ", (DOCS / "handbook.md").read_text(), flags=re.M)[1:])
+        chapters = dict(
+            part.split("\n", 1) for part in re.split(r"^## ", (DOCS / "handbook.md").read_text(), flags=re.M)[1:]
+        )
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
 

@@ -238,9 +238,19 @@ def fragment(text):
 
 def add_libraries(pages, inline):
     """Attach the standard library reference to its tutorials, one page per module."""
-    titles = {"The prelude": "Prelude", "io": "IO", "utf8": "UTF-8", "pty": "PTY", "fs": "FS",
-              "http": "HTTP", "json": "JSON", "rpc": "RPC", "rpcClient": "RPC Client",
-              "rpcDocs": "RPC Docs", "durable/adapters/sqlite": "SQLite Adapter"}
+    titles = {
+        "The prelude": "Prelude",
+        "io": "IO",
+        "utf8": "UTF-8",
+        "pty": "PTY",
+        "fs": "FS",
+        "http": "HTTP",
+        "json": "JSON",
+        "rpc": "RPC",
+        "rpcClient": "RPC Client",
+        "rpcDocs": "RPC Docs",
+        "durable/adapters/sqlite": "SQLite Adapter",
+    }
     tutorials = {p["name"]: p for p in pages if p["part"] == "Standard Libraries"}
     extra = []
     for section in (HERE / "std.md").read_text().split("\n## ")[1:]:
@@ -328,8 +338,10 @@ def agent_guide(version, repo=REPO):
 
 def installation(version, command, inline, hosted):
     url = SITE + "/llms.txt"
-    prompt = (f"Install Gale {version} for me using the instructions at {url}. "
-              f"Verify that glc --version reports glc {version} and tell me how to run my first project.")
+    prompt = (
+        f"Install Gale {version} for me using the instructions at {url}. "
+        f"Verify that glc --version reports glc {version} and tell me how to run my first project."
+    )
     guide = "../llms.txt" if hosted else url
     agent = render_blocks(["```Agent prompt", prompt, "```"], inline)
     manual = render_blocks(["```sh", command, "```"], inline)
@@ -377,9 +389,7 @@ def build(body_only: bool, install_command=None, repo="", release_tag=None, sour
         content = re.sub(r'<h3 data-anchor="([^"]+)">(.*?)</h3>', heading, page["html"])
         label = page.get("module", part)
         eyebrow = f'<div class="eyebrow">{html.escape(label)}</div>' if label else ""
-        articles.append(
-            f'<article id="{key}">{eyebrow}<h1 tabindex="-1">{name}</h1>{content}</article>'
-        )
+        articles.append(f'<article id="{key}">{eyebrow}<h1 tabindex="-1">{name}</h1>{content}</article>')
         outlines.append(f'<div data-page="{key}">{"".join(sections)}</div>')
         links = []
         for j, label in [(i - 1, "Previous"), (i + 1, "Next")]:
