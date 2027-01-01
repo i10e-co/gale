@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def compiler(work):
-    for folder in ("std", "runtime", "toolchain", "tools/glc", "docs/reference"):
+    for folder in ("std", "packages", "runtime", "toolchain", "tools/glc", "docs/reference"):
         shutil.copytree(ROOT / folder, work / folder, ignore=shutil.ignore_patterns("target"))
     for file in ("Cargo.toml", "Cargo.lock", "rustfmt.toml"):
         shutil.copy2(ROOT / file, work / file)

@@ -1,11 +1,12 @@
 import { Request, Response } from "std/http"
 import { dispatch, Router } from "std/rpc"
 import { Channel, cancellationToken } from "std/task"
+import { encode } from "std/text"
 import { api } from "./api"
 
 function call(app: Router, name: string, token: string, body: string, last: string): Response {
   const request: Request = {
-    method: "POST", path: "/rpc/jobs." + name, query: "", body,
+    method: "POST", path: "/rpc/jobs." + name, query: "", body: encode(body),
     headers: ["Authorization: Bearer " + token, "Content-Type: application/json", "Last-Event-ID: " + last],
     token: cancellationToken(), disconnected: () => false
   }
