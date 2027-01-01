@@ -104,6 +104,7 @@ function componentSchema(text: string, prefix: string, inout definitions: string
   return root.replaceAll(local, target)
 }
 
+// Generate an OpenAPI 3.1 document from the router paths and contract schemas without running handlers.
 export function openapi(router: Router): string {
   let paths = new Map<string, string>()
   let definitions = [`"Fault":${fault}`]
@@ -232,6 +233,115 @@ const tsStream = `
   }
 `
 
+// Standard Schema v1 over the compiler-derived JSON subset. The generated
+// client needs no validator dependency and never evaluates schema text.
+const tsValidation = `type Issue = { code: string; message: string; path: (string | number)[] };
+type Validation<T> = { value: T; issues?: undefined } | { issues: Issue[] };
+type Standard<T> = { readonly '~standard': {
+  readonly version: 1; readonly vendor: 'gale'; readonly types?: { input: T; output: T };
+  readonly validate: (input: unknown) => Validation<T>;
+} };
+type Shape = { $schema?: string; type?: string; properties?: Record<string, Shape>; required?: string[];
+  additionalProperties?: boolean; items?: Shape; anyOf?: Shape[]; const?: string;
+  minimum?: number; maximum?: number; $ref?: string; $defs?: Record<string, Shape> };
+function standard<T>(source: string): Standard<T> {
+  const root: Shape = JSON.parse(source);
+  const own = (obj: object, key: string) => Object.prototype.hasOwnProperty.call(obj, key);
+  // Reject unsupported constraints even on branches the current value never visits.
+  function supported(s: Shape, depth: number): boolean {
+    if (!s || typeof s !== 'object' || Array.isArray(s) || depth > 64) return false;
+    const allowed = ['$schema','type','properties','required','additionalProperties','items','anyOf','const','minimum','maximum','$ref','$defs'];
+    if (Object.keys(s).some(k => !allowed.includes(k))) return false;
+    if (s.$schema !== undefined && s.$schema !== 'https://json-schema.org/draft/2020-12/schema') return false;
+    if (s.$defs !== undefined && (!s.$defs || typeof s.$defs !== 'object' ||
+        !Object.values(s.$defs).every(v => supported(v, depth + 1)))) return false;
+    if (s.const !== undefined && (s.type !== 'string' || typeof s.const !== 'string')) return false;
+    if (s.minimum !== undefined && typeof s.minimum !== 'number') return false;
+    if (s.maximum !== undefined && typeof s.maximum !== 'number') return false;
+    if (s.$ref !== undefined) return typeof s.$ref === 'string' && s.$ref.startsWith('#/$defs/') &&
+      !!root.$defs && own(root.$defs, s.$ref.slice(8)) && Object.keys(s).every(k => ['$ref','$defs','$schema'].includes(k));
+    if (s.anyOf !== undefined) return Array.isArray(s.anyOf) && s.anyOf.length > 0 &&
+      Object.keys(s).every(k => ['anyOf','$defs','$schema'].includes(k)) && s.anyOf.every(v => supported(v, depth + 1));
+    if (s.type === 'array') return !!s.items && supported(s.items, depth + 1);
+    if (s.type === 'object') {
+      const fields = s.properties;
+      return !!fields && typeof fields === 'object' && !Array.isArray(fields) &&
+        (s.additionalProperties === undefined || typeof s.additionalProperties === 'boolean') &&
+        (s.required === undefined || (Array.isArray(s.required) && s.required.every(k => typeof k === 'string' && own(fields, k)))) &&
+        Object.values(fields).every(v => supported(v, depth + 1));
+    }
+    return !!s.type && ['null','boolean','string','number','integer'].includes(s.type);
+  }
+  const portable = supported(root, 0);
+  return { '~standard': { version: 1, vendor: 'gale', validate(input) {
+    if (!portable) return { issues: [{ code: 'schema.unsupported', message: 'Unsupported schema', path: [] }] };
+    let budget = 65536;
+    function visit(s: Shape, value: unknown, path: (string | number)[], depth: number): Issue | undefined {
+      const issue = (code: string, message: string): Issue => ({ code: 'schema.' + code, message, path });
+      if (depth > 64 || --budget < 0) return issue('limit', 'Validation budget exceeded');
+      if (s.$ref) {
+        const key = s.$ref.slice(8);
+        if (!s.$ref.startsWith('#/$defs/') || !root.$defs || !own(root.$defs, key)) return issue('unsupported', 'Unknown reference');
+        return visit(root.$defs[key], value, path, depth + 1);
+      }
+      if (s.anyOf) {
+        let best: Issue | undefined;
+        for (const choice of s.anyOf) {
+          const error = visit(choice, value, path, depth + 1);
+          if (!error || error.code === 'schema.limit' || error.code === 'schema.unsupported') return error;
+          if (!best || error.path.length > best.path.length) best = error;
+        }
+        return best ?? issue('unsupported', 'Empty union');
+      }
+      if (value === null) return s.type === 'null' ? undefined : issue('null', 'Unexpected null');
+      const invalid = () => issue('invalid', 'Unexpected value type');
+      switch (s.type) {
+        case 'null': return invalid();
+        case 'boolean': return typeof value === 'boolean' ? undefined : invalid();
+        case 'string':
+          if (typeof value !== 'string' || (s.const !== undefined && value !== s.const)) return invalid();
+          return value.length > 1048576 ? issue('limit', 'String too large') : undefined;
+        case 'integer': case 'number':
+          if (typeof value !== 'number' || !Number.isFinite(value)) return invalid();
+          if (s.type === 'integer' && !Number.isInteger(value)) return invalid();
+          if ((s.type === 'integer' && !Number.isSafeInteger(value)) ||
+              (s.minimum !== undefined && value < s.minimum) || (s.maximum !== undefined && value > s.maximum))
+            return issue('range', 'Number out of range');
+          return undefined;
+        case 'array':
+          if (!Array.isArray(value)) return invalid();
+          if (!s.items) return issue('unsupported', 'Missing item schema');
+          for (let i = 0; i < value.length; i++) {
+            const error = visit(s.items, value[i], [...path, i], depth + 1);
+            if (error) return error;
+          }
+          return undefined;
+        case 'object': {
+          if (typeof value !== 'object' || Array.isArray(value)) return invalid();
+          if (!s.properties) return issue('unsupported', 'Missing property schema');
+          for (const key of Object.keys(s.properties)) {
+            if (!own(value, key)) {
+              if (s.required?.includes(key)) return { ...issue('missing', 'Required field missing'), path: [...path, key] };
+              continue;
+            }
+            const error = visit(s.properties[key], (value as Record<string, unknown>)[key], [...path, key], depth + 1);
+            if (error) return error;
+          }
+          if (s.additionalProperties === false && Object.keys(value).some(k => !own(s.properties!, k)))
+            return issue('unknown', 'Unexpected field');
+          return undefined;
+        }
+        default: return issue('unsupported', 'Unsupported schema type');
+      }
+    }
+    const error = visit(root, input, [], 0);
+    return error ? { issues: [error] } : { value: input as T };
+  } } };
+}
+`
+
+// Generate a standalone client and synchronous Standard Schema v1 validators
+// for the structural input and output of every endpoint.
 export function typescript(router: Router): string {
   let declarations: string[] = []
   let faults: string[] = []
@@ -244,6 +354,7 @@ export function typescript(router: Router): string {
     faults.push("  " + quote(ep.route.name) + ": " + errors + ";")
   }
   const declared = "export type ApplicationErrors = {\n" + faults.join("\n") + "\n};\n"
+  let validators = "export const schemas = {\n"
   let out = declared + tsBase
   if (router.endpoints.some(ep => ep.streaming)) out += tsStream
   out += "\n  return {\n"
@@ -251,6 +362,7 @@ export function typescript(router: Router): string {
     const name = ep.route.name
     const input = endpointType(ep.inputSchema, &declarations)
     const output = endpointType(ep.outputSchema, &declarations)
+    validators += `  [${quote(name)}]: { input: standard<${input}>(${quote(ep.inputSchema)}), output: standard<${output}>(${quote(ep.outputSchema)}) },\n`
     const path = quote("/rpc/" + name)
     const method = `[${quote(name)}](input: ${input}, options: Options = {})`
     if (ep.streaming) {
@@ -259,5 +371,5 @@ export function typescript(router: Router): string {
       out += `    async ${method}: Promise<${output}> {\n      return (await post(${path}, input, options, false)).json();\n    },\n`
     }
   }
-  return declarations.join("") + out + "  };\n}\n"
+  return declarations.join("") + tsValidation + validators + "};\n" + out + "  };\n}\n"
 }

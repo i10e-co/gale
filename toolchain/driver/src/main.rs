@@ -1,5 +1,8 @@
 mod codecs;
 mod dev;
+mod docs;
+mod trace_cli;
+mod viewer;
 
 use std::env;
 use std::ffi::{CStr, CString, c_char};
@@ -28,6 +31,7 @@ options:
   --no-runtime      use a native exported main returning i32; link no Gale runtime
   --no-std          omit the implicit prelude (with --emit-object or --no-runtime)
   --link-object <path>  link a precompiled .o file (repeatable, build/run only)
+  --format json     structured diagnostics (check only)
   --release         optimize the program (slower to build, faster to run)
   --backend <name>  `llvm` (default when enabled) or `gust` (Apple silicon macOS; alias `native`)
   --emit-llvm       with `--backend llvm`: also write the LLVM IR to <output>.ll
@@ -41,6 +45,7 @@ struct Options {
     release: bool,
     emit_llvm: bool,
     emit_asm: bool,
+    json: bool,
     emit_object: bool,
     no_runtime: bool,
     no_std: bool,
@@ -58,6 +63,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Options, String>
         release: false,
         emit_llvm: false,
         emit_asm: false,
+        json: false,
         emit_object: false,
         no_runtime: false,
         no_std: false,
@@ -78,6 +84,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Options, String>
             "--release" => opts.release = true,
             "--emit-llvm" => opts.emit_llvm = true,
             "--emit-asm" => opts.emit_asm = true,
+            "--format" if opts.command == "check" && args.next().as_deref() == Some("json") => opts.json = true,
             "--emit-object" => opts.emit_object = true,
             "--no-runtime" => opts.no_runtime = true,
             "--no-std" => opts.no_std = true,
@@ -141,7 +148,7 @@ fn file_command(mut args: impl Iterator<Item = String>) -> bool {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--manifest-path" | "--" => return false,
-            "--backend" | "--link-object" | "-o" => {
+            "--backend" | "--link-object" | "--format" | "-o" => {
                 args.next();
             }
             _ if !arg.starts_with('-') => return arg.ends_with(".gl"),
@@ -152,6 +159,20 @@ fn file_command(mut args: impl Iterator<Item = String>) -> bool {
 }
 
 fn main() -> ExitCode {
+    if env::args_os().skip(1).take(2).eq(["dev", "--traces"]) {
+        return trace_cli::dev(env::args().skip(3).collect());
+    }
+    if env::args_os().nth(1).is_some_and(|a| a == "trace") {
+        return trace_cli::run(env::args().skip(2).collect());
+    }
+    if env::args_os().nth(1).is_some_and(|a| a == "api") {
+        return docs::api();
+    }
+    if env::args_os().nth(1).is_some_and(|a| a == "doc")
+        && env::args_os().nth(2).is_some_and(|a| a != "--manifest-path")
+    {
+        return docs::run(env::args().skip(2));
+    }
     if env::args_os().nth(1).is_some_and(|a| a == "__dev_host") {
         return dev::host();
     }
@@ -216,6 +237,10 @@ fn dispatch(args: impl Iterator<Item = String>, quiet: bool) -> u8 {
         }
         "check" => {
             let prog = check(&opts);
+            if opts.json {
+                println!("{}", check::tools::diagnostics(&prog));
+                return u8::from(prog.has_errors());
+            }
             if !quiet && prog.diagnostics.is_empty() {
                 println!("ok: {path}");
             }

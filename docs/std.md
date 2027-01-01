@@ -6,16 +6,7 @@ The standard library is written in Gale, in `std/`. The compiler builds it in. F
 
 Every file can use these names without an import.
 
-| Name | What it does |
-|---|---|
-| `panic(message)` | Stops the program with a message and exit code 101 |
-| `assert(condition)` | Stops the program on a false condition |
-| `parseInt(text): int \| null` | Reads a whole number from text |
-| `parseFloat(text): float \| null` | Reads a number from text |
-| `hashOf(value): int` | A hash of the value. Equal values have equal hashes |
-| `range(start, end): int[]` | The numbers from `start` up to `end`, without `end` |
-| `min(a, b)` and `max(a, b)` | The smaller or larger of two numbers or strings |
-| `Map<K, V>` | A hash table. See below |
+<!-- api:names -->
 
 ### Conversions
 
@@ -27,49 +18,13 @@ A type name converts a value: `int(x)`, `float(x)`, `u8(x)`, `string(x)`. If the
 
 Choose `items.sort()` to change the order of a writable array. To keep the original order, use `let sorted = items` and call `sorted.sort()` instead. `sort` needs ordered elements (`Ord`); `sortBy` lets you supply the comparison yourself. For example, `users.sortBy((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)` keeps users with equal names in their original order. See [generic methods](handbook.md#generic-types-and-methods).
 
-| Member | What it does |
-|---|---|
-| `length` | The number of values |
-| `push(value)` | Adds a value at the end (`inout`) |
-| `pop(): T \| null` | Removes and returns the last value (`inout`) |
-| `insert(index, value)` | Puts a value at an index (`inout`) |
-| `removeAt(index): T` | Removes and returns the value at an index (`inout`) |
-| `clear()` | Removes all values (`inout`) |
-| `reverse()` | Reverses the order (`inout`) |
-| `sort()` | Sorts numbers or strings from small to large (`inout`) |
-| `sortBy(compare)` | Sorts with a function that returns a negative number, 0 or a positive number. The sort is stable (`inout`) |
-| `slice(start, end): T[]` | A copy of part of the array |
-| `concat(other): T[]` | A new array with the values of both |
-| `map(f)` | Makes an array of the results of calling `f` on each item. |
-| `filter(f)` | Keeps the items for which `f` returns `true`, in their original order. |
-| `reduce(initial, f)` | Starts with `initial`. For each item, `f(result, item)` gives the next result. Returns the final result. |
-| `forEach(f)` | Calls `f` once for each item, in order. It returns no value. |
-| `find(f): T \| null`, `findIndex(f): int` | The first match or its index. If nothing matches, `find` returns `null` and `findIndex` returns `-1`. |
-| `some(f)`, `every(f)` | `some` gives true for one or more values that `f` accepts. `every` gives true only for an array in which `f` accepts each value |
-| `indexOf(value)`, `includes(value)` | Searches with `==` |
-| `first()`, `last()` | The first or last value, or `null` |
-| `isEmpty()` | True for an array with no values |
-| `sum()` | The sum of an `int[]` or a `float[]` |
-| `join(separator)` | Joins a `string[]` into one string |
+<!-- api:arrays -->
 
 ### Strings
 
 Strings cannot change. `text.trim()` returns the trimmed string and leaves `text` alone. Positions and lengths are in bytes: `"café".length` is 5. See [UTF-8 text](handbook.md#utf-8-text) before slicing at an arbitrary index.
 
-| Member | What it does |
-|---|---|
-| `length` | The number of bytes |
-| `slice(start, end)` | Part of the string, by byte index |
-| `indexOf(part)` | The byte index of the first match, or -1 |
-| `includes(part)`, `startsWith(part)`, `endsWith(part)` | Searches |
-| `split(separator): string[]` | Splits at each separator |
-| `trim()` | Removes spaces, tabs and line breaks at both ends |
-| `toUpperCase()`, `toLowerCase()` | Changes the case of ASCII letters |
-| `replaceAll(from, to)` | Replaces every match |
-| `repeat(count)` | The string, `count` times |
-| `charAt(index)` | The character that starts at a byte index |
-| `byteAt(index): u8` | The byte at an index |
-| `chars(): string[]` | Each character |
+<!-- api:strings -->
 
 `+` joins two strings. A template string such as `` `${a} and ${b}` `` joins any values.
 
@@ -85,14 +40,7 @@ export function main(): void {
 }
 ```
 
-| Member | What it does |
-|---|---|
-| `set(key, value)` | Adds an entry, or changes the value of a key that exists (`inout`) |
-| `get(key): V \| null` | The value for a key |
-| `has(key): bool` | True for a key with an entry |
-| `remove(key): bool` | Removes the entry. The result is false for a key without an entry (`inout`) |
-| `size(): int` | The number of entries |
-| `keys(): K[]`, `values(): V[]` | The keys or the values. The order is the insertion order. A removal changes the order |
+<!-- api:map -->
 
 A key can be any type that `==` can compare: numbers, strings, booleans, and arrays, structs and unions of these.
 
@@ -106,14 +54,7 @@ Gale strings are length-delimited bytes. `std/bytes.fromByte(value: int)` assert
 
 ## std/io
 
-| Name | What it does |
-|---|---|
-| `print(value)` | Prints a value and a line break to standard output |
-| `eprint(value)` | Prints a value and a line break to standard error |
-| `readLine(): string \| null` | Reads one line from standard input. Returns `null` at the end |
-| `readFile(path): string throws IoError` | Reads a whole file |
-| `writeFile(path, text): void throws IoError` | Writes a whole file |
-| `IoError` | `{ message: string }` |
+<!-- api:io -->
 
 `print` shows strings as they are. Inside arrays and objects, strings get quotes: `["a", "b"]`. Whole-valued floats print without a trailing `.0`: `10.0` prints as `10`, and `2.5` prints as `2.5`.
 
@@ -322,13 +263,7 @@ Inside `unsafe`, `zeroed<T>()` initializes a native aggregate. `addressOf(&value
 
 ## std/process
 
-| Name | What it does |
-|---|---|
-| `executablePath(): string` | Canonical path of this program or an empty string if unavailable |
-| `args(): string[]` | The command-line arguments, without the program name |
-| `exit(code)` | Stops the program with an exit code |
-| `env(name): string \| null` | The value of an environment variable |
-| `clock(): int` | Milliseconds from the start of the program |
+<!-- api:process -->
 
 ## std/pool
 
@@ -347,14 +282,7 @@ export function main(): void {
 }
 ```
 
-| Member | What it does |
-|---|---|
-| `add(value): Handle<T>` | Adds an item (`inout`) |
-| `pool[handle]` | The item. A removed item stops the program |
-| `get(handle): T \| null` | The item, or `null` for a removed item |
-| `has(handle): bool` | True for a handle to an item that exists |
-| `remove(handle): bool` | Removes the item. Old handles become invalid (`inout`) |
-| `size(): int` | The number of items |
+<!-- api:pool -->
 
 ## std/durable
 
@@ -378,13 +306,7 @@ Drivers are serial unless you use `driveUntilIdleWith(limit)` or `serveWith(stop
 
 `Channel<T>` sends values between tasks. Copies of a channel use the same queue.
 
-| Member | What it does |
-|---|---|
-| `new Channel<T>()` | A new channel |
-| `send(value)` | Puts a value in the queue |
-| `receive(): T` | Waits for the next value |
-| `tryReceive(): T \| null` | The next value, or `null` for an empty queue |
-| `sender()` | A copy of the channel to give to a task |
+<!-- api:channels -->
 
 `Mutex<T>` holds a value that one task at a time can change. Copies of a mutex use the same value. `lock(f)` runs `f` with `inout` access to the value and returns what `f` returns.
 
@@ -404,10 +326,16 @@ export function main(): void {
 
 `Shared<T>` gives a value many owners. The value cannot change through a `Shared`. To share a value that changes, put a `Mutex` inside.
 
-| Member | What it does |
-|---|---|
-| `Shared.of(value)` | A new shared value |
-| `clone()` | Another owner of the same value |
-| `get(): T` | A copy of the value |
+<!-- api:shared -->
 
 Methods of the value inside also work on the `Shared` directly, for example `shared.lock(f)` for a `Shared<Mutex<T>>`.
+
+## std/log
+
+`logger()` writes JSON lines to standard error. Use `child` with an application-issued request ID, then capture that logger in the task or handler. `emit` calls the field builder only when the severity is enabled. Check its boolean result for sink failure. The sink is synchronous: it has no queue to drain and must not call itself.
+
+Keep raw exceptions in the handler. Use `diagnostic` for a reviewed code and source position, `wrap` for context, and emit once. Never use credentials or user input as event names, IDs, source labels or codes. The field filter accepts `count`, `attempt`, `status`, `durationMs` as decimal strings, `retryable` as a boolean and `method` as a recognized HTTP verb. It considers the first 16 fields, keeps the first accepted occurrence per key, and counts omitted entries. `monotonicMs` is process-relative; `timeUnixMs` is UTC epoch milliseconds.
+
+## std/telemetry
+
+Use `begin` to start a span. Use `spawnSpan` to inherit its provider and context when spawning work. Only accept a parsed `traceparent` from a trusted upstream. Use `measure` for integer samples and `finish` once at the handling boundary. Keep operation names, source labels and diagnostic codes static. A false result signals that the observation did not reach the local sink.

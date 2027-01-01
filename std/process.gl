@@ -1,6 +1,7 @@
 // The running program.
 import { millis } from "std/time"
 
+// Monotonic milliseconds for measuring intervals, not a calendar timestamp.
 export function clock(): int { return millis() }
 
 extern "C" {

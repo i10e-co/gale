@@ -20,9 +20,21 @@ const help = `glc — Gale compiler and project manager
   glc embed INPUT OUTPUT.gl                   Embed a public file or directory as a Gale module
   glc check                                   Check the entry and all tests
   glc fmt [--check] [FILE.gl ...]             Format files or the project; --check never writes
+  glc trace run -- EXE [ARGS...]              Capture local telemetry for a trusted executable
+  glc trace run --project DIR -- [ARGS...]    Build and capture a trusted project
+  glc trace list SESSION [--failed]           List recorded traces
+  glc trace show SESSION TRACE                Inspect recorded spans and events
+  glc trace follow SESSION [--cursor TOKEN]   Stream observations as JSON lines
+  glc trace logs|metrics SESSION [TRACE]      Query correlated observations
+  glc trace export SESSION --out FILE         Write a private offline capture
+  glc trace view SESSION | open FILE --view   Serve a private local trace viewer
+  glc api                                     Read one local JSON query from stdin
+  glc doc std/MODULE[.SYMBOL] [--format json]  Look up installed library declarations
+  glc doc --search QUERY | --check            Search or check the installed reference
+  glc doc --test | --serve                    Run bundled examples or preview on loopback
   glc doc                                     Document exported APIs in .gale/doc/index.html
   glc build [--release] [-o PATH]             Build .gale/{debug,release}/NAME
-  glc dev [--backend llvm|gust] [-- ARGS...]  Watch and hot-reload a running app
+  glc dev [--traces] [--backend llvm|gust]    Watch and hot-reload a running app
   glc run [--release] [-- ARGS...]            Build and execute in the caller's directory
   glc run NAME [ARGS...]                      Run a task from gale.toml in the project root
   glc test [--release]                        Build and run tests/*.gl in the project root

@@ -220,42 +220,13 @@ fn array_members(element: &TypeExpr) -> Vec<Member> {
     ]
 }
 
-/// The function header as written in the source, on one line:
-/// `function scale(inout self, k: float): void`
-pub fn signature(src: &str, f: &Function) -> String {
-    let end = f.body.as_ref().map_or(f.span.end, |b| b.span.start) as usize;
-    let text = src.get(f.span.start as usize..end).unwrap_or("");
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
+pub use check::reference::{doc_comment, signature};
 
 /// Source text of a declaration, cut to 15 lines.
 pub fn declaration_text(src: &str, span: Span) -> String {
     let text = src.get(span.start as usize..span.end as usize).unwrap_or("").trim();
     let lines: Vec<&str> = text.lines().collect();
     if lines.len() <= 15 { text.to_string() } else { format!("{}\n  …", lines[..15].join("\n")) }
-}
-
-/// The `//` comment lines directly above the line that holds `offset`.
-pub fn doc_comment(src: &str, offset: usize) -> Option<String> {
-    let offset = offset.min(src.len());
-    let mut end = src[..offset].rfind('\n').map_or(0, |i| i + 1);
-    let mut lines = Vec::new();
-    while end > 0 {
-        let newline = end - 1;
-        let start = src[..newline].rfind('\n').map_or(0, |i| i + 1);
-        match src[start..newline].trim().strip_prefix("//") {
-            Some(text) => {
-                lines.push(text.trim().to_string());
-                end = start;
-            }
-            None => break,
-        }
-    }
-    if lines.is_empty() {
-        return None;
-    }
-    lines.reverse();
-    Some(lines.join("\n"))
 }
 
 pub const BUILTIN_TYPES: &[(&str, &str)] = &[

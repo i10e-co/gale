@@ -84,15 +84,34 @@ impl<'a> Collector<'a> {
         for item in &self.module.items {
             match item {
                 Item::Import(imp) => {
+                    // A query process can analyze both the original and patched tree.
+                    static API: std::sync::OnceLock<Option<check::reference::Snapshot>> = std::sync::OnceLock::new();
+                    let module = imp
+                        .path
+                        .starts_with("std/")
+                        .then(|| API.get_or_init(|| check::reference::standard().ok()))
+                        .and_then(|api| api.as_ref())
+                        .and_then(|api| api.modules.iter().find(|m| m.path == imp.path));
                     for name in &imp.names {
+                        let symbol =
+                            module.and_then(|m| m.symbols.iter().find(|s| s.owner.is_none() && s.name == name.name));
                         self.add(Def {
                             name: name.name.clone(),
-                            kind: DefKind::Import,
+                            kind: match symbol.map(|s| s.kind) {
+                                Some("function") => DefKind::Function,
+                                Some("type") => DefKind::Type,
+                                Some("constant") => DefKind::Const,
+                                Some("interface") => DefKind::Interface,
+                                _ => DefKind::Import,
+                            },
                             name_span: name.span,
                             visible: self.file,
                             ty: None,
-                            detail: format!("import {{ {} }} from {:?}", name.name, imp.path),
-                            doc: None,
+                            detail: symbol.map_or_else(
+                                || format!("import {{ {} }} from {:?}", name.name, imp.path),
+                                |s| s.signature.clone(),
+                            ),
+                            doc: symbol.and_then(|s| s.doc.clone()),
                         });
                     }
                 }

@@ -20,7 +20,8 @@ export function diagnostics(doc: Source, errors: Document): string {
     const help = item.string("/help")
     if (help != null) message += "\nhelp: " + help
     const range = span(doc, item, "/span")
-    const diagnostic = `{"message":${quote(message)},"range":${range},"severity":1,"source":"gale"}`
+    const code = item.string("/code") ?? "gale.compiler.error"
+    const diagnostic = `{"code":${quote(code)},"message":${quote(message)},"range":${range},"severity":1,"source":"gale"}`
     if (out.length > 1) out += ","
     out += diagnostic
   }

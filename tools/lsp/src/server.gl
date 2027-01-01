@@ -1,6 +1,6 @@
 import { Document, parse, quote } from "std/json"
 import { Source, source, uriError } from "./documents"
-import { analyze, check } from "./queries"
+import { analyze, check, inspection } from "./queries"
 import { completions, definition, diagnostics, hover, symbols } from "./results"
 
 const capabilities = `{"capabilities":{"completionProvider":{"triggerCharacters":["."]},"definitionProvider":true,"documentSymbolProvider":true,"hoverProvider":true,"textDocumentSync":1}}`
@@ -58,6 +58,11 @@ impl Server {
   }
 
   function request(self, id: string, method: string, msg: Document): string throws string {
+    if (method == "gale/inspect") {
+      const request = msg.raw("/params")
+      if (request.length > 65536 || !request.startsWith("{")) return error(id, -32602, "expected a tool request")
+      return ok(id, try inspection(self.compiler, request))
+    }
     const op = operation(method)
     if (op == "") return error(id, -32601, "unsupported request " + method)
     const target = msg.get("/params/textDocument")

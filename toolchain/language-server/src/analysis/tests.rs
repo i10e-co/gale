@@ -186,3 +186,17 @@ fn analyze_examples(dir: &std::path::Path) {
         a.outline();
     }
 }
+
+#[test]
+fn imported_reference_matches_snapshot_in_incomplete_source() {
+    let (analysis, offset) = at("import { readFile } from \"std/io\"\nfunction f(): void { readF<|>ile( }");
+    let snapshot = check::reference::standard().unwrap();
+    let symbol =
+        snapshot.modules.iter().flat_map(|m| &m.symbols).find(|s| s.id == "std/io:function::readFile").unwrap();
+    let hover = analysis.hover(offset).unwrap();
+    assert_eq!(hover.detail, symbol.signature);
+    assert_eq!(hover.doc, symbol.doc);
+    let item = analysis.completions(offset).into_iter().find(|c| c.label == "readFile").unwrap();
+    assert_eq!(item.detail.as_ref(), Some(&symbol.signature));
+    assert_eq!(item.doc, symbol.doc);
+}

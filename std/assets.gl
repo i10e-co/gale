@@ -4,8 +4,19 @@ import { fromBytes } from "std/bytes"
 import { join, basename } from "std/path"
 import { linkMode, readOptional } from "std/fs"
 
-export type Asset = { path: string, mime: string, body: string, etag: string }
+// A static response prepared once for repeated cache-aware GET and HEAD requests.
+export type Asset = {
+  // Lookup key, including the leading slash.
+  path: string,
+  // Content-Type selected from the path extension.
+  mime: string,
+  // Original file bytes; not necessarily UTF-8.
+  body: string,
+  // Weak entity tag for conditional requests, not an integrity check.
+  etag: string
+}
 
+// Match the final extension case-insensitively, falling back to application/octet-stream.
 export function mimeType(path: string): string {
   const name = basename(path).toLowerCase()
   if (name.endsWith(".html") || name.endsWith(".htm")) return "text/html; charset=utf-8"
@@ -30,6 +41,7 @@ export function mimeType(path: string): string {
   return "application/octet-stream"
 }
 
+// Compute the media type and a weak validator from the path and body.
 export function asset(path: string, body: string): Asset {
   const etag = `W/"${body.length}-${hashOf(body)}"`
   return { path, mime: mimeType(path), body, etag }
@@ -88,6 +100,7 @@ function keyFor(path: string): string {
   return key.endsWith("/") ? key + "index.html" : key
 }
 
+// Decode the URL path once and look up its index file for a trailing slash. Invalid paths return null.
 export function findAsset(assets: Map<string, Asset>, path: string): Asset | null {
   const key = keyFor(path)
   if (key == "") return null
@@ -121,6 +134,7 @@ function serve(request: Request, lookup: (string) => Asset | null, spa: bool): R
   return result
 }
 
+// Serve a prebuilt map with conditional caching. SPA mode falls back to the root index for missing routes.
 export function serveAssets(request: Request, assets: Map<string, Asset>, spa: bool): Response {
   return serve(request, (key) => assets.get(key), spa)
 }
@@ -139,6 +153,7 @@ function readAsset(root: string, key: string): Asset | null {
   return asset(key, file.data)
 }
 
+// Read from a trusted tree per request. Link checks race with changes; do not serve a writable adversarial tree.
 export function serveDirectory(request: Request, root: string, spa: bool): Response {
   return serve(request, (key) => readAsset(root, key), spa)
 }

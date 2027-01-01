@@ -82,3 +82,9 @@ export function check(compiler: string, doc: Source, open: Map<string, Source>):
 export function analyze(compiler: string, op: string, doc: Source, offset: int): Document throws string {
   return try query(compiler, op, `{"text":${quote(doc.text)},"offset":${offset}}`)
 }
+
+// Read one bounded page; the editor controls polling and cancellation.
+export function inspection(compiler: string, request: string): string throws string {
+  const result = try query(compiler, "inspection", `{"text":${quote(request)}}`)
+  return result.raw("")
+}

@@ -44,11 +44,22 @@ fn outline(item: OutlineItem) -> Value {
 }
 
 fn query(op: &str, input: Input) -> Result<Value, &'static str> {
+    if op == "inspection" {
+        if input.text.len() > 65536 {
+            return Err("inspection request too large");
+        }
+        let request: Value = serde_json::from_str(&input.text).map_err(|_| "invalid request")?;
+        if !matches!(request["operation"].as_str(), Some("diagnostics.explain" | "logs.query" | "logs.follow")) {
+            return Err("unsupported inspection");
+        }
+        let snapshot = check::reference::standard().map_err(|_| "invalid snapshot")?;
+        return Ok(gale_observations::observations::respond(&snapshot, request));
+    }
     if op == "diagnostics" {
         return Ok(Value::Array(
             diagnostics(input)
                 .into_iter()
-                .map(|d| json!({"span": span(d.span), "message": d.message, "help": d.help}))
+                .map(|d| json!({"code":check::tools::COMPILER_ERROR,"span": span(d.span), "message": d.message, "help": d.help}))
                 .collect(),
         ));
     }

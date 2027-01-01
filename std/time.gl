@@ -1,16 +1,35 @@
+import { addressOf } from "std/memory"
+
 // Process-relative monotonic time for intervals, not a calendar timestamp.
 extern "C" {
   function gale_clock_nanos(): int
   function gale_sleep(ms: int): void
 }
 
+// Read the monotonic clock in nanoseconds. Compare readings within one process.
 export function nanos(): int {
   unsafe { return gale_clock_nanos() }
 }
 
+// Read monotonic time truncated to whole milliseconds.
 export function millis(): int { return nanos() / 1000000 }
 
 // Wait on the calling thread. Nonpositive durations return immediately.
 export function sleepMs(ms: int): void {
   unsafe { gale_sleep(ms) }
+}
+
+// Wall time is for display and interoperability, never for measuring elapsed durations.
+type WallClock = extern "C" { sec: int, nsec: int }
+extern "C" {
+  function clock_gettime(id: i32, out: *WallClock): i32
+}
+
+// UTC milliseconds since the Unix epoch, or zero if the host clock is unavailable. May jump backwards.
+export function unixMillis(): int {
+  let t: WallClock = { sec: 0, nsec: 0 }
+  unsafe {
+    if (clock_gettime(0, addressOf(&t)) != 0) return 0
+  }
+  return t.sec * 1000 + t.nsec / 1000000
 }

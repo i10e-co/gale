@@ -1,0 +1,11 @@
+[
+  [{"apiVersion":1,"id":"q1","operation":"symbols.get","params":{"module":"std/io","name":"readFile","future":true}},"std/io:function::readFile"],
+  [{"apiVersion":1,"id":"q2","operation":"symbols.get","params":{"name":"notPublic"}},"not_found"],
+  [{"apiVersion":2,"id":"q3","operation":"modules.list"},"version_mismatch"],
+  [{"apiVersion":1,"id":"q4","operation":"symbols.get","params":{"name":"message"}},"ambiguous"],
+  [{"apiVersion":1,"id":"q5","operation":"symbols.search","params":{"limit":201}},"invalid_params"],
+  [{"apiVersion":1,"id":"q6","operation":"modules.list","params":{"cursor":"expired"}},"stale_cursor"],
+  [{"apiVersion":1,"id":"q7","operation":"docs.check","params":{"target":"uninstalled"}},"unsupported_target"],
+  [{"apiVersion":1,"id":"q8","operation":"unknown"},"unsupported"],
+  [{"apiVersion":1,"id":"q9","operation":"symbols.get","params":{"name":"print","compilerVersion":"0.0.0"}},"version_mismatch"]
+]

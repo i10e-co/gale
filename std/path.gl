@@ -12,6 +12,7 @@ function separator(path: string): int {
   return -1
 }
 
+// Strip the final slash and component lexically, returning . without a slash and / at the root.
 export function parent(path: string): string {
   const i = separator(path)
   if (i < 0) return "."

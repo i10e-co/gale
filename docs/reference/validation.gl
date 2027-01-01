@@ -1,0 +1,11 @@
+import { codec, validate } from "std/codec"
+import { print } from "std/io"
+import { stringify } from "std/json"
+
+type Order = { lines: Line[] }
+type Line = { count: int }
+
+export function main(): void {
+  const order = validate(codec<Order>(), `{"lines":[{"count":1},{"count":2},{"count":false}]}`)
+  for (const issue of order.issues) print(issue.code + " " + stringify(issue.path))
+}

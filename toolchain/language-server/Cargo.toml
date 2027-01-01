@@ -22,6 +22,7 @@ llvm = ["glc/llvm"]
 glc = { path = "../driver", default-features = false }
 
 [dependencies]
+gale-observations = { path = "../observations" }
 syntax = { path = "../frontend/syntax" }
 check = { path = "../frontend/check" }
 serde = { version = "1", features = ["derive"] }

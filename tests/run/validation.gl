@@ -1,0 +1,31 @@
+import { codec, validate, refine, describe, runtimeSchema, exportSchema, integerRange, Issue } from "std/codec"
+
+type Line = { count: int }
+type Order = { lines: Line[], note: string | null }
+
+export function main(): void throws Issue {
+  const binding = codec<Order>()
+  const valid = validate(binding, `{"lines":[{"count":2}],"note":"雪"}`)
+  assert(valid.issues.length == 0 && valid.value != null)
+  const bad = validate(binding, `{"lines":[{"count":1},{"count":2},{"count":false}],"note":null}`)
+  assert(bad.issues[0].code == "schema.invalid")
+  assert(bad.issues[0].path == ["lines", 2, "count"])
+  assert(validate(binding, `{"lines":[]}`).issues[0].code == "schema.missing")
+  assert(validate(binding, `{"lines":null,"note":null}`).issues[0].code == "schema.null")
+  assert(validate(binding, `{"lines":[],"note":null,"unexpected":1}`).issues[0].code == "schema.unknown")
+  assert(validate(binding, `{`).issues[0].code == "schema.malformed")
+  assert(validate(codec<int>(), "9223372036854775808").issues[0].code == "schema.range")
+  assert(validate(codec<string | null>(), "null").issues.length == 0)
+  assert(validate(binding, "[".repeat(65) + "]".repeat(65)).issues[0].code == "schema.limit")
+  assert(validate(binding, " ".repeat(1048577)).issues[0].code == "schema.limit")
+  assert(validate(codec<string>(), "\"" + "[".repeat(100) + "\"").issues.length == 0)
+  const shape = describe<Order>()
+  assert(try exportSchema(shape) == binding.schema)
+  const range = try integerRange(-3, 7)
+  assert(validate(range.binding, "-4").issues[0].code == "schema.range")
+  assert(validate(range.binding, "7").issues.length == 0)
+  const privateRule = refine(binding, value => "secret")
+  const refusal = catch (exportSchema(runtimeSchema(privateRule))) { e => e.code }
+  assert(refusal == "schema.unsupported")
+  assert(validate(privateRule, `{"lines":[],"note":null}`).issues[0].message == "Validation failed")
+}

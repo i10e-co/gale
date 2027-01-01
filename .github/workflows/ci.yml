@@ -60,6 +60,16 @@ jobs:
         run: python3 -m pip install ruff==0.14.14
       - name: Run ${{ matrix.check }} checks
         run: python3 tools/ci.py ${{ matrix.check }}
+      - name: Check compiler reference contracts, examples and drift
+        if: matrix.check == 'style'
+        run: |
+          cargo test --release --locked -p check --test reference
+          cargo test --release --locked -p language-server --lib imported_reference
+          python3 tests/test_reference.py
+          python3 tests/reference_drift.py
+          python3 tests/test_trace.py
+          sh tests/schema/check.sh
+          python3 docs/build-reference.py --test --out target/reference-check
       - name: Run the handbook examples
         if: matrix.check == 'style'
         run: GLC=target/release/glc python3 tests/test_handbook.py

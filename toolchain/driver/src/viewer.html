@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gale · Local traces</title>
+<style>
+*{box-sizing:border-box}body{font:15px/1.55 system-ui;margin:0 auto;max-width:1200px;padding:4vw;color:#222;background:#fafaf9}h1,h2{font-weight:550;letter-spacing:-.03em}h1{margin:0}h2{font-size:18px;margin:28px 0 8px}header{border-bottom:2px solid;padding-bottom:18px}main{display:grid;grid-template-columns:minmax(250px,1fr) minmax(0,3fr);gap:4vw}small,p{color:#585857}button,input,select{width:100%;text-align:left;border:1px solid #ccc;background:white;font:inherit;color:inherit;padding:9px;margin-bottom:6px;border-radius:4px}button{cursor:pointer;font:13px/1.7 monospace;overflow-wrap:anywhere}button:hover{border-color:#222}button[aria-current=true]{background:#222;color:white}.row{font:13px/1.8 monospace;overflow-wrap:anywhere;padding:10px 0;border-top:1px solid #ddd}.bar{height:8px;background:#aaa;border-radius:2px;min-width:2px}.failed{background:#222}#detail{min-width:0}#status{font:13px/1.8 monospace;overflow-wrap:anywhere}@media(max-width:700px){main{display:block}#requests{max-height:230px;overflow:auto}}
+</style>
+<header><h1>Gale / Local traces</h1><div id="status">Connecting…</div></header>
+<main><aside><h2>Requests</h2><input id="search" type="search" aria-label="Search requests" placeholder="Operation, code or ID"><select id="services" aria-label="Service"></select><div id="requests"></div></aside>
+<section id="detail"></section></main>
+<p>Labels only · arguments and bodies omitted. Waterfall positions are estimates from local receive times. Durations use the process clock; times across services may differ.</p>
+<script>
+'use strict';
+const token=location.hash.slice(1);history.replaceState(null,'','/');
+const el=id=>document.getElementById(id), services=el('services'),search=el('search'),detail=el('detail');
+let data, selected, groups;
+function add(parent,tag,text,cls='') {const node=document.createElement(tag);node.textContent=text;node.className=cls;parent.append(node);return node}
+function render(){
+ const list=el('requests');list.replaceChildren();detail.replaceChildren();
+ const matches=data.summaries.filter(t=>groups.get(t.trace).some(({signal:s})=>(!services.value||s.service===services.value)&&[s.trace,s.span,s.service,s.name,s.code].join(' ').toLowerCase().includes(search.value.toLowerCase())));
+ if(!matches.some(t=>t.trace===selected))selected=(matches.find(t=>t.failed)||matches[0])?.trace;
+ for(const t of matches){const b=add(list,'button',`${t.failed?'Failed':t.incomplete?'Pending':'OK'}${t.incomplete?' · partial':''} · ${t.spans} spans\n${t.trace}`);b.setAttribute('aria-current',String(t.trace===selected));b.onclick=()=>{selected=t.trace;render()}}
+ if(!selected){add(detail,'p','No matching requests.');return}
+ const events=groups.get(selected),spans=events.filter(e=>e.signal.kind==='span');
+ const start=e=>e.receivedMs-e.signal.durationNs/1e6;
+ spans.sort((a,b)=>start(a)-start(b));
+ const min=Math.min(...spans.map(start)),range=Math.max(0.001,Math.max(...spans.map(e=>e.receivedMs))-min);
+ add(detail,'h2','Waterfall');
+ for(const e of spans){const s=e.signal;const row=add(detail,'div',`${s.failed?'Failed · ':''}${s.service} / ${s.name} · ${(s.durationNs/1e6).toFixed(3)} ms · ${s.span}`,'row');
+ const bar=add(row,'div','',s.failed?'bar failed':'bar');bar.style.marginLeft=100*(start(e)-min)/range+'%';bar.style.width=Math.min(100,100*s.durationNs/1e6/range)+'%';}
+ add(detail,'h2','Diagnostics & logs');
+ for(const {signal:s} of events)if(s.kind==='log'){
+ const row=add(detail,'div',`${s.service} · ${s.code||s.name} · ${s.span} · ${s.source}:${s.line}`,'row');
+ if(s.causes.length)add(row,'div','Caused by: '+s.causes.join(' ← '));
+ if(data.source&&s.source&&s.line){const a=add(row,'a',`Source at ${data.source.revision}`);a.href=`https://github.com/${data.source.repository}/blob/${data.source.revision}/${s.source}#L${s.line}`;a.rel='noreferrer noopener';a.target='_blank'}
+ }
+ add(detail,'h2','Measurements · receive order');
+ const series=new Map();for(const {signal:s} of events)if(['counter','gauge','histogram'].includes(s.kind)){const key=`${s.service} / ${s.name} (${s.kind})`;if(!series.has(key))series.set(key,[]);series.get(key).push(s.value)}
+ for(const [key,values] of series)add(detail,'div',key+' · '+values.join(' → '),'row');
+}
+async function update(){try{
+ const response=await fetch('/session',{headers:{Authorization:'Bearer '+token},cache:'no-store'});if(!response.ok)throw Error();data=await response.json();
+ el('status').textContent=`${data.state} · ${new Date(data.startedMs).toISOString()} · ${data.dropped} dropped · ${data.id}`;
+ groups=new Map();const names=new Set();for(const event of data.events){const s=event.signal;names.add(s.service);if(!groups.has(s.trace))groups.set(s.trace,[]);groups.get(s.trace).push(event)}
+ const previous=services.value;services.replaceChildren();add(services,'option','All services').value='';for(const name of [...names].sort())add(services,'option',name);services.value=previous;
+ render();search.oninput=services.onchange=render;if(data.live&&data.state==='recording')setTimeout(update,1000);
+ }catch{el('status').textContent='Session unavailable. Reopen the full private link.'}}
+update();
+</script></html>

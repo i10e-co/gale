@@ -13,6 +13,8 @@ use crate::typed::{ConstId, Expr, ExprKind, FnId};
 use crate::types::{self, GenericId, Ty, TypeId};
 
 // Both the resolver and the language server use these embedded sources.
+pub(crate) const PACKAGE_NAMES: [&str; 2] = ["packageName", "packageVersion"];
+
 macro_rules! std_modules {
     ($($name:literal),* $(,)?) => {
         pub const STD: &[(&str, &str)] = &[
@@ -22,7 +24,7 @@ macro_rules! std_modules {
 }
 
 std_modules! {
-    "prelude", "io", "math", "memory", "process", "task", "shared", "pool",
+    "prelude", "io", "log", "telemetry", "math", "memory", "process", "task", "shared", "pool",
     "bytes", "utf8", "command", "fs", "path", "time", "terminal", "pty", "net", "http", "json",
     "server", "assets", "codec", "rpc", "rpcDocs", "rpcClient", "reflect", "durable",
     "durable/adapters/sqlite",
@@ -340,7 +342,7 @@ impl<'p> Resolver<'p> {
         self.env.own.push(HashMap::new());
         self.env.imported.push(HashMap::new());
         let package = project.package;
-        for (name, text) in [("packageName", package.name), ("packageVersion", package.version)] {
+        for (name, text) in PACKAGE_NAMES.into_iter().zip([package.name, package.version]) {
             let id = self.prog.consts.len();
             let value = Expr::new(ExprKind::Str(text), Ty::Str, Span::default());
             self.prog.consts.push(ConstDef { name: name.into(), file, ty: Ty::Str, value, exported: true });
@@ -492,8 +494,13 @@ impl<'p> Resolver<'p> {
             TypeKind::Object(fields) => {
                 let mut out = Vec::new();
                 for f in fields {
-                    if out.iter().any(|(n, _): &(String, Ty)| *n == f.name.name) {
-                        self.error(file, f.name.span, format!("field `{}` appears twice", f.name.name));
+                    if let Some(first) = fields
+                        .iter()
+                        .find(|other| other.name.span.start < f.name.span.start && other.name.name == f.name.name)
+                    {
+                        let mut diag = Diagnostic::error(format!("field `{}` appears twice", f.name.name), f.name.span);
+                        diag.related = Some(first.name.span);
+                        self.prog.diagnostics.push(FileDiagnostic { file, diag });
                         continue;
                     }
                     out.push((f.name.name.clone(), self.resolve_ty(file, scope, &f.ty)));
@@ -575,8 +582,13 @@ impl<'p> Resolver<'p> {
             TypeKind::Object(fields) => {
                 let mut out: Vec<(String, Ty)> = Vec::new();
                 for f in fields {
-                    if out.iter().any(|(n, _)| *n == f.name.name) {
-                        self.error(file, f.name.span, format!("field `{}` appears twice", f.name.name));
+                    if let Some(first) = fields
+                        .iter()
+                        .find(|other| other.name.span.start < f.name.span.start && other.name.name == f.name.name)
+                    {
+                        let mut diag = Diagnostic::error(format!("field `{}` appears twice", f.name.name), f.name.span);
+                        diag.related = Some(first.name.span);
+                        self.prog.diagnostics.push(FileDiagnostic { file, diag });
                         continue;
                     }
                     out.push((f.name.name.clone(), self.resolve_ty(file, &scope, &f.ty)));

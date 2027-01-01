@@ -19,22 +19,30 @@ export function beginSession(reset: string): bool {
   if (reset.length == 0) return false
   unsafe { return gale_term_session(reset) == 1 }
 }
+// End the foreground session and restore terminal settings.
 export function endSession(): void {
   unsafe { gale_term_session("") }
 }
+// Request or release raw input mode and report whether the host accepted the change.
 export function rawMode(enabled: bool): bool {
   unsafe { return gale_term_raw(enabled ? 1 : 0) == 1 }
 }
+// Current terminal width in character cells.
 export function columns(): int { unsafe { return gale_term_size(0) } }
+// Current terminal height in rows.
 export function rows(): int { unsafe { return gale_term_size(1) } }
 // -1 means EOF, -2 timeout. A negative timeout waits indefinitely.
 export function readByte(timeoutMs: int): int { unsafe { return gale_term_read_byte(timeoutMs) } }
+// A single ASCII ESC byte for constructing trusted control sequences.
 export function escape(): string { return fromByte(27) }
+// Measure terminal columns rather than the UTF-8 byte length.
 export function displayWidth(text: string): int { unsafe { return gale_term_width(text) } }
+// Filter terminal controls before displaying untrusted text.
 export function plain(text: string): string { unsafe { return gale_term_plain(text) } }
 // Raw terminal output is for trusted escape sequences, not untrusted data.
 export function writeRaw(text: string): void { unsafe { gale_term_write(text, 2) } }
 
+// Ask the host whether the current terminal is interactive.
 export function isInteractive(): bool {
   let tty = 0
   unsafe { tty = gale_term_interactive() }

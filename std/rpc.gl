@@ -4,42 +4,137 @@ import { millis } from "std/time"
 import { getRaw, getString, quote } from "std/json"
 import { Request, Response, response, header, param, matchPath, pathParam, sse, event, heartbeat } from "std/server"
 
-export type Fault = { status: int, code: string, message: string }
-export type Result<T> = { value: T | null, error: Fault | null }
-export type Context = { principal: string, headers: string[], lastEventId: string, token: CancellationToken, deadline: int, disconnected: () => bool }
-export type Mapping = { field: string, source: string, key: string }
-export type Route = {
-  name: string, method: string, path: string, status: int, description: string,
-  tags: string[], mappings: Mapping[], errors: Fault[], timeoutMs: int
+// A client-visible failure. Declare safe route messages instead of returning internal error details.
+export type Fault = {
+  // HTTP failure status. Declared handler faults must use 400 through 599.
+  status: int,
+  // Stable identifier matched against the endpoint error allowlist.
+  code: string,
+  // Reviewed public description, not the underlying exception text.
+  message: string
 }
-export type Contract<I, O> = { route: Route, input: Codec<I>, output: Codec<O> }
-export type Feed<T> = { send: (id: string, value: T) => bool, heartbeat: () => bool }
-export type Reply = { status: int, body: string, stream: ((feed: Feed<string>) => void) | null }
+// Either a successful payload or a fault. Check error before using value.
+export type Result<T> = {
+  // Decoded success payload, absent for failures.
+  value: T | null,
+  // Fault on failure; null on success.
+  error: Fault | null
+}
+// Per-invocation state passed through interceptors without modifying the router.
+export type Context = {
+  // Identity assigned by trusted middleware; initially empty.
+  principal: string,
+  // Incoming field lines. May include credentials and must not be logged verbatim.
+  headers: string[],
+  // Client cursor for resuming an event stream, not proof of authorization.
+  lastEventId: string,
+  // Cooperative stop flag shared with downstream work.
+  token: CancellationToken,
+  // Absolute monotonic millisecond deadline, or zero for no deadline.
+  deadline: int,
+  // Transport probe used alongside cancellation and deadline checks.
+  disconnected: () => bool
+}
+// Bind one input record field to a REST request component.
+export type Mapping = {
+  // Input property populated by this mapping.
+  field: string,
+  // Request component to read rather than trusting a same-named body property.
+  source: string,
+  // Name used to look up the value in the selected request component.
+  key: string
+}
+// Transport and documentation metadata shared by procedures and generated clients.
+export type Route = {
+  // Logical procedure name used under /rpc/ and for direct invocation.
+  name: string,
+  // HTTP method for the optional REST binding.
+  method: string,
+  // REST path pattern, empty to disable the additional binding.
+  path: string,
+  // Success response status, initially 200.
+  status: int,
+  // Human-readable endpoint description for generated documentation.
+  description: string,
+  // Grouping labels for the generated API description.
+  tags: string[],
+  // Input bindings from REST sources, applied before decoding.
+  mappings: Mapping[],
+  // Public failures allowed to cross the handler boundary. Unknown codes become internal errors.
+  errors: Fault[],
+  // Per-procedure timeout in milliseconds, zero when no additional timeout is requested.
+  timeoutMs: int
+}
+// Pair route metadata with both sides of a typed wire exchange.
+export type Contract<I, O> = {
+  // Procedure identity and transport settings shared by callers and handlers.
+  route: Route,
+  // Request codec used to encode calls and validate incoming data.
+  input: Codec<I>,
+  // Success codec used for replies or subscription events.
+  output: Codec<O>
+}
+// A typed producer interface for a server-sent event subscription.
+export type Feed<T> = {
+  // Encode one identified event. Stop sending when this returns false.
+  send: (id: string, value: T) => bool,
+  // Send a keep-alive comment without advancing the event cursor.
+  heartbeat: () => bool
+}
+// Transport-independent result returned by endpoint invocation and middleware.
+export type Reply = {
+  // Response code for the buffered or streaming reply.
+  status: int,
+  // Serialized response payload or fault for a buffered reply.
+  body: string,
+  // Optional producer of already encoded events, absent for buffered replies.
+  stream: ((feed: Feed<string>) => void) | null
+}
+// A type-erased callable description suitable for storing alongside unrelated contracts.
 export type Endpoint = {
-  route: Route, inputSchema: string, outputSchema: string, streaming: bool,
+  // Routing policy used to select this endpoint.
+  route: Route,
+  // Wire schema for validating and documenting the request.
+  inputSchema: string,
+  // Wire schema of the success payload or each stream event.
+  outputSchema: string,
+  // True for subscriptions, which cannot be used as unary procedures.
+  streaming: bool,
+  // Decode a serialized body under the supplied context and return the transport reply.
   invoke: (ctx: Context, body: string) => Reply
 }
-export type Router = { endpoints: Endpoint[] }
+// Collection of endpoints used for dispatch, middleware and client generation.
+export type Router = {
+  // Ordered route definitions. Ambiguous HTTP matches fail rather than selecting the first.
+  endpoints: Endpoint[]
+}
 
+// Construct a success with no fault.
 export function ok<T>(value: T): Result<T> { return { value, error: null } }
+// Construct a failure without a payload. The route controls the public error message.
 export function fail<T>(error: Fault): Result<T> { return { value: null, error } }
 
+// Create a named RPC route with status 200, no REST binding and no declared faults.
 export function route(name: string): Route {
   return { name, method: "", path: "", status: 200, description: "", tags: [], mappings: [], errors: [], timeoutMs: 0 }
 }
 
+// Bind explicit codecs to a route, including application refinements when needed.
 export function contract<I, O>(r: Route, input: Codec<I>, output: Codec<O>): Contract<I, O> {
   return { route: r, input, output }
 }
 
+// Start an anonymous in-process request with a fresh token, no deadline and no transport disconnect.
 export function context(): Context {
   return { principal: "", headers: [], lastEventId: "", token: cancellationToken(), deadline: 0, disconnected: () => false }
 }
 
+// Check cancellation, deadline expiry and transport disconnect without changing the context.
 export function cancelled(ctx: Context): bool {
   return isCancelled(ctx.token) || (ctx.deadline > 0 && millis() >= ctx.deadline) || ctx.disconnected()
 }
 
+// Serialize a fault directly. Supply only reviewed public text when rejecting from middleware.
 export function reject(error: Fault): Reply {
   const body = `{"status":${error.status},"code":${quote(error.code)},"message":${quote(error.message)}}`
   return { status: error.status, body, stream: null }
@@ -61,11 +156,12 @@ function reported(r: Route, error: Fault): Reply {
   return internalError()
 }
 
+// Validate input before invoking a unary handler and expose only declared failures.
 export function procedure<I, O>(spec: Contract<I, O>, handler: (Context, I) => Result<O>): Endpoint {
   const invoke = (ctx: Context, body: string) => {
     const decoded = spec.input.decode(body)
     const input = decoded.value
-    if (input == null || decoded.error != "") return invalid(decoded.error)
+    if (input == null || decoded.error != "") return invalid("Invalid request input")
     const result = handler(ctx, input)
     const error = result.error
     if (error != null) return reported(spec.route, error)
@@ -80,11 +176,12 @@ export function procedure<I, O>(spec: Contract<I, O>, handler: (Context, I) => R
   return { route: spec.route, inputSchema: spec.input.schema, outputSchema: spec.output.schema, streaming: false, invoke }
 }
 
+// Adapt a typed event producer to an endpoint with input decoding and output encoding.
 export function subscription<I, O>(spec: Contract<I, O>, handler: (Context, I, Feed<O>) => void): Endpoint {
   const invoke = (ctx: Context, body: string) => {
     const decoded = spec.input.decode(body)
     const input = decoded.value
-    if (input == null || decoded.error != "") return invalid(decoded.error)
+    if (input == null || decoded.error != "") return invalid("Invalid request input")
     const run = (wire: Feed<string>) => {
       const feed: Feed<O> = {
         send: (id, value) => {
@@ -103,8 +200,10 @@ export function subscription<I, O>(spec: Contract<I, O>, handler: (Context, I, F
   return { route: spec.route, inputSchema: spec.input.schema, outputSchema: spec.output.schema, streaming: true, invoke }
 }
 
+// Collect endpoint definitions without opening a listener.
 export function router(items: Endpoint[]): Router { return { endpoints: items } }
 
+// Append child endpoints, qualifying their RPC names with a dotted prefix when supplied.
 export function mount(api: Router, prefix: string, child: Router): Router {
   let items = api.endpoints
   for (const endpoint of child.endpoints) {
@@ -127,6 +226,7 @@ export function use(api: Router, intercept: (Context, Route, (Context) => Reply)
   return router(items)
 }
 
+// Extract a Bearer credential for middleware. Treat the result as a secret, never a correlation ID.
 export function credential(ctx: Context): string {
   let auth = ""
   for (const line of ctx.headers) {
@@ -139,6 +239,7 @@ export function credential(ctx: Context): string {
   return auth.slice(7, auth.length)
 }
 
+// Reject missing or mismatched credentials and set the supplied principal on accepted requests.
 export function bearer(api: Router, token: string, principal: string): Router {
   return use(api, (ctx, r, next) => {
     if (token == "" || credential(ctx) != token) {
@@ -223,6 +324,7 @@ function http(reply: Reply): Response {
   })
 }
 
+// Select a unique POST RPC or REST route, check the content type and forward request cancellation.
 export function dispatch(api: Router, req: Request): Response {
   const rpc = req.path.startsWith("/rpc/")
   let selected: Endpoint | null = null
@@ -250,5 +352,6 @@ export function dispatch(api: Router, req: Request): Response {
 
 // Equivalent to contract(r, codec<I>(), codec<O>()).
 export extern "intrinsic" {
+  // Derive request and success codecs at compile time and attach them to the supplied route.
   function typed<I, O>(r: Route): Contract<I, O>
 }

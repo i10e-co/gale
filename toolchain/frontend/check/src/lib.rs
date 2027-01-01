@@ -8,7 +8,9 @@ mod bodies;
 mod derive;
 pub mod program;
 pub mod project;
+pub mod reference;
 mod resolve;
+pub mod tools;
 pub mod typed;
 pub mod types;
 

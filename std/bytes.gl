@@ -5,16 +5,19 @@ extern "C" {
   function gale_str_new(data: *u8, length: int): string
 }
 
+// Copy a single byte into a string. Values outside 0 through 255 fail an assertion.
 export function fromByte(value: int): string {
   assert(value >= 0 && value <= 255)
   unsafe { return gale_byte(value) }
 }
 
+// Copy the bytes into a string without validating UTF-8. Embedded zero bytes are preserved.
 export function fromBytes(data: u8[]): string {
   if (data.length == 0) return ""
   unsafe { return gale_str_new(data.ptr(), data.length) }
 }
 
+// Copy all bytes in order, including invalid UTF-8 sequences.
 export function toBytes(data: string): u8[] {
   let result: u8[] = []
   for (let i = 0; i < data.length; i++) result.push(data.byteAt(i))

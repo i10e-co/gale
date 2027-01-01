@@ -323,9 +323,11 @@ impl<'a> Lexer<'a> {
             let (p, good, bad) = if c0 == b'=' { (P::EqEq, "==", "===") } else { (P::NotEq, "!=", "!==") };
             let span = self.span(start, self.pos);
             self.diags.push(
-                Diagnostic::error(format!("Gale uses `{good}` for equality. There is no `{bad}`."), span).with_help(
-                    format!("`{good}` in Gale never converts types, so it works like `{bad}` in TypeScript"),
-                ),
+                Diagnostic::error(format!("Gale uses `{good}` for equality. There is no `{bad}`."), span)
+                    .with_replacement(good)
+                    .with_help(format!(
+                        "`{good}` in Gale never converts types, so it works like `{bad}` in TypeScript"
+                    )),
             );
             self.push(Tk::Punct(p), start);
             return;

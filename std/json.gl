@@ -2,7 +2,12 @@ import { codecField } from "std/codec"
 import { decodeAt, encode } from "std/utf8"
 
 // Byte offset in the original input, or input.length for unexpected EOF.
-export type JsonError = { offset: int, message: string }
+export type JsonError = {
+  // Zero-based byte position in the source. Structural checks may use zero when no position is available.
+  offset: int,
+  // Human-readable parse or shape failure, not a stable diagnostic code.
+  message: string
+}
 
 // Scalars hold either decoded text or their canonical JSON spelling. Children
 // are stored inline in copy-on-write arrays; a subtree can outlive its parent.
@@ -11,8 +16,17 @@ const quoted = 1
 const array = 2
 const object = 3
 type Member = { key: string, value: Document }
-export type Document = { kind: int, text: string, members: Member[] }
+// A parsed subtree that can be kept independently of its parent.
+export type Document = {
+  // Representation tag: scalar 0, string 1, array 2 or object 3.
+  kind: int,
+  // Decoded string bytes or the token spelling for another scalar.
+  text: string,
+  // Array children in index order or object entries sorted by key, retaining duplicates.
+  members: Member[]
+}
 
+// Read one complete JSON value; reject malformed input and trailing non-whitespace.
 export function parse(source: string): Document throws JsonError {
   let pos = 0
   const empty: Member[] = []
@@ -64,12 +78,14 @@ impl Document {
     return current
   }
 
+  // Return the decoded string at a JSON Pointer, or null for absence or any other type.
   function string(self, pointer: string): string | null {
     const value = self.get(pointer)
     if (value == null || value.kind != quoted) return null
     return value.text
   }
 
+  // Serialize the selected subtree, including JSON quotes for strings. Missing paths yield an empty string.
   function raw(self, pointer: string): string {
     const value = self.get(pointer)
     if (value == null) return ""
@@ -87,6 +103,7 @@ export function getString(document: string, pointer: string): string | null {
   return root.string(pointer)
 }
 
+// Parse the whole input and serialize the selected value. Invalid input and missing paths both yield an empty string.
 export function getRaw(document: string, pointer: string): string {
   const root: Document | null = catch (parse(document)) { e => null }
   if (root == null) return ""
@@ -435,7 +452,10 @@ function scientific(value: float, digits: string, exponent: string): string {
 
 // The compiler builds these from the resolved type, not a copy of its declaration.
 export extern "intrinsic" {
+  // Serialize a value using the JSON encoder derived for its concrete type.
   function stringify<T>(value: T): string
+  // Parse and check the expected type, throwing JsonError for syntax or shape failures.
   function decode<T>(source: string): T throws JsonError
+  // Generate the structural JSON schema used by the derived codec for T.
   function schema<T>(): string
 }

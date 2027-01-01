@@ -4,9 +4,22 @@ import { CancellationToken, cancellationToken } from "std/task"
 
 // POSIX foreground execution. No implicit shell, PATH search or stdin.
 export type CommandResult = {
-  code: int, output: string, omitted: int, timedOut: bool, interrupted: bool
+  // Process status, with interruption reported as 130. Inspect the flags separately.
+  code: int,
+  // Captured bytes. On truncation this joins a prefix and suffix that may split UTF-8.
+  output: string,
+  // Number of bytes missing between the retained halves of output.
+  omitted: int,
+  // True when execution exceeded the requested time budget.
+  timedOut: bool,
+  // True when the command was interrupted rather than finishing normally.
+  interrupted: bool
 }
-export type CommandError = { message: string }
+// Failure to validate or execute a command, distinct from a nonzero child exit.
+export type CommandError = {
+  // Human-readable host diagnostic, potentially including local paths.
+  message: string
+}
 
 type OutputChunk = extern "C" { context: int, data: int, length: int }
 
@@ -23,6 +36,7 @@ function deliver(p: int): void {
   }
 }
 
+// Run an explicit executable without a shell. Supply a timeout of 1 through 600 seconds.
 export function run(argv: string[], seconds: int, overrideEnv: string): CommandResult throws CommandError {
   return try runCancellable(argv, seconds, overrideEnv, cancellationToken())
 }
@@ -33,6 +47,7 @@ export function runCancellable(argv: string[], seconds: int, overrideEnv: string
   return try execute(argv, seconds, overrideEnv, token, 0, 0)
 }
 
+// Deliver byte chunks during execution and also return the bounded final capture. Chunks need not be lines.
 export function runStreaming(argv: string[], seconds: int, overrideEnv: string, token: CancellationToken, onOutput: (chunk: string) => void): CommandResult throws CommandError {
   let callback = onOutput
   unsafe {
@@ -54,35 +69,66 @@ function execute(argv: string[], seconds: int, overrideEnv: string, token: Cance
 }
 
 // A long-lived child with independent stdin and stdout. No shell or terminal.
-export type Child = { handle: Pty }
+export type Child = {
+  // Shared process handle in duplex mode; use closeInput rather than a terminal EOF byte.
+  handle: Pty
+}
+// The same structured host failure as terminal-backed children, including partial write counts.
 export type ChildError = PtyError
+// Normal exit code or terminating signal, never both.
 export type ChildExit = PtyExit
-export type ChildOptions = { executable: string, args: string[], cwd: string, env: string[], clean: bool }
+// Launch configuration for a child connected by pipes rather than a terminal.
+export type ChildOptions = {
+  // Executable to launch directly, not a shell command line.
+  executable: string,
+  // Arguments after the executable, passed without shell expansion.
+  args: string[],
+  // Child working directory, empty to inherit the current directory.
+  cwd: string,
+  // Environment assignments supplied to the child process.
+  env: string[],
+  // Start without inheriting the parent environment before applying assignments.
+  clean: bool
+}
 
+// Default to inheriting the working directory and environment.
 export function childOptions(executable: string, args: string[]): ChildOptions {
   return { executable, args, cwd: "", env: [], clean: false }
 }
 
+// Launch a duplex process. Drain output while writing if the child can fill its output pipe.
 export function spawnChild(options: ChildOptions): Child throws ChildError {
   return { handle: try spawnDuplex(options.executable, options.args, options.cwd, options.env, options.clean) }
 }
 
 impl Child {
+  // Return the host process ID associated with this child.
   function pid(self): int { return self.handle.pid() }
+  // Release the child resources. Use wait first if orderly completion matters.
   function close(self): void { self.handle.close() }
+  // End the input stream while leaving child output available to read.
   function closeInput(self): void throws ChildError { try finishInput(self.handle) }
+  // Send a POSIX signal to this child alone.
   function signal(self, sig: int): void throws ChildError { try self.handle.signal(sig) }
+  // Signal the child process group, including descendants that remain in it.
   function signalGroup(self, sig: int): void throws ChildError { try self.handle.signalGroup(sig) }
+  // Return exit information without blocking, or null while still running.
   function poll(self): ChildExit | null throws ChildError { return try self.handle.poll() }
+  // Wait for termination. Drain output independently if the child may block writing.
   function wait(self): ChildExit throws ChildError { return try self.handle.wait() }
+  // Stop waiting on cancellation or expiry. A zero timeout has no time limit.
   function waitCancellable(self, ms: int, token: CancellationToken): ChildExit throws ChildError {
     return try self.handle.waitCancellable(ms, token)
   }
+  // Read at most limit bytes. A short read is data; only null indicates EOF.
   function read(self, limit: int): string | null throws ChildError { return try self.handle.read(limit) }
+  // Read a bounded chunk with timeout and cancellation reported as errors, not EOF.
   function readCancellable(self, limit: int, ms: int, token: CancellationToken): string | null throws ChildError {
     return try self.handle.readCancellable(limit, ms, token)
   }
+  // Write all supplied bytes to child input or throw with the amount already sent.
   function writeAll(self, data: string): void throws ChildError { try self.handle.writeAll(data) }
+  // Share one deadline across partial writes. Inspect written before deciding how to recover.
   function writeAllCancellable(self, data: string, ms: int, token: CancellationToken): void throws ChildError {
     try self.handle.writeAllCancellable(data, ms, token)
   }

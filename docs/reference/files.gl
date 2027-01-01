@@ -1,0 +1,7 @@
+import { print, readFile, writeFile } from "std/io"
+
+export function main(): void {
+  catch (writeFile("greeting.txt", "Hello")) { error => panic(error) }
+  const text = catch (readFile("greeting.txt")) { error => panic(error) }
+  print(text)
+}

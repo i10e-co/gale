@@ -1,0 +1,50 @@
+import { typed, contract, router, procedure, route, ok } from "std/rpc"
+import { typescript, openapi } from "std/rpcDocs"
+import { print, readFile, IoError } from "std/io"
+import { validate, Codec, integerRange, runtimeSchema, exportSchema, codec, decodedValue } from "std/codec"
+import { parse, stringify, Document } from "std/json"
+
+type Line = { count: int }
+type Order = { lines: Line[], note: string | null }
+type Choice = { tag: "goods", count: int } | { tag: "note", text: string }
+
+function check<T>(binding: Codec<T>, fixture: Document): void {
+  const result = validate(binding, fixture.raw("/input"))
+  const code = fixture.string("/code")
+  if (code == null) assert(result.issues.length == 0)
+  else {
+    assert(result.issues.length == 1 && result.issues[0].code == code)
+    assert(stringify(result.issues[0].path) == fixture.raw("/path"))
+  }
+}
+
+export function main(): void throws IoError {
+  const orders = typed<Order, Order>(route("orders"))
+  const choice = typed<Choice, Choice>(route("choice"))
+  const range = catch (integerRange(1, 3)) { e => panic(e.message) }
+  const bounded = contract(route("bounded"), range.binding, range.binding)
+  let transform = codec<int>()
+  transform.decode = text => decodedValue(42)
+  const local = runtimeSchema(transform)
+  assert(validate(local.binding, "1").value == 42)
+  const refused = catch (exportSchema(local)) { e => e.code }
+  assert(refused == "schema.unsupported")
+  const source = try readFile("tests/schema/cases.json")
+  const fixtures = catch (parse(source)) { e => panic(e.message) }
+  for (const item of fixtures.members) {
+    if (item.value.raw("/bounded") == "true") check(bounded.input, item.value)
+    else if (item.value.raw("/choice") == "true") check(choice.input, item.value)
+    else check(orders.input, item.value)
+  }
+  const renamed = typed<{ units: int }, { units: int }>(route("renamed"))
+  const changed = procedure(renamed, (ctx, value) => ok(value))
+  assert(changed.inputSchema.includes("units") && !changed.inputSchema.includes("count"))
+  assert(validate(renamed.input, `{"count":3}`).issues[0].path == ["units"])
+  let unsupported = procedure(orders, (ctx, order) => ok(order))
+  unsupported.route.name = "unsupported"
+  unsupported.inputSchema = `{"type":"string","pattern":"^safe$"}`
+  const api = router([procedure(orders, (ctx, order) => ok(order)), procedure(choice, (ctx, value) => ok(value)), procedure(bounded, (ctx, value) => ok(value)), changed, unsupported])
+  assert(openapi(api).includes(`"minimum":1,"maximum":3`))
+  assert(openapi(api).includes(`"units":{"type":"integer"`))
+  print(typescript(api))
+}

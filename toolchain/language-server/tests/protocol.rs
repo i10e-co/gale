@@ -91,6 +91,16 @@ fn full_editor_session() {
     assert_eq!(init["capabilities"]["completionProvider"]["triggerCharacters"], json!(["."]));
     client.notify("initialized", json!({}));
 
+    let info = client.request(
+        "gale/inspect",
+        json!({"id":"explain","apiVersion":1,"operation":"diagnostics.explain","params":{"code":"schema.null"}}),
+    );
+    assert_eq!(info["result"]["category"], "validation");
+    for op in ["logs.query", "logs.follow"] {
+        let info = client
+            .request("gale/inspect", json!({"id":"read","apiVersion":1,"operation":op,"params":{"session":"../bad"}}));
+        assert_eq!(info["error"]["code"], "invalid_params");
+    }
     let text = "type Point = { x: float, y: float }\nfunction f(p: Point): float {\n  return p.x\n}\n";
     client.notify(
         "textDocument/didOpen",
@@ -119,6 +129,7 @@ fn full_editor_session() {
     client.change(2, "function f(): bool {\n  return 1 === 2\n}\n");
     let diags = client.diagnostics();
     assert_eq!(diags.len(), 1);
+    assert_eq!(diags[0]["code"], check::tools::COMPILER_ERROR);
     assert_eq!(diags[0]["range"]["start"], json!({ "line": 1, "character": 11 }));
     assert!(diags[0]["message"].as_str().unwrap().contains("help:"));
 

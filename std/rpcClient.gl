@@ -4,8 +4,19 @@ import { CancellationToken, cancellationToken, isCancelled } from "std/task"
 import { HttpRequest, HttpError, sendCancellable, streamCancellable, readChunk, abortStream } from "std/http"
 import { Document, parse } from "std/json"
 
-export type Client = { baseUrl: string, headers: string[], token: CancellationToken, timeoutSeconds: int }
+// Outbound RPC configuration shared by value across calls and subscriptions.
+export type Client = {
+  // Service root before the /rpc/ procedure suffix.
+  baseUrl: string,
+  // Additional HTTP field lines. Never put unreviewed values into authentication headers.
+  headers: string[],
+  // Shared cancellation flag; use separate clients for independent cancellation scopes.
+  token: CancellationToken,
+  // Whole-second transport budget for each call.
+  timeoutSeconds: int
+}
 
+// Start with no extra headers, a fresh cancellation token and a 600-second timeout.
 export function client(baseUrl: string): Client {
   return { baseUrl, headers: [], token: cancellationToken(), timeoutSeconds: 600 }
 }
@@ -49,6 +60,7 @@ function unary<O>(c: Client, req: HttpRequest, output: Codec<O>): Result<O> thro
   return { value: decoded.value, error: null }
 }
 
+// Encode one POST request and decode its reply. Transport and decoding failures use status zero.
 export function call<I, O>(c: Client, contract: Contract<I, O>, input: I): Result<O> {
   const req = request(c, contract.route.name, contract.input.encode(input), false, "")
   return catch (unary(c, req, contract.output)) { e => ({ value: null, error: transport(c, e.message) }) }

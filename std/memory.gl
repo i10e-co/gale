@@ -3,6 +3,7 @@
 export extern "intrinsic" {
   // Size (including tail padding) and required alignment, in bytes.
   function sizeOf<T>(): int
+  // Required byte alignment of T on the compilation target.
   function alignOf<T>(): int
   // Native structs have declaration order and natural C padding:
   // type Header = extern "C" { tag: u8, ids: u32[4] }
@@ -20,27 +21,36 @@ export extern "intrinsic" {
   // backing allocation alive, aligned and unaliased for writes. Do not resize
   // an array while using a pointer into it. offset counts elements, not bytes.
   function pointer<T>(addr: int): *T
+  // Expose a raw address as an integer without extending the allocation lifetime.
   function address<T>(p: *T): int
+  // Advance by n elements of T, not n bytes. The caller must preserve valid bounds.
   function offset<T>(p: *T, n: int): *T
+  // Borrow the address of mutable storage; do not retain it past the storage lifetime.
   function addressOf<T>(inout value: T): *T
   // load copies an initialized T. store initializes storage with an owned
   // copy; it does not drop the previous contents. Prefer plain data here.
   function load<T>(p: *T): T
+  // Initialize aligned storage with an owned copy. Existing contents are not dropped.
   function store<T>(p: *T, value: T): void
 
   // A distinct, zero-initialized, aligned word per source call site, shared
   // by all calls and threads. Atomic operations require 8-byte alignment and
   // are sequentially consistent. Add and strong CAS return the previous word.
   function staticWord(): int
+  // Read a shared 8-byte aligned word with sequential consistency.
   function atomicLoad(p: int): int
+  // Replace an 8-byte aligned word with sequential consistency.
   function atomicStore(p: int, value: int): void
+  // Atomically add delta to an aligned word and return the previous value.
   function atomicAdd(p: int, delta: int): int
+  // Replace an aligned word only when it equals expected. Return the observed old value either way.
   function atomicCAS(p: int, expected: int, value: int): int
 
   // A named non-generic Gale function's native entry point, not a closure.
   // Takes 0..8 word (64-bit integer or pointer) values and returns a word,
   // i32 or void. Only pass (arg: int) => void callbacks to invoke.
   function functionAddress<T>(f: T): int
+  // Call a native (int) => void entry point obtained from functionAddress, not a closure.
   function invoke(callback: int, arg: int): void
 
   // Borrow the UTF-8 data, not the header. Keep s alive and never write to it.
@@ -49,6 +59,7 @@ export extern "intrinsic" {
   function bytesAddress(s: string): int
 }
 
+// Read a live, aligned integer through its raw byte address.
 export function loadInt(p: int): int {
   unsafe {
     const word: *int = pointer(p)
@@ -56,6 +67,7 @@ export function loadInt(p: int): int {
   }
 }
 
+// Write an integer through a valid, aligned, exclusively writable address.
 export function storeInt(p: int, v: int): void {
   unsafe {
     const word: *int = pointer(p)
@@ -63,6 +75,7 @@ export function storeInt(p: int, v: int): void {
   }
 }
 
+// Read one byte at a valid address and widen it to an integer in 0 through 255.
 export function loadByte(p: int): int {
   unsafe {
     const byte: *u8 = pointer(p)

@@ -1,23 +1,38 @@
 // Math functions for `float`.
 
+// Ratio of circumference to diameter, rounded to floating-point precision.
 export const PI = 3.141592653589793
+// Base of the natural logarithm, rounded to floating-point precision.
 export const E = 2.718281828459045
 
 export extern "intrinsic" {
   // Unsigned word operations for hashes and binary formats. Ordinary `*`
   // remains checked; wrappingMul64 deliberately discards the high 64 bits.
   function wrappingMul64(a: u64, b: u64): u64
+  // Set each bit where the two unsigned words differ.
   function xor64(a: u64, b: u64): u64
+  // Return the principal square root; negative inputs have no real result.
   function sqrt(x: float): float
+  // Sine of an angle in radians.
   function sin(x: float): float
+  // Cosine of an angle in radians.
   function cos(x: float): float
+  // Tangent of an angle in radians.
   function tan(x: float): float
+  // Angle of the vector (x, y) in radians, retaining quadrant information.
   function atan2(y: float, x: float): float
+  // Raise the natural base e to x.
   function exp(x: float): float
+  // Natural logarithm; use positive arguments for finite real results.
   function log(x: float): float
+  // Raise x to y using floating-point arithmetic, not checked integer multiplication.
   function pow(x: float, y: float): float
+  // Round toward negative infinity, returning an integral floating-point value.
   function floor(x: float): float
+  // Round toward positive infinity, returning an integral floating-point value.
   function ceil(x: float): float
+  // Round to a nearest integer while retaining the floating-point type.
   function round(x: float): float
+  // Return the magnitude without the sign bit.
   function abs(x: float): float
 }

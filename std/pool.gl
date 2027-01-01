@@ -1,13 +1,27 @@
 // An arena for trees and graphs. Items refer to each other by handle.
 
 // Refers to an item in a `Pool`. The generation detects handles to removed items.
-export type Handle<T> = { index: int, generation: int }
+export type Handle<T> = {
+  // Slot number local to the issuing pool, not a globally unique identifier.
+  index: int,
+  // Slot version at insertion, checked to reject handles after removal.
+  generation: int
+}
 
 type PoolSlot<T> = { generation: int, value: T | null }
 
-export type Pool<T> = { slots: PoolSlot<T>[], free: int[], count: int }
+// An arena that reuses removed slots without making stale handles valid again.
+export type Pool<T> = {
+  // Backing storage for both occupied and vacant entries. Use handle operations to preserve invariants.
+  slots: PoolSlot<T>[],
+  // Stack of vacant indices available for reuse on insertion.
+  free: int[],
+  // Live item count; unlike slots.length this excludes vacant entries.
+  count: int
+}
 
 impl<T> Pool<T> {
+  // Start an empty arena with no allocated slots.
   function constructor(): Pool<T> {
     return { slots: [], free: [], count: 0 }
   }
@@ -32,6 +46,7 @@ impl<T> Pool<T> {
     return slot.value
   }
 
+  // Check both the slot bounds and its generation before testing for a live item.
   function has(self, handle: Handle<T>): bool {
     return self.get(handle) != null
   }

@@ -2,10 +2,12 @@
 import { address, addressOf, functionAddress, load, pointer } from "std/memory"
 import { sleepMs } from "std/time"
 
+// Block the calling thread for the requested milliseconds; nonpositive durations return immediately.
 export function sleep(ms: int): void { sleepMs(ms) }
 
 // Copies share a one-way flag. A fresh operation needs a fresh token.
 export extern "C" {
+  // A shared, one-way cancellation flag. It does not interrupt work automatically.
   type CancellationToken
 }
 extern "C" {
@@ -13,12 +15,15 @@ extern "C" {
   function gale_cancel_request(token: CancellationToken): void
   function gale_cancel_requested(token: CancellationToken): int
 }
+// Create an independent, initially unset flag for a new operation.
 export function cancellationToken(): CancellationToken {
   unsafe { return gale_cancel_new() }
 }
+// Request cooperative cancellation for all copies of this token.
 export function cancel(token: CancellationToken): void {
   unsafe { gale_cancel_request(token) }
 }
+// Check the shared flag without blocking for cancellation.
 export function isCancelled(token: CancellationToken): bool {
   unsafe { return gale_cancel_requested(token) != 0 }
 }
@@ -36,7 +41,9 @@ export extern "intrinsic" {
   function spawn(task: () => void): void
 
   impl<T> Channel<T> {
+    // Create an empty queue independent of existing channels.
     constructor(): Channel<T>
+    // Enqueue a value for one receiver on the shared channel.
     send(self, value: T): void
     // Waits for the next value.
     receive(self): T
@@ -45,6 +52,7 @@ export extern "intrinsic" {
   }
 
   impl<T> Mutex<T> {
+    // Create independently locked storage initialized with value.
     constructor(value: T): Mutex<T>
     // Runs `f` with access to the value. Other tasks wait until `f` returns.
     lock<R>(self, f: (inout value: T) => R): R
@@ -69,6 +77,7 @@ function enterWorker(arg: int): int {
   }
   return 0
 }
+// Start indexed workers as a group, run supervise and join every worker. False means no user work started.
 export function withWorkers(count: int, worker: (int) => void, supervise: () => void): bool {
   if (count < 1) return false
   const start = new Channel<int>()

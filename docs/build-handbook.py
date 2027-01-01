@@ -19,6 +19,7 @@ lists, tables, fenced code, inline code and links.
 import argparse
 import base64
 import html
+import json
 import re
 from urllib.parse import urljoin
 from pathlib import Path
@@ -236,7 +237,7 @@ def fragment(text):
     return re.sub(r"[^a-z0-9 -]", "", text.lower()).replace(" ", "-")
 
 
-def add_libraries(pages, inline):
+def add_libraries(pages, inline, source_dir):
     """Attach the standard library reference to its tutorials, one page per module."""
     titles = {
         "The prelude": "Prelude",
@@ -251,9 +252,10 @@ def add_libraries(pages, inline):
         "rpcDocs": "RPC Docs",
         "durable/adapters/sqlite": "SQLite Adapter",
     }
+    tables = json.loads((source_dir / "reference/handbook.json").read_text())
     tutorials = {p["name"]: p for p in pages if p["part"] == "Standard Libraries"}
     extra = []
-    for section in (HERE / "std.md").read_text().split("\n## ")[1:]:
+    for section in (source_dir / "std.md").read_text().split("\n## ")[1:]:
         module, text = section.split("\n", 1)
         key = module.removeprefix("std/")
         title = titles.get(key, key.capitalize())
@@ -264,7 +266,9 @@ def add_libraries(pages, inline):
         page["module"] = module
         if page["lines"]:
             page["lines"] += ["### API reference", ""]
-        page["lines"] += text.strip().splitlines()
+        for line in text.strip().splitlines():
+            marker = re.fullmatch(r"<!-- api:(\w+) -->", line)
+            page["lines"].extend(tables[marker[1]] if marker else [line])
         target = "#" + fragment(title)
         inline.chapter_links["std.md#" + fragment(module)] = target
         if title == "Prelude":
@@ -274,7 +278,7 @@ def add_libraries(pages, inline):
     pages[end:end] = sorted(extra, key=lambda page: page["name"])
 
 
-def parse(md: str, inline: Inline):
+def parse(md: str, inline: Inline, source_dir=HERE):
     pages = []
     part = None
     in_code = False
@@ -291,7 +295,7 @@ def parse(md: str, inline: Inline):
     # Older verified releases use numbered chapters and link out to their own reference.
     numbered = md.startswith("# Part 1.")
     if not numbered:
-        add_libraries(pages, inline)
+        add_libraries(pages, inline, source_dir)
     # Resolve links before rendering so the offline copy also supports forward links.
     for page in pages:
         if numbered:
@@ -361,7 +365,7 @@ def build(body_only: bool, install_command=None, repo="", release_tag=None, sour
     md = re.sub(r"<!-- gale-install -->.*?<!-- /gale-install -->", "INSTALL_PANEL", md, flags=re.S)
     md = md.replace("glc X.Y.Z", f"glc {version}", 1)
     inline = Inline(plain_doc_links=body_only or bool(install_command), repo=repo)
-    pages = parse(md, inline)
+    pages = parse(md, inline, source_path.parent)
     panel = installation(version, command, inline, bool(repo))
     pages[0]["html"] = pages[0]["html"].replace("<p>INSTALL_PANEL</p>", panel)
     menu, articles, outlines, pagers = [], [], [], []
