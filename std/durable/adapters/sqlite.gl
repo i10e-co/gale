@@ -454,6 +454,7 @@ function exclusive(store: Store, drive: () => Failure): Failure {
   return error
 }
 
+// Open or initialize a file-backed journal. Throws DurableError if initialization fails.
 export function sqlite(file: string): Adapter throws DurableError {
   const store: Store = { path: try initialize(file), connection: new Mutex(0) }
   return {

@@ -52,6 +52,21 @@ sed -E 's/[0-9a-f]{64}  gale-/00000000000000000000000000000000000000000000000000
     mv "$work/bin/curl" "$work/curl"
     bash "$work/offline kit/install.sh" --name gale-test --prefix "$work/new location" --no-modify-path
     [[ $("$work/new location/bin/gale-test" run -- Ada) = 'Hello, Ada!' ]]
+    # The toolchain index, examples and diagnostics must work without project tooling or curl.
+    offline="$work/new location/bin/gale-test"
+    "$offline" doc std/io.readFile --format json | grep -Fq 'std/io:function::readFile'
+    "$offline" doc --search 'read a file' --format json > search.json
+    grep -Fq 'std/io:function::readFile' search.json
+    "$offline" doc --test
+    printf 'import { readFile } from "std/io"\nexport function main(): void { readFile(1) }\n' > invalid.gl
+    if "$offline" check invalid.gl --format json > error.json; then exit 1; fi
+    grep -Fq 'gale.compiler.error' error.json
+    rm invalid.gl
+    "$offline" run "$root/tests/run/logging.gl"
+    "$offline" run "$root/tests/run/validation.gl"
+    "$offline" build "$root/tests/trace/scopes.gl" -o scopes
+    "$offline" trace run -- ./scopes > trace.json
+    grep -Fq '"exitCode":0' trace.json
     mv "$work/curl" "$work/bin/curl"
     # Verify that the kit includes the adapter and can link without an SDK.
     glc run "$root/tests/durable_adapter.gl"

@@ -1,0 +1,16 @@
+[
+  {"bounded":true,"input":0,"code":"schema.range","path":[]},
+  {"bounded":true,"input":3},
+  {"bounded":true,"input":4,"code":"schema.range","path":[]},
+  {"input":{"lines":[{"count":2}],"note":"雪"}},
+  {"input":{"lines":[],"note":null}},
+  {"input":{"lines":[{"count":1},{"count":2},{"count":false}],"note":null},"code":"schema.invalid","path":["lines",2,"count"]},
+  {"input":{"lines":[]},"code":"schema.missing","path":["note"]},
+  {"input":{"lines":null,"note":null},"code":"schema.null","path":["lines"]},
+  {"input":{"lines":[],"note":null,"extra":true},"code":"schema.unknown","path":[]},
+  {"input":{"lines":[{"count":9007199254740991}],"note":null}},
+  {"input":{"lines":[{"count":9223372036854775808}],"note":null},"code":"schema.range","path":["lines",0,"count"]},
+  {"choice":true,"input":{"tag":"goods","count":3}},
+  {"choice":true,"input":{"tag":"note","text":"雪"}},
+  {"choice":true,"input":{"tag":"goods","count":false},"code":"schema.invalid","path":["count"]}
+]

@@ -194,6 +194,10 @@ fn derive(r: &mut Resolver, ty: &Ty) -> Result<Helpers, String> {
         }
         schema.push_str("}}");
     }
+    schema.insert_str(1, r#""$schema":"https://json-schema.org/draft/2020-12/schema","#);
+    if schema.len() > 1_048_576 {
+        return Err("$: schema exceeds 1 MiB".into());
+    }
     if root != 0 {
         return Err("invalid root type".into());
     }

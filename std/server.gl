@@ -3,31 +3,65 @@ import { Mutex, spawn, Channel, CancellationToken, cancellationToken, cancel, is
 import { millis, sleepMs } from "std/time"
 import { fromBytes } from "std/bytes"
 
+// One parsed request with a bounded body and cooperative shutdown signals.
 export type Request = {
-  method: string, path: string, query: string, headers: string[], body: string,
-  token: CancellationToken, disconnected: () => bool
+  // HTTP method token used for routing.
+  method: string,
+  // Request path without the query string. Split into segments before decoding escapes.
+  path: string,
+  // Raw query fields without the leading question mark.
+  query: string,
+  // Header lines in wire order. Treat values as untrusted input.
+  headers: string[],
+  // Buffered request bytes after transport framing has been removed.
+  body: string,
+  // Request-scoped cancellation flag for operations that can block.
+  token: CancellationToken,
+  // Probe for a disconnected client. A peer write half-close can also appear as EOF.
+  disconnected: () => bool
 }
-export type Sink = { send: (string) => bool }
+// Streaming output channel. Stop producing data when the sender returns false.
+export type Sink = {
+  // Submit bytes to the response stream and report whether delivery can continue.
+  send: (string) => bool
+}
+// A buffered reply or a callback-driven stream, selected by streaming.
 export type Response = {
-  status: int, mime: string, body: string, headers: string[], streaming: bool, run: (Sink) => void
+  // HTTP status sent before any body or stream data.
+  status: int,
+  // Media type for the Content-Type field.
+  mime: string,
+  // Buffered payload used for nonstreaming replies.
+  body: string,
+  // Additional response field lines, without embedded line breaks.
+  headers: string[],
+  // Select the run callback instead of the buffered body.
+  streaming: bool,
+  // Produce stream data after headers are sent; stop when the sink refuses a write.
+  run: (Sink) => void
 }
 
+// Construct a buffered response with no additional headers.
 export function response(status: int, mime: string, body: string): Response {
   return { status, mime, body, headers: [], streaming: false, run: (sink) => {} }
 }
 
+// Start a noncached server-sent event response with a producer callback.
 export function sse(run: (Sink) => void): Response {
   return { status: 200, mime: "text/event-stream", body: "", headers: ["Cache-Control: no-cache"], streaming: true, run }
 }
 
+// Send an SSE keep-alive comment and report whether the connection remains writable.
 export function heartbeat(sink: Sink): bool { return sink.send(": keep-alive\n\n") }
 
+// Frame multiline SSE data. Reject IDs containing line breaks or NUL and report write failure as false.
 export function event(sink: Sink, id: string, data: string): bool {
   if (id.includes("\r") || id.includes("\n") || id.includes("\0")) return false
   const lines = data.replaceAll("\r\n", "\n").replaceAll("\r", "\n").replaceAll("\n", "\ndata: ")
   return sink.send(`id: ${id}\ndata: ${lines}\n\n`)
 }
 
+// Return the first matching field value, trimmed, or an empty string. Names ignore case.
 export function header(req: Request, name: string): string {
   const key = name.toLowerCase() + ":"
   for (const line of req.headers) {
@@ -62,6 +96,7 @@ function decode(text: string, form: bool): string | null {
   return fromBytes(bytes)
 }
 
+// Decode the first matching query assignment. Missing and malformed values return an empty string.
 export function param(query: string, name: string): string {
   for (const field of query.split("&")) {
     const eq = field.indexOf("=")
@@ -90,19 +125,36 @@ function capture(pattern: string, path: string, name: string): string | null {
   return result
 }
 
+// Match literal segments and nonempty :name captures after a single decoding pass.
 export function matchPath(pattern: string, path: string): bool {
   return capture(pattern, path, "") != null
 }
 
+// Extract a named path segment, or return an empty string if the route or name did not match.
 export function pathParam(pattern: string, path: string, name: string): string {
   return capture(pattern, path, name) ?? ""
 }
 
 const HEAD_LIMIT = 16384
+// Admission policy, worker capacity and time and size limits shared by the listener.
 export type ServerOptions = {
-  hosts: string[], origins: string[], cors: bool, workers: int, bodyLimit: int, timeoutMs: int, handlerTimeoutMs: int
+  // Explicit trusted Host values. Defaults use the local endpoint rather than forwarded headers.
+  hosts: string[],
+  // Allowed request origins. Never treat an arbitrary Origin header as trusted.
+  origins: string[],
+  // Enable cross-origin response handling subject to the configured origin policy.
+  cors: bool,
+  // Fixed worker pool size, bounding concurrent handlers.
+  workers: int,
+  // Maximum accepted request body size in bytes.
+  bodyLimit: int,
+  // Request I/O time budget in milliseconds, not a fresh allowance per received byte.
+  timeoutMs: int,
+  // Cooperative handler timeout in milliseconds. Zero disables this deadline.
+  handlerTimeoutMs: int
 }
 
+// Default to 16 workers, a 1 MiB body limit, 10-second I/O budget and no CORS opt-in.
 export function serverOptions(): ServerOptions {
   return { hosts: [], origins: [], cors: false, workers: 16, bodyLimit: 1048576, timeoutMs: 10000, handlerTimeoutMs: 0 }
 }
@@ -442,6 +494,7 @@ function exchange(stream: TcpStream, handler: (Request) => Response, stop: Cance
   try finish(stream)
 }
 
+// Handle one transaction on an already accepted socket with default server policy.
 export function serveOne(stream: TcpStream, handler: (Request) => Response): void throws NetError {
   try exchange(stream, handler, cancellationToken(), serverOptions(), slot())
 }
@@ -498,10 +551,12 @@ export function serveWith(listener: TcpListener, handler: (Request) => Response,
   for (let i = 0; i < options.workers; i++) done.receive()
 }
 
+// Serve a bound listener with default options and join workers on cooperative shutdown.
 export function serveUntil(listener: TcpListener, handler: (Request) => Response, stop: CancellationToken): void throws NetError {
   try serveWith(listener, handler, stop, serverOptions())
 }
 
+// Bind an address and serve with defaults. Use serveUntil for an explicit shutdown token.
 export function serve(address: string, handler: (Request) => Response): void throws NetError {
   try serveUntil(try listen(address), handler, cancellationToken())
 }

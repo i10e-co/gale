@@ -1,0 +1,253 @@
+// Scoped observations. Pass the span by value to concurrent work.
+import { spawn } from "std/task"
+import { randomUUID } from "std/fs"
+import { nanos, unixMillis, millis } from "std/time"
+import { quote } from "std/json"
+import { Diagnostic, Logger, MemoryLogger, logger, emit, diagnostic } from "std/log"
+
+extern "C" {
+  function gale_capture_fd(): int
+  function send(fd: i32, bytes: *u8, length: int, flags: i32): int
+}
+
+// A W3C version 00 propagation context. Never use it for authorization.
+export type TraceContext = {
+  // Lowercase 128-bit trace ID.
+  trace: string,
+  // Lowercase 64-bit span ID.
+  span: string,
+  // Inherited head sampling decision.
+  sampled: bool
+}
+
+// A timed operation and its transport-independent recording policy.
+export type Span = {
+  // Service label chosen by the application.
+  service: string,
+  // Stable operation name without arguments.
+  name: string,
+  // Current propagation context.
+  context: TraceContext,
+  // Parent span ID or empty for a root.
+  parent: string,
+  // Process-relative start time in nanoseconds.
+  start: int,
+  // Optional durable or retry relationship, encoded as traceparent rather than a parent edge.
+  link: string,
+  // OTLP span role: internal, client, server, producer or consumer.
+  role: string,
+  // Nonblocking sink. False indicates loss.
+  record: (event: string) => bool
+}
+
+function valid(text: string, size: int): bool {
+  if (text.length != size || text == "0".repeat(size)) return false
+  for (let i = 0; i < size; i++) {
+    if (!"0123456789abcdef".includes(text.charAt(i))) return false
+  }
+  return true
+}
+
+// Accept a single lowercase version 00 header. Baggage is not propagated.
+export function parseParent(text: string): TraceContext | null {
+  if (text.length != 55) return null
+  const parts = text.split("-")
+  if (parts.length != 4 || parts[0] != "00" || !valid(parts[1], 32) || !valid(parts[2], 16)) return null
+  if (parts[3] != "00" && !valid(parts[3], 2)) return null
+  return { trace: parts[1], span: parts[2], sampled: "13579bdf".includes(parts[3].charAt(1)) }
+}
+
+// Format the outbound traceparent header value without credentials or baggage.
+export function traceparent(ctx: TraceContext): string {
+  return "00-" + ctx.trace + "-" + ctx.span + (ctx.sampled ? "-01" : "-00")
+}
+
+function endpoint(): int { unsafe { return gale_capture_fd() } }
+
+// Test before constructing a root when no outgoing propagation or memory provider is needed.
+export function capturing(): bool { return endpoint() >= 3 }
+
+function local(event: string): bool {
+  const fd = endpoint()
+  if (fd < 3) return true
+  if (event.length > 2048) return false
+  unsafe { return send(i32(fd), event.ptr(), event.length, 0) == event.length }
+}
+
+// Start a local observation. Without a capture session a root is unsampled.
+export function begin(service: string, name: string, parent: TraceContext | null): Span {
+  const trace = parent == null ? randomUUID().replaceAll("-", "") : parent.trace
+  const id = randomUUID().replaceAll("-", "")
+  const sampled = parent == null ? endpoint() >= 3 : parent.sampled
+  const ctx: TraceContext = { trace, span: id.length == 32 ? id.slice(0, 16) : "", sampled }
+  return { service, name, context: ctx, parent: parent == null ? "" : parent.span, start: nanos(), link: "", role: "internal", record: local }
+}
+
+function signal(span: Span, kind: string, name: string, value: int, failure: Diagnostic | null): bool {
+  if (!span.context.sampled) return true
+  const code = failure == null ? "" : failure.code
+  const source = failure == null ? "" : failure.source
+  const line = failure == null ? 0 : failure.line
+  const ctx = span.context
+  let out = `{"kind":${quote(kind)},"name":${quote(name)},"service":${quote(span.service)},"value":${value}`
+  out += `,"trace":${quote(ctx.trace)},"span":${quote(ctx.span)},"parent":${quote(span.parent)}`
+  out += `,"role":${quote(span.role)},"link":${quote(span.link)}`
+  out += `,"timeUnixMs":${unixMillis()},"durationNs":${nanos() - span.start},"failed":${failure != null},"code":${quote(code)},"source":${quote(source)},"line":${line}}`
+  return span.record(out)
+}
+
+// Record a completed span. A failure adds a correlated diagnostic event.
+export function finish(span: Span, failure: Diagnostic | null): bool {
+  const accepted = signal(span, "span", span.name, 0, failure)
+  if (failure != null && span.context.sampled) return emit(spanLogger(span), 3, failure.code, () => [], failure) && accepted
+  return accepted
+}
+
+// Record an integer counter delta, gauge reading or histogram sample.
+export function measure(span: Span, kind: string, name: string, value: int): bool {
+  if (kind == "counter" && value < 0) return false
+  if (kind != "counter" && kind != "gauge" && kind != "histogram") return false
+  return signal(span, kind, name, value, null)
+}
+
+function stateKey(key: string, tenant: bool): bool {
+  if (key.length == 0 || key.length > 256) return false
+  for (let i = 0; i < key.length; i++) {
+    const b = int(key.byteAt(i))
+    if (b >= 97 && b <= 122) continue
+    if ((i > 0 || tenant) && b >= 48 && b <= 57) continue
+    if (i == 0 || !"_-/*".includes(key.charAt(i))) return false
+  }
+  return true
+}
+
+// Validate a W3C vendor list without interpreting its contents. Invalid or duplicate members discard the list.
+export function tracestate(text: string): string {
+  if (text == "" || text.length > 512 || text.includes("\r") || text.includes("\n")) return ""
+  let keys: string[] = []
+  let members: string[] = []
+  for (const raw of text.split(",")) {
+    const item = raw.trim()
+    if (item == "") continue
+    const pair = item.split("=")
+    if (pair.length != 2 || keys.length == 32) return ""
+    const key = pair[0]
+    const value = pair[1]
+    if (keys.includes(key) || value.length == 0 || value.length > 256) return ""
+    const parts = key.split("@")
+    if (parts.length == 1) {
+      if (!stateKey(key, false)) return ""
+    } else if (parts.length != 2 || parts[0].length > 241 || parts[1].length > 14 || !stateKey(parts[0], true) || !stateKey(parts[1], false)) return ""
+    for (let i = 0; i < value.length; i++) {
+      const b = int(value.byteAt(i))
+      if (b < 32 || b > 126) return ""
+    }
+    keys.push(key)
+    members.push(item)
+  }
+  return members.join(",")
+}
+
+// Accepted trace headers. Vendor state is for forwarding only and is never recorded.
+export type Propagation = {
+  // Validated remote parent including its sampling decision.
+  parent: TraceContext,
+  // Validated vendor list, empty if absent or invalid.
+  state: string
+}
+
+// Read server Request or RPC Context headers. At an untrusted boundary start a fresh trace.
+export function extract(headers: string[], trusted: bool): Propagation | null {
+  if (!trusted) return null
+  let parent: TraceContext | null = null
+  let state = ""
+  for (const line of headers) {
+    const colon = line.indexOf(":")
+    if (colon < 0 || colon > 11) continue
+    const name = line.slice(0, colon).toLowerCase()
+    if (name == "traceparent") {
+      if (parent != null || line.length > 128) return null
+      parent = parseParent(line.slice(colon + 1, line.length).trim())
+      if (parent == null) return null
+    } else if (name == "tracestate" && state.length <= 512) {
+      if (state != "") state += ","
+      state += line.length > 540 ? "invalid" : line.slice(colon + 1, line.length).trim()
+    }
+  }
+  if (parent == null) return null
+  return { parent, state: tracestate(state) }
+}
+
+// Replace propagation headers on an HTTP request or RPC client copy. Never forward baggage.
+export function inject(headers: string[], ctx: TraceContext, state: string, trusted: bool): string[] {
+  let result: string[] = []
+  for (const line of headers) {
+    const colon = line.indexOf(":")
+    if (colon >= 0 && ["traceparent", "tracestate", "baggage"].includes(line.slice(0, colon).trim().toLowerCase())) continue
+    result.push(line)
+  }
+  if (trusted && valid(ctx.trace, 32) && valid(ctx.span, 16)) {
+    result.push("traceparent: " + traceparent(ctx))
+    const vendors = tracestate(state)
+    if (vendors != "") result.push("tracestate: " + vendors)
+  }
+  return result
+}
+
+// Bind a structured logger to this span. Only the approved diagnostic and labels enter the store.
+export function spanLogger(span: Span): Logger {
+  let log = logger()
+  log.trace = span.context.trace
+  log.span = span.context.span
+  if (!span.context.sampled) log.minimum = 4
+  log.sink = record => span.record(`{"service":${quote(span.service)},"parent":${quote(span.parent)},"log":${record}}`)
+  return log
+}
+
+// Record a root and its descendants in memory without installing a process-wide provider.
+export function memoryRoot(service: string, name: string, buffer: MemoryLogger): Span {
+  let root = begin(service, name, null)
+  root.context.sampled = true
+  root.record = buffer.log.sink
+  return root
+}
+
+// Inherit identifiers, sampling and provider without sharing mutable request state.
+export function childSpan(parent: Span, name: string): Span {
+  let span = begin(parent.service, name, parent.context)
+  span.record = parent.record
+  return span
+}
+
+// Spawn with the current provider and a new child scope; return a diagnostic only at its handling boundary.
+export function spawnSpan(parent: Span, name: string, run: (span: Span) => Diagnostic | null, accepted: (ok: bool) => void): void {
+  spawn(() => {
+    const scope = childSpan(parent, name)
+    accepted(finish(scope, run(scope)))
+  })
+}
+
+// Start a separate trace for resumed work. Pass only explicit trusted metadata, never journal payloads.
+export function resume(service: string, name: string, metadata: string): Span {
+  let root = begin(service, name, null)
+  const link = parseParent(metadata)
+  if (link != null) root.link = traceparent(link)
+  root.role = "consumer"
+  return root
+}
+
+// Observe storage or user work without changing the operation's result, retry policy, or journal contents.
+export function observe<T>(parent: Span, name: string, run: () => T, classify: (value: T) => Diagnostic | null, accepted: (ok: bool) => void): T {
+  const span = childSpan(parent, name)
+  const result = run()
+  if (span.context.sampled) accepted(finish(span, classify(result)))
+  return result
+}
+
+// Classify the stop reason without cancelling, extending the deadline or reading any request payload.
+export function stopReason(cancelled: bool, disconnected: bool, deadlineMs: int): Diagnostic | null {
+  if (cancelled) return diagnostic("work.cancelled", "", 0)
+  if (disconnected) return diagnostic("work.disconnected", "", 0)
+  if (deadlineMs > 0 && millis() >= deadlineMs) return diagnostic("work.timeout", "", 0)
+  return null
+}

@@ -10,46 +10,98 @@ on:
       - 'docs/handbook.md'
       - 'docs/std.md'
       - 'docs/build-handbook.py'
+      - 'docs/build-reference.py'
+      - 'docs/assemble-reference.py'
+      - 'docs/verify-site.py'
+      - 'docs/codecs.md'
+      - 'docs/rpcDocs.md'
+      - 'tests/run/derive_*.gl'
+      - 'docs/reference/**'
+      - 'docs/examples/**'
+      - 'toolchain/**'
+      - 'std/**'
+      - 'runtime/**'
+      - 'tools/glc/**'
+      - 'tests/test_reference.py'
+      - 'Cargo.*'
       - 'docs/site/**'
       - 'brand/web/**'
       - 'website/**'
       - 'tools/prepare-website.sh'
       - '.github/workflows/pages.yml'
+  # Required checks must run even for pull requests without docs changes.
   pull_request:
-    paths:
-      - 'docs/handbook.*'
-      - 'docs/std.md'
-      - 'docs/build-handbook.py'
-      - 'docs/site/**'
-      - 'brand/web/**'
-      - 'website/**'
-      - 'tools/prepare-website.sh'
-      - 'tests/test_handbook.py'
-      - '.github/workflows/pages.yml'
+  merge_group:
 
 permissions:
   contents: read
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    name: Verify Gale documentation
+    outputs:
+      revision: ${{ steps.stage.outputs.revision }}
+      digest: ${{ steps.stage.outputs.digest }}
+    runs-on: macos-15
+    env:
+      RUSTUP_TOOLCHAIN: 1.99.1
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           ref: ${{ github.event_name == 'release' && github.event.repository.default_branch || github.sha }}
+      - name: Build the reference with the checked-out compiler
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          export GALE_REVISION=$(git rev-parse HEAD)
+          cargo build --locked --release -p glc --bins --no-default-features
+          cargo test --locked --release -p check --test reference
+          python3 tests/test_reference.py
+          python3 docs/build-reference.py --test --out target/verified-reference
       - run: python3 tests/test_handbook.py
       - name: Build the handbook and verified installer
-        run: tools/prepare-website.sh
-      - uses: actions/upload-pages-artifact@v3
-        if: github.event_name != 'pull_request'
+        id: stage
+        run: |
+          revision=$(git rev-parse HEAD)
+          tag=$(sed -n 's/^tag=//p' tools/prepare-website.sh)
+          stable=()
+          if [[ "$tag" != v0.1.5 ]]; then
+            # Only build the pinned release, never substitute the main compiler.
+            git fetch --depth=1 --no-tags origin "refs/tags/$tag"
+            release=$(git rev-parse 'FETCH_HEAD^{commit}')
+            git worktree add --detach target/pinned-release "$release"
+            (
+              cd target/pinned-release
+              export GALE_REVISION=$release
+              cargo build --locked --release -p glc --bins --no-default-features
+              python3 docs/build-reference.py --test --out ../stable-reference
+            )
+            stable=(--stable target/stable-reference --stable-revision "$release")
+          fi
+          tools/prepare-website.sh
+          digest=$(python3 docs/assemble-reference.py --site target/site --revision "$revision" \
+            --development target/verified-reference --tag "$tag" "${stable[@]}")
+          python3 docs/verify-site.py target/site "$revision" "$digest"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
         with:
+          name: verified-site-${{ steps.stage.outputs.revision }}-${{ steps.stage.outputs.digest }}
           path: target/site
+          if-no-files-found: error
+          retention-days: 30
+          include-hidden-files: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reference-${{ github.sha }}
+          path: target/site/docs/next
+          if-no-files-found: error
 
   deploy:
     needs: build
     if: (github.ref == 'refs/heads/main' || github.event_name == 'release') && github.event_name != 'pull_request' && vars.GALE_PAGES_ENABLED == 'true'
     permissions:
+      contents: read
       pages: write
       id-token: write
     runs-on: ubuntu-latest
@@ -58,5 +110,25 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     concurrency: gale-pages
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-site-${{ needs.build.outputs.revision }}-${{ needs.build.outputs.digest }}
+          path: target/promote
+      - name: Verify the retained site, not a rebuild
+        run: python3 docs/verify-site.py target/promote "${{ needs.build.outputs.revision }}" "${{ needs.build.outputs.digest }}"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: target/promote
+      - name: Reject stale builds after acquiring the deployment slot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ needs.build.outputs.revision }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          test "$EXPECTED" = "$current"
       - uses: actions/deploy-pages@v4
         id: deployment

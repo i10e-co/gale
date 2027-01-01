@@ -49,15 +49,23 @@ export extern "intrinsic" {
     slice(self, start: int, end: int): string
     // The byte index of the first `part`, or -1.
     indexOf(self, part: string): int
+    // Test for a contiguous substring without case folding.
     includes(self, part: string): bool
+    // Check whether the initial bytes match part.
     startsWith(self, part: string): bool
+    // Check whether the final bytes match part.
     endsWith(self, part: string): bool
+    // Divide the string at occurrences of the separator, omitting the delimiter.
     split(self, separator: string): string[]
     // The text without spaces, tabs and line breaks at the start and the end.
     trim(self): string
+    // Return an uppercase copy; do not rely on locale-dependent case folding.
     toUpperCase(self): string
+    // Return a lowercase copy; do not rely on locale-dependent case folding.
     toLowerCase(self): string
+    // Substitute literal matches throughout the string, without regular expressions.
     replaceAll(self, from: string, to: string): string
+    // Concatenate count copies. Output size grows with both count and byte length.
     repeat(self, count: int): string
     // The character that starts at a byte index, as a string.
     charAt(self, index: int): string
@@ -97,11 +105,13 @@ impl<T> T[] {
     return -1
   }
 
+  // Stop at the first matching element. Empty arrays return false.
   function some(self, test: (item: T) => bool): bool {
     for (const item of self) if (test(item)) return true
     return false
   }
 
+  // Stop at the first failed predicate. Empty arrays return true.
   function every(self, test: (item: T) => bool): bool {
     for (const item of self) if (!test(item)) return false
     return true
@@ -114,6 +124,7 @@ impl<T> T[] {
     return acc
   }
 
+  // Invoke f once per element in index order, discarding results.
   function forEach(self, f: (item: T) => void): void {
     for (const item of self) f(item)
   }
@@ -138,15 +149,18 @@ impl<T> T[] {
     }
   }
 
+  // Check for zero length without visiting elements.
   function isEmpty(self): bool {
     return self.length == 0
   }
 
+  // Read index zero, or return null for an empty array.
   function first(self): T | null {
     if (self.length == 0) return null
     return self[0]
   }
 
+  // Read the final element, or return null for an empty array.
   function last(self): T | null {
     if (self.length == 0) return null
     return self[self.length - 1]
@@ -197,6 +211,7 @@ impl<T: Eq> T[] {
     return -1
   }
 
+  // Compare elements for equality until a match is found.
   function includes(self, value: T): bool {
     return self.indexOf(value) >= 0
   }
@@ -235,6 +250,7 @@ impl string[] {
 }
 
 impl int[] {
+  // Accumulate elements in order with integer arithmetic, starting from zero.
   function sum(self): int {
     let total = 0
     for (const x of self) total += x
@@ -243,6 +259,7 @@ impl int[] {
 }
 
 impl float[] {
+  // Accumulate in index order starting from zero; rounding can depend on order.
   function sum(self): float {
     let total = 0.0
     for (const x of self) total += x
@@ -257,25 +274,31 @@ export function range(start: int, end: int): int[] {
   return out
 }
 
+// Return the lesser ordered value, selecting b on ties.
 export function min<T: Ord>(a: T, b: T): T {
   return a < b ? a : b
 }
 
+// Return the greater ordered value, selecting b on ties.
 export function max<T: Ord>(a: T, b: T): T {
   return a > b ? a : b
 }
 
 // A hash table. Keys can be any type that `==` can compare.
 export type Map<K, V> = {
+  // Dense key storage. Removal may move the final entry into an earlier position.
   entryKeys: K[]
+  // Dense values aligned by index with entryKeys. Mutate via set and remove.
   entryValues: V[]
   // Each slot holds 0 if it is empty, -1 if its entry was removed,
   // or the entry index plus 1.
   slots: int[]
+  // Tombstone count used to decide when to rebuild the probing table.
   removed: int
 }
 
 impl<K: Hash, V> Map<K, V> {
+  // Start empty and defer allocating hash slots until the first insertion.
   function constructor(): Map<K, V> {
     return { entryKeys: [], entryValues: [], slots: [], removed: 0 }
   }
@@ -285,12 +308,14 @@ impl<K: Hash, V> Map<K, V> {
     return self.entryKeys.length
   }
 
+  // Look up the key by hash and equality. Missing keys return null.
   function get(self, key: K): V | null {
     const slot = self.findSlot(key)
     if (slot < 0) return null
     return self.entryValues[self.slots[slot] - 1]
   }
 
+  // Check key presence independently of whether its value is null.
   function has(self, key: K): bool {
     return self.findSlot(key) >= 0
   }
@@ -327,14 +352,17 @@ impl<K: Hash, V> Map<K, V> {
     return true
   }
 
+  // Return keys in current storage order, which can change after removal.
   function keys(self): K[] {
     return self.entryKeys
   }
 
+  // Return values in the same order as keys on the unchanged map.
   function values(self): V[] {
     return self.entryValues
   }
 
+  // Probe for a matching hash slot, returning -1 for absence, not a dense entry index.
   function findSlot(self, key: K): int {
     if (self.slots.length == 0) return -1
     const mask = self.slots.length - 1
@@ -347,6 +375,7 @@ impl<K: Hash, V> Map<K, V> {
     }
   }
 
+  // Insert a one-based entry reference into an available slot. Internal step; use set for updates.
   function place(inout self, key: K, entry: int): void {
     const mask = self.slots.length - 1
     let i = hashOf(key) & mask
@@ -355,6 +384,7 @@ impl<K: Hash, V> Map<K, V> {
     self.slots[i] = entry
   }
 
+  // Rebuild the slot table from live entries and clear tombstones in linear expected time.
   function grow(inout self): void {
     let size = 8
     while (size * 3 <= self.entryKeys.length * 4 + 4) size *= 2

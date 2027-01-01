@@ -1,0 +1,64 @@
+import { begin, finish, measure, parseParent, traceparent, extract, inject, tracestate, spawnSpan } from "std/telemetry"
+import { diagnostic, wrap } from "std/log"
+import { Channel, spawn, cancellationToken, cancel } from "std/task"
+import { print, readFile, IoError } from "std/io"
+import { listen, localAddress, NetError } from "std/net"
+import { serveUntil } from "std/server"
+import { route, typed, procedure, router, dispatch, fail } from "std/rpc"
+import { client, call } from "std/rpcClient"
+
+export function main(): void throws NetError {
+  assert(parseParent("00-00000000000000000000000000000000-0000000000000001-01") == null)
+  assert(tracestate("a=b,a=c") == "" && tracestate("x=y\r\n") == "" && tracestate("1@host=ok") == "1@host=ok")
+  const listener = try listen("127.0.0.1:0")
+  const url = "http://" + (try localAddress(listener))
+  const stop = cancellationToken()
+  const closed = new Channel<bool>()
+  let order = route("order")
+  order.errors = [{ status: 503, code: "unavailable", message: "Unavailable" }]
+  const spec = typed<string, string>(order)
+  const api = router([procedure(spec, (ctx, input) => {
+    const incoming = extract(ctx.headers, true)
+    if (incoming == null || incoming.state != "vendor=ok") panic("missing context")
+    let rpc = begin("orders", "rpc", incoming.parent)
+    rpc.role = "server"
+    const inventory = begin("inventory", "reserve", rpc.context)
+    const done = new Channel<bool>()
+    spawnSpan(inventory, "stock", task => {
+      catch (readFile("/nonexistent/gale-secret-canary")) {
+        e as IoError => {
+          const error = diagnostic("io.read", "tests/trace/orders.gl", 28)
+          assert(measure(task, "counter", "failures", 1))
+          return wrap(error, "inventory.missing")
+        }
+      }
+      panic("unexpected file")
+    }, accepted => done.send(accepted))
+    assert(done.receive())
+    assert(finish(inventory, null))
+    assert(finish(rpc, null))
+    return fail<string>({ status: 503, code: "unavailable", message: input })
+  })])
+  spawn(() => {
+    catch (serveUntil(listener, req => dispatch(api, req), stop)) { e => panic(e.message) }
+    closed.send(true)
+  })
+  let root = begin("client", "order", null)
+  root.role = "client"
+  let c = client(url)
+  c.timeoutSeconds = 5
+  c.headers = inject(["baggage: secret-canary"], root.context, "vendor=ok", true)
+  assert(c.headers.length == 2 && extract(c.headers, false) == null)
+  assert(inject(c.headers, root.context, "", false).length == 0)
+  assert(extract([c.headers[0], c.headers[0]], true) == null)
+  assert(extract(["traceparent: invalid"], true) == null)
+  const parent = parseParent(traceparent(root.context))
+  assert(parent != null && parent.trace == root.context.trace)
+  const result = call(c, spec, "secret-canary")
+  const fault = result.error
+  assert(fault != null && fault.message == "Unavailable")
+  assert(finish(root, null))
+  cancel(stop)
+  assert(closed.receive())
+  print("child-only")
+}

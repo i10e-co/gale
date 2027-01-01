@@ -6,6 +6,7 @@ export extern "intrinsic" {
   type Shared<T>
 
   impl<T> Shared<T> {
+    // Create a shared handle; copying it keeps the same backing value.
     of(value: T): Shared<T>
     // A copy of the value.
     get(self): T

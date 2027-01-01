@@ -1,6 +1,10 @@
 // Input and output.
 
-export type IoError = { message: string }
+// A failed file operation. The message describes the host error.
+export type IoError = {
+  // Human-readable I/O failure detail that may include a local path.
+  message: string
+}
 
 export extern "intrinsic" {
   // Prints a value and a line break to standard output.
@@ -10,6 +14,8 @@ export extern "intrinsic" {
   // Reads one line from standard input, without the line break.
   // Returns null at the end of the input.
   function readLine(): string | null
+  // Read a file as a string. Throws IoError if the file cannot be read.
   function readFile(path: string): string throws IoError
+  // Replace the contents of a file, or create it. Throws IoError on failure.
   function writeFile(path: string, text: string): void throws IoError
 }

@@ -4,64 +4,225 @@ import { Mutex, CancellationToken, isCancelled, cancellationToken, cancel, Chann
 import { pow } from "std/math"
 import { sleepMs, nanos } from "std/time"
 
-export type DurableError = { message: string }
+// Journal or workflow failure. Errors returned from an action do not imply that an external effect was undone.
+export type DurableError = {
+  // Diagnostic detail, potentially containing application data. Do not expose it as a public fault.
+  message: string
+}
+// A serialized success or an unclassified failure from a workflow or ordinary step.
 export type Outcome = string | DurableError
 function fault(message: string): DurableError { return { message } }
-export type Event = { name: string, kind: string, input: string, confirmed: bool, output: string, key: string, wakeMs: int }
+// One replay position. A committed intent is not proof that the external action finished.
+export type Event = {
+  // Stable operation label compared on replay.
+  name: string,
+  // Journal category distinguishing steps, keyed or unsafe effects, sleeps and waits.
+  kind: string,
+  // Exact serialized input checked for divergence when revisiting the position.
+  input: string,
+  // True when replay can reuse the saved output without running the action.
+  confirmed: bool,
+  // Recorded success payload; meaningful after confirmation even when empty.
+  output: string,
+  // Persistent idempotency key for a keyed effect. Reuse it on every delivery attempt.
+  key: string,
+  // Journal wake time in milliseconds for a durable sleep.
+  wakeMs: int
+}
+// Choose whether an unconfirmed effect can safely be delivered again with the same key.
 export type EffectPolicy = "withIdempotencyKey" | "stopIfUncertain"
+// Only use when the external destination deduplicates repeated requests by the supplied key.
 export const withIdempotencyKey: EffectPolicy = "withIdempotencyKey"
+// Stop on an unconfirmed prior intent rather than risk repeating an irreversible action.
 export const stopIfUncertain: EffectPolicy = "stopIfUncertain"
 
+// Bound classified retries by attempt count and elapsed time. Never overrides effect safety.
 export type RetryPolicy = {
-  maxAttempts: int, initialDelayMs: int, maxDelayMs: int, multiplier: float, jitter: bool, maxElapsedMs: int
+  // Total attempt cap including the initial action.
+  maxAttempts: int,
+  // Base backoff in milliseconds before exponential scaling and jitter.
+  initialDelayMs: int,
+  // Cap on calculated backoff before applying a requested minimum delay.
+  maxDelayMs: int,
+  // Factor applied for each successive retry, between 1 and 1000.
+  multiplier: float,
+  // Randomize each computed delay between one millisecond and the scaled cap.
+  jitter: bool,
+  // Elapsed millisecond budget measured from the operation start, not per attempt.
+  maxElapsedMs: int
 }
+// Start with one-second exponential backoff, doubling to one minute with jitter and a ten-minute budget.
 export function retry(maxAttempts: int): RetryPolicy {
   return { maxAttempts, initialDelayMs: 1000, maxDelayMs: 60000, multiplier: 2.0, jitter: true, maxElapsedMs: 600000 }
 }
-export type Classified = { kind: string, message: string, minimumMs: int }
-export type Attempt = string | Classified | DurableError
-export function transient(message: string): Classified { return { kind: "transient", message, minimumMs: 0 } }
-export function retryAfter(ms: int, message: string): Classified { return { kind: "transient", message, minimumMs: ms } }
-export function permanent(message: string): Classified { return { kind: "permanent", message, minimumMs: 0 } }
-export function uncertain(message: string): Classified { return { kind: "uncertain", message, minimumMs: 0 } }
-export type Resolution = { kind: string, output: string, evidence: string }
-export function completed(output: string, evidence: string): Resolution { return { kind: "completed", output, evidence } }
-export function notExecuted(evidence: string): Resolution { return { kind: "notExecuted", output: "", evidence } }
-export function abandoned(reason: string): Resolution { return { kind: "abandoned", output: "", evidence: reason } }
-export type Audit = { operation: string, revision: int, kind: string, atMs: int, evidence: string }
-export type Operation = {
-  id: string, name: string, input: string, policy: string, revision: int, startedAt: int,
-  attempts: int, maxAttempts: int, maxElapsedMs: int, nextRetryMs: int, failure: string, message: string
+// An explicit retry decision from application code rather than a parsed error message.
+export type Classified = {
+  // Failure class used to distinguish transient, permanent and uncertain outcomes.
+  kind: string,
+  // Application diagnostic retained by the journal. Avoid credentials and raw bodies.
+  message: string,
+  // Lower bound on the next delay in milliseconds, applied after jitter.
+  minimumMs: int
 }
-export type Admission = { kind: string, name: string, input: string, policy: RetryPolicy | null }
-export type Rejection = { failure: Classified, delayMs: int, terminal: string }
+// Return a payload, an explicit retry classification or an unclassified failure from a retryable action.
+export type Attempt = string | Classified | DurableError
+// Request another attempt subject to effect safety and the remaining retry budget.
+export function transient(message: string): Classified { return { kind: "transient", message, minimumMs: 0 } }
+// Classify a transient failure with a minimum delay, for example a server retry hint.
+export function retryAfter(ms: int, message: string): Classified { return { kind: "transient", message, minimumMs: ms } }
+// Report a known nonretryable failure. An unsafe effect still requires conservative handling.
+export function permanent(message: string): Classified { return { kind: "permanent", message, minimumMs: 0 } }
+// Report that completion is unknown. Only safe repeatable or keyed operations can be retried.
+export function uncertain(message: string): Classified { return { kind: "uncertain", message, minimumMs: 0 } }
+// An explicit operator decision about an effect whose external outcome could not be established.
+export type Resolution = {
+  // Select completed, notExecuted or abandoned; these decisions have different replay consequences.
+  kind: string,
+  // Verified external result to record for a completed effect.
+  output: string,
+  // Evidence supporting the decision, retained in the audit history.
+  evidence: string
+}
+// Supply verified output for an effect known to have completed, avoiding another delivery.
+export function completed(output: string, evidence: string): Resolution { return { kind: "completed", output, evidence } }
+// Record evidence that the previous attempt did not execute before permitting another attempt.
+export function notExecuted(evidence: string): Resolution { return { kind: "notExecuted", output: "", evidence } }
+// Stop recovery without asserting success or nonexecution. A nonempty reason is required.
+export function abandoned(reason: string): Resolution { return { kind: "abandoned", output: "", evidence: reason } }
+// A recorded reconciliation decision tied to one operation revision.
+export type Audit = {
+  // Identifier of the effect being reconciled, not the workflow name.
+  operation: string,
+  // Operation version associated with the decision, for detecting stale observations.
+  revision: int,
+  // Resolution category chosen by the operator.
+  kind: string,
+  // Journal timestamp of the decision in milliseconds.
+  atMs: int,
+  // Recorded supporting evidence or abandonment reason; treat as sensitive data.
+  evidence: string
+}
+// Persisted progress and retry metadata for an individual operation within a run.
+export type Operation = {
+  // Stable operation identifier used with revision when resolving uncertainty.
+  id: string,
+  // Workflow-supplied label at this journal position.
+  name: string,
+  // Serialized operation arguments. Do not include in telemetry by default.
+  input: string,
+  // Recorded operation policy used to interpret retry and recovery behavior.
+  policy: string,
+  // Optimistic concurrency token. Refresh it before resolving a changed operation.
+  revision: int,
+  // Journal time at which the operation started, measured in milliseconds.
+  startedAt: int,
+  // Number of attempts authorized by the journal, not a count of confirmed external effects.
+  attempts: int,
+  // Recorded attempt budget, including the first invocation.
+  maxAttempts: int,
+  // Recorded time budget for all attempts in milliseconds.
+  maxElapsedMs: int,
+  // Journal time for the next scheduled attempt in milliseconds.
+  nextRetryMs: int,
+  // Recorded failure classification, separate from the human explanation.
+  failure: string,
+  // Diagnostic associated with the failure, not a stable status identifier.
+  message: string
+}
+// Proposed operation at a replay position. Validate against any existing intent before running user code.
+export type Admission = {
+  // Operation category controlling replay and side-effect safety.
+  kind: string,
+  // Stable label that must agree with an existing event at this position.
+  name: string,
+  // Serialized arguments compared exactly against recorded input.
+  input: string,
+  // Retry parameters when classified attempts are enabled, null for ordinary operations.
+  policy: RetryPolicy | null
+}
+// Decision to persist after an unsuccessful attempt, including either a delay or a terminal state.
+export type Rejection = {
+  // Application failure category and diagnostic for the attempt.
+  failure: Classified,
+  // Backoff in milliseconds to schedule when another attempt is allowed.
+  delayMs: int,
+  // Terminal state to persist, or an empty string to schedule a retry.
+  terminal: string
+}
 
-export type Snapshot = { state: string, result: string }
-export type Ready = { id: string, input: string, length: int, uncertain: bool }
-export type Intent = { event: Event, created: bool, attempt: int }
+// A state and result observed together in a single journal read.
+export type Snapshot = {
+  // Current lifecycle status, not necessarily terminal.
+  state: string,
+  // Stored outcome text. Use Handle.result to require successful completion.
+  result: string
+}
+// A runnable workflow selected by the adapter for a matching binding.
+export type Ready = {
+  // Run identifier to exclude from other concurrent selections.
+  id: string,
+  // Original serialized workflow input reused across resumptions.
+  input: string,
+  // Existing history length used to detect early returns during replay.
+  length: int,
+  // Indicates a prior unsafe effect was left unconfirmed and must be handled before invoking user code.
+  uncertain: bool
+}
+// Committed authorization returned before an operation can execute or reuse its result.
+export type Intent = {
+  // Saved journal entry, including the stable key and any confirmed output.
+  event: Event,
+  // True only for the first creation of this intent, significant for unsafe deliveries.
+  created: bool,
+  // Positive authorization number required for executing an unconfirmed operation.
+  attempt: int
+}
+// An admitted intent, null for a denial already recorded by the journal, or an adapter error.
 export type Permission = Intent | null | DurableError
+// Adapter return convention for a successful read or a storage failure.
 export type JournalResult<T> = T | DurableError
+// Null signals a successful mutation. A non-null value explains the failure.
 export type Failure = DurableError | null
+// A runnable item, null when nothing currently qualifies, or a journal error.
 export type Next = Ready | null | DurableError
+// A recorded wake payload, null for suspension, or a storage failure.
 export type Resumption = string | null | DurableError
 
+// Storage contract for atomic journal operations. Never hold a journal transaction across application actions.
 export type Adapter = {
+  // Persist the run identity, workflow version and input before it becomes eligible for execution.
   start: (id: string, workflow: string, version: int, input: string) => Failure,
+  // Read status and outcome consistently for a run ID.
   snapshot: (id: string) => JournalResult<Snapshot>,
+  // Read the ordered event sequence used to replay a run.
   history: (id: string) => JournalResult<Event[]>,
+  // Persist a named payload for consumption by a matching durable wait.
   signal: (id: string, name: string, payload: string) => Failure,
+  // Record a cancellation request visible to drivers and active workers.
   cancel: (id: string) => Failure,
+  // Serialize driving or reconciliation against competing owners of this journal.
   exclusive: (drive: () => Failure) => Failure,
+  // Choose ready work for a binding while excluding IDs already being processed.
   next: (workflow: string, version: int, exclude: string[]) => Next,
+  // Atomically check admission and persist any required intent before returning permission.
   begin: (id: string, position: int, admission: Admission) => Permission,
+  // Record a failed authorized attempt and schedule its retry or terminal state.
   reject: (id: string, position: int, attempt: int, rejection: Rejection) => Failure,
+  // Return the subset of supplied run IDs whose cancellation has been requested.
   stopped: (ids: string[]) => JournalResult<string[]>,
+  // Read recorded operation metadata, including attempt budgets and failures.
   operations: (id: string) => JournalResult<Operation[]>,
+  // Find the uncertain effect that needs explicit resolution, or report why none can be selected.
   unresolved: (id: string) => JournalResult<Operation>,
+  // Read reconciliation decisions for the run in journal order.
   audit: (id: string) => JournalResult<Audit[]>,
+  // Apply and audit a decision only against the intended operation and revision.
   resolve: (id: string, operation: string, revision: int, decision: Resolution) => Failure,
+  // Commit output for the authorized attempt so later replay can skip the action.
   confirm: (id: string, position: int, attempt: int, output: string) => Failure,
+  // Consume a signal or elapsed timer atomically, or record suspension and return null.
   resume: (id: string, position: int, event: Event) => Resumption,
+  // Persist a terminal run state and its outcome text.
   finish: (id: string, state: string, result: string) => Failure
 }
 
@@ -75,19 +236,55 @@ function unwrap<T>(result: JournalResult<T>): T throws DurableError {
   }
 }
 
-export type Handle = { registry: Registry, adapter: Adapter, id: string }
-export type Workflow = { registry: Registry, adapter: Adapter, name: string, version: int }
-export type Run = { token: CancellationToken, handle: Handle, cursor: Mutex<Cursor> }
+// An existing run reference used to inspect, signal, cancel or reconcile work without driving it.
+export type Handle = {
+  // Shared process-local registry used to notify active invocations about cancellation.
+  registry: Registry,
+  // Journal responsible for this run. All handle operations use this same adapter.
+  adapter: Adapter,
+  // Persistent run identity, distinct from the workflow binding name.
+  id: string
+}
+// A registered workflow version from which new runs can be started.
+export type Workflow = {
+  // Active-run registry shared with other bindings on the store.
+  registry: Registry,
+  // Storage operations used to admit new runs and replay them later.
+  adapter: Adapter,
+  // Binding identity used together with version to select matching work.
+  name: string,
+  // Positive workflow version. Keep old bindings available for outstanding runs.
+  version: int
+}
+// One active replay invocation. Do not use it after return or nest operations inside an action.
+export type Run = {
+  // Cooperative cancellation for currently executing work, distinct from journal state.
+  token: CancellationToken,
+  // Persistent run reference behind this invocation.
+  handle: Handle,
+  // Shared replay position and guard against overlapping or inactive operations.
+  cursor: Mutex<Cursor>
+}
 type Cursor = { position: int, busy: bool, stopped: bool, error: string, recorded: bool }
 type Binding = { workflow: Workflow, invoke: (Run, string) => Outcome }
-export type DurableStore = { registry: Registry, adapter: Adapter, bindings: Binding[] }
+// Local workflow bindings and active work associated with one storage adapter.
+export type DurableStore = {
+  // Tracks active run tokens so cancellation can reach in-process callbacks.
+  registry: Registry,
+  // Storage and exclusivity implementation selected when opening the store.
+  adapter: Adapter,
+  // Registered callbacks indexed by workflow name and version, not serialized into the journal.
+  bindings: Binding[]
+}
 
+// Create an empty binding set and independent activity registry around a supplied adapter.
 export function open(adapter: Adapter): DurableStore {
   const empty: Active[] = []
   return { registry: new Mutex(empty), adapter, bindings: [] }
 }
 
 impl Workflow {
+  // Persist a run under a nonempty ID. Starting does not itself execute the workflow callback.
   function start(self, id: string, input: string): Handle throws DurableError {
     if (id == "") throw fault("missing run ID")
     try check(self.adapter.start(id, self.name, self.version, input))
@@ -95,29 +292,40 @@ impl Workflow {
   }
 }
 impl Handle {
+  // Read state and outcome together to avoid races between separate queries.
   function snapshot(self): Snapshot throws DurableError { return try unwrap(self.adapter.snapshot(self.id)) }
+  // Read the current lifecycle state without waiting for completion.
   function status(self): string throws DurableError { return (try self.snapshot()).state }
+  // Return the stored output only for a completed run; throw the current state otherwise.
   function result(self): string throws DurableError {
     const row = try self.snapshot()
     if (row.state != "completed") throw fault(row.state)
     return row.result
   }
+  // Fetch the complete ordered journal history, including unconfirmed intents.
   function history(self): Event[] throws DurableError { return try unwrap(self.adapter.history(self.id)) }
+  // Submit a named payload to the journal for a matching wait, without invoking the workflow inline.
   function signal(self, name: string, payload: string): void throws DurableError {
     try check(self.adapter.signal(self.id, name, payload))
   }
+  // Persist the stop request and notify matching local invocations to cancel cooperatively.
   function cancel(self): void throws DurableError {
     try check(self.adapter.cancel(self.id))
     notify(self.registry, [self.id])
   }
+  // Check the journal for a cancellation request even if no invocation is active locally.
   function cancellationRequested(self): bool throws DurableError {
     return (try unwrap(self.adapter.stopped([self.id]))).length != 0
   }
+  // Inspect attempt counts, failures and retry schedules without replaying the workflow.
   function operations(self): Operation[] throws DurableError { return try unwrap(self.adapter.operations(self.id)) }
+  // Read the audit trail of operator decisions for this run.
   function resolutions(self): Audit[] throws DurableError { return try unwrap(self.adapter.audit(self.id)) }
+  // Inspect the unresolved operation and its current revision before choosing a recovery decision.
   function uncertainEffect(self): Operation throws DurableError {
     return try unwrap(self.adapter.unresolved(self.id))
   }
+  // Apply an explicit reconciliation under exclusive ownership. Stale revisions must not overwrite newer decisions.
   function resolve(self, operation: string, revision: int, decision: Resolution): void throws DurableError {
     if (decision.kind != "completed" && decision.kind != "notExecuted" && decision.kind != "abandoned") throw fault("invalid resolution")
     if (decision.kind == "abandoned" && decision.evidence == "") throw fault("abandonment requires a reason")
@@ -229,18 +437,23 @@ function operation(run: Run, kind: string, name: string, input: string, policy: 
   return value
 }
 impl Run {
+  // Pass this invocation's cooperative stop token into cancellable operations.
   function cancellationToken(self): CancellationToken { return self.token }
+  // Journal a repeatable action with classified failures and bounded backoff. Reuse confirmed output on replay.
   function stepWithRetry(self, name: string, input: string, policy: RetryPolicy, action: () => Attempt): string throws DurableError {
     try validate(policy)
     return try operation(self, "step", name, input, policy, (key) => action())
   }
+  // Journal a retryable effect under the selected safety policy. Retry settings cannot make unsafe delivery repeatable.
   function effectWithRetry(self, name: string, input: string, safety: EffectPolicy, policy: RetryPolicy, action: (string) => Attempt): string throws DurableError {
     try validate(policy)
     return try operation(self, safety == withIdempotencyKey ? "keyed" : "unsafe", name, input, policy, action)
   }
+  // Record a repeatable action. A crash before confirmation can cause another invocation.
   function step(self, name: string, input: string, repeatable: () => Outcome): string throws DurableError {
     return try operation(self, "step", name, input, null, (key) => repeatable())
   }
+  // Commit an intent before delivery. Use the supplied key for deduplication or stop if delivery is uncertain.
   function effect(self, name: string, input: string, policy: EffectPolicy, send: (string) => Outcome): string throws DurableError {
     const kind = match (policy) {
       "withIdempotencyKey" => "keyed",
@@ -248,10 +461,12 @@ impl Run {
     }
     return try operation(self, kind, name, input, null, (key) => send(key))
   }
+  // Record a timer and suspend until due without holding a worker asleep for the requested interval.
   function sleep(self, name: string, ms: int): void throws DurableError {
     if (ms < 0 || ms > 3153600000000) throw fault("invalid delay")
     try operation(self, "sleep", name, string(ms), null, (key) => "")
   }
+  // Consume the next matching signal payload or suspend until one becomes available.
   function waitFor(self, name: string): string throws DurableError {
     return try operation(self, "wait", name, "", null, (key) => "")
   }
@@ -425,6 +640,7 @@ function drive(store: DurableStore, token: CancellationToken | null, limit: int)
   try check(result.receive().error)
 }
 impl DurableStore {
+  // Bind a callback to a nonempty name and positive version. Duplicate pairs are rejected.
   function durableWorkflow(inout self, name: string, version: int, invoke: (Run, string) => Outcome): Workflow throws DurableError {
     if (name == "" || version < 1) throw fault("invalid workflow")
     for (const b of self.bindings) {
@@ -434,13 +650,18 @@ impl DurableStore {
     self.bindings.push({ workflow, invoke })
     return workflow
   }
+  // Verify the run exists and return a handle without executing its workflow.
   function openRun(self, id: string): Handle throws DurableError {
     const h: Handle = { registry: self.registry, adapter: self.adapter, id }
     try h.status()
     return h
   }
+  // Drive eligible work serially until none is currently ready, without waiting for future timers.
   function driveUntilIdle(self): void throws DurableError { try drive(self, null, 1) }
+  // Drive ready runs with bounded concurrency, keeping each individual run sequential.
   function driveUntilIdleWith(self, concurrency: int): void throws DurableError { try drive(self, null, concurrency) }
+  // Continue polling and driving serially until cancellation, including periods with no ready work.
   function serve(self, token: CancellationToken): void throws DurableError { try drive(self, token, 1) }
+  // Run a bounded group of workers under a cooperative shutdown token and join them before returning.
   function serveWith(self, token: CancellationToken, concurrency: int): void throws DurableError { try drive(self, token, concurrency) }
 }

@@ -1,8 +1,21 @@
-import { Document, JsonError } from "std/json"
+import { Document, JsonError, parse } from "std/json"
 
 // A successful decode always has an empty error. Check error rather than value for nullable types.
-export type Decoded<T> = { value: T | null, error: string }
-export type Codec<T> = { encode: (T) => string, decode: (string) => Decoded<T>, schema: string }
+export type Decoded<T> = {
+  // Decoded payload. Null can also indicate failure; inspect error first.
+  value: T | null,
+  // Empty on success, otherwise a diagnostic for the caller.
+  error: string
+}
+// Pairs a JSON encoder and decoder with the schema for their wire representation.
+export type Codec<T> = {
+  // Serialize a typed value as JSON text.
+  encode: (T) => string,
+  // Check JSON text and report failure without throwing.
+  decode: (string) => Decoded<T>,
+  // Structural JSON schema; application checks added by refine are not encoded here.
+  schema: string
+}
 
 // Keep generic option injection here: a union-valued T is one payload in
 // Decoded<T>, not a flattened union of all its alternatives.
@@ -16,20 +29,24 @@ export function codecField(doc: Document, name: string, path: string): Document 
   return field
 }
 
+// Reject nonobjects and excess members before validating required fields individually.
 export function codecObject(doc: Document, count: int, path: string): void throws JsonError {
   if (doc.kind != 3) throw { offset: 0, message: path + ": expected object" }
   if (doc.members.length > count) throw { offset: 0, message: path + ": unexpected or duplicate field" }
 }
 
+// Return the element count or throw a path-specific type error for a nonarray.
 export function codecArray(doc: Document, path: string): int throws JsonError {
   if (doc.kind != 2) throw { offset: 0, message: path + ": expected array" }
   return doc.members.length
 }
 
+// Read a zero-based child after checking the bounds with codecArray.
 export function codecItem(doc: Document, index: int): Document {
   return doc.members[index].value
 }
 
+// Recognize literal JSON null, not the string "null" or a missing field.
 export function codecNull(doc: Document): bool {
   return doc.kind == 0 && doc.text == "null"
 }
@@ -44,22 +61,26 @@ export function codecKind(doc: Document): string {
   return "number"
 }
 
+// Extract decoded string contents without coercing other tokens.
 export function codecString(doc: Document, path: string): string throws JsonError {
   if (doc.kind != 1) throw { offset: 0, message: path + ": expected string" }
   return doc.text
 }
 
+// Accept only literal true or false and report mismatches at path.
 export function codecBool(doc: Document, path: string): bool throws JsonError {
   if (doc.kind != 0 || (doc.text != "true" && doc.text != "false")) throw { offset: 0, message: path + ": expected boolean" }
   return doc.text == "true"
 }
 
+// Parse a representable integer token; quoted digits are not accepted.
 export function codecInt(doc: Document, path: string): int throws JsonError {
   const n = parseInt(doc.text)
   if (doc.kind != 0 || n == null) throw { offset: 0, message: path + ": expected integer" }
   return n
 }
 
+// Parse a number token without converting strings or booleans.
 export function codecFloat(doc: Document, path: string): float throws JsonError {
   const n = parseFloat(doc.text)
   if (doc.kind != 0 || n == null) throw { offset: 0, message: path + ": expected number" }
@@ -83,5 +104,157 @@ export function refine<T>(codec: Codec<T>, validate: (T) => string): Codec<T> {
 
 // Specialised by the checker for each concrete instantiation.
 export extern "intrinsic" {
+  // Derive both directions and a schema for a concrete type at compile time.
   function codec<T>(): Codec<T>
+}
+
+// A failed structural or application check. The path starts at the input root.
+export type Issue = {
+  // Stable machine-readable classification, independent of message text.
+  code: string,
+  // Safe summary without the rejected value.
+  message: string,
+  // Ordered property names and zero-based array indices.
+  path: (string | int)[]
+}
+
+// A null value can be valid. Only a nonempty issue list indicates failure.
+export type Validation<T> = {
+  // Typed output when the input passed every check.
+  value: T | null,
+  // The first failure in traversal order, or an empty array.
+  issues: Issue[]
+}
+
+function issue(code: string, message: string, path: (string | int)[]): Issue {
+  return { code: "schema." + code, message, path }
+}
+
+// Inspect the derived schema only on failure. Never parse a decoder's prose
+// or expose a custom refinement's error string as a diagnostic.
+function inspect(root: Document, shape: Document, data: Document, path: (string | int)[], depth: int, inout budget: int): Issue | null {
+  budget--
+  if (budget < 0) return issue("limit", "Validation budget exceeded", path)
+  if (depth > 64) return issue("limit", "Validation depth exceeded", path)
+  const ref = shape.string("/$ref")
+  if (ref != null) {
+    if (!ref.startsWith("#/$defs/")) return issue("unsupported", "Unsupported schema reference", path)
+    const target = root.get(ref.slice(1, ref.length))
+    if (target == null) return issue("unsupported", "Unsupported schema reference", path)
+    return inspect(root, target, data, path, depth + 1, &budget)
+  }
+  const variants = shape.get("/anyOf")
+  if (variants != null) {
+    let best: Issue | null = null
+    for (const variant of variants.members) {
+      const failure = inspect(root, variant.value, data, path, depth + 1, &budget)
+      if (failure == null) return null
+      if (failure.code == "schema.limit" || failure.code == "schema.unsupported") return failure
+      if (best == null || failure.path.length > best.path.length) best = failure
+    }
+    return best
+  }
+  const kind = shape.string("/type") ?? ""
+  const actual = codecKind(data)
+  if (actual == "null" && kind != "null") return issue("null", "Unexpected null", path)
+  if (kind == "integer" && actual == "number") {
+    if (data.text.includes(".") || data.text.includes("e") || data.text.includes("E")) return issue("invalid", "Expected integer", path)
+    const n = parseInt(data.text)
+    const low = parseInt(shape.raw("/minimum"))
+    const high = parseInt(shape.raw("/maximum"))
+    if (n == null || (low != null && n < low) || (high != null && n > high)) return issue("range", "Integer out of range", path)
+    return null
+  }
+  if (actual != kind) return issue("invalid", "Unexpected value type", path)
+  const literal = shape.string("/const")
+  if (literal != null && literal != data.text) return issue("invalid", "Unexpected tag", path)
+  const items = shape.get("/items")
+  if (kind == "array" && items != null) {
+    for (let i = 0; i < data.members.length; i++) {
+      let next = path
+      next.push(i)
+      const failure = inspect(root, items, data.members[i].value, next, depth + 1, &budget)
+      if (failure != null) return failure
+    }
+  }
+  const fields = shape.get("/properties")
+  if (kind == "object" && fields != null) {
+    for (const field of fields.members) {
+      let next = path
+      next.push(field.key)
+      const child = data.get("/" + field.key)
+      if (child == null) return issue("missing", "Required field missing", next)
+      const failure = inspect(root, field.value, child, next, depth + 1, &budget)
+      if (failure != null) return failure
+    }
+    let previous: string | null = null
+    for (const member of data.members) {
+      if ((previous != null && member.key == previous) || fields.get("/" + member.key) == null) return issue("unknown", "Unexpected or duplicate field", path)
+      previous = member.key
+    }
+  }
+  return null
+}
+
+// Validate at most 1 MiB of JSON. Existing codecs and refinements retain
+// their typed result and string-error API; this view reports one safe issue.
+export function validate<T>(binding: Codec<T>, input: string): Validation<T> {
+  if (input.length > 1048576) return { value: null, issues: [issue("limit", "Input too large", [])] }
+  // Bound nesting before a custom decoder sees the document. Ignore delimiters
+  // inside strings and escaped quotes; syntax checking remains the codec's job.
+  let depth = 0
+  let quoted = false
+  let escaped = false
+  for (let i = 0; i < input.length; i++) {
+    const b = int(input.byteAt(i))
+    if (escaped) escaped = false
+    else if (quoted && b == 92) escaped = true
+    else if (b == 34) quoted = !quoted
+    else if (!quoted && (b == 91 || b == 123)) {
+      depth++
+      if (depth > 64) return { value: null, issues: [issue("limit", "Validation depth exceeded", [])] }
+    } else if (!quoted && (b == 93 || b == 125)) depth--
+  }
+  const decoded = binding.decode(input)
+  if (decoded.error == "") return { value: decoded.value, issues: [] }
+  const data: Document | null = catch (parse(input)) { e => null }
+  if (data == null) return { value: null, issues: [issue("malformed", "Malformed JSON", [])] }
+  if (binding.schema.length > 1048576) return { value: null, issues: [issue("limit", "Schema too large", [])] }
+  const shape: Document | null = catch (parse(binding.schema)) { e => null }
+  if (shape == null) return { value: null, issues: [issue("unsupported", "Invalid schema", [])] }
+  let budget = 65536
+  const failure = inspect(shape, shape, data, [], 0, &budget)
+  return { value: null, issues: [failure ?? issue("invalid", "Validation failed", [])] }
+}
+
+// A typed wire contract. Runtime rules cannot be reconstructed from a JSON schema.
+export type Schema<T> = {
+  // Native encoder and decoder, including any application rules.
+  binding: Codec<T>,
+  // True only for structural contracts and represented constraints.
+  portable: bool
+}
+
+// Describe a concrete type using the compiler's derivation, without inspecting any value.
+export function describe<T>(): Schema<T> {
+  return { binding: codec<T>(), portable: true }
+}
+
+// Attach a runtime refinement or transformation. Its structural schema remains useful for documentation only.
+export function runtimeSchema<T>(binding: Codec<T>): Schema<T> {
+  return { binding, portable: false }
+}
+
+// Constrain an integer at both the native and JSON boundaries. Reversed bounds are rejected.
+export function integerRange(low: int, high: int): Schema<int> throws Issue {
+  if (low > high) throw issue("range", "Reversed bounds", [])
+  let binding = refine(codec<int>(), n => n < low || n > high ? "Integer out of range" : "")
+  binding.schema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"integer","minimum":${low},"maximum":${high}}`
+  return { binding, portable: true }
+}
+
+// Export only faithfully represented contracts. Never translate a runtime predicate into a weaker validator.
+export function exportSchema<T>(shape: Schema<T>): string throws Issue {
+  if (!shape.portable) throw issue("unsupported", "Runtime-only contract", [])
+  return shape.binding.schema
 }

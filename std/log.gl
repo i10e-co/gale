@@ -1,0 +1,199 @@
+// A logger carries approved correlation data by value. A task can capture a
+// child without mutating its parent's context or installing global state.
+import { eprint } from "std/io"
+import { millis, unixMillis } from "std/time"
+import { quote, parse, Document } from "std/json"
+
+import { Mutex } from "std/task"
+
+// Structured fields are filtered before a sink receives them.
+export type Field = {
+  // One of the keys in the event vocabulary.
+  key: string,
+  // A numeric count, flag, or approved category.
+  value: int | bool | string
+}
+
+// A diagnostic contains reviewed identifiers, never an exception's raw text.
+export type Diagnostic = {
+  // Stable application error code, such as orders.load.
+  code: string,
+  // Stable safe summary, not the exception text or a user-controlled string.
+  message: string,
+  // Optional application-issued stack lookup ID, never a raw backtrace.
+  stackId: string,
+  // Innermost failure first, at most eight cause codes.
+  causes: string[],
+  // Repository-relative source label.
+  source: string,
+  // One-based line in the source revision, or zero if unknown.
+  line: int
+}
+
+// A synchronous sink returns false if the event could not be recorded.
+export type Logger = {
+  // Minimum enabled severity: debug 0, info 1, warning 2, error 3.
+  minimum: int,
+  // Application-issued correlation ID, not a credential or user identity.
+  request: string,
+  // Optional 32-character trace identifier, empty outside a trace.
+  trace: string,
+  // Optional 16-character span identifier, empty outside a span.
+  span: string,
+  // Receives one sanitized JSON object without a trailing newline.
+  sink: (record: string) => bool
+}
+
+function label(text: string): string {
+  if (text.length > 96 || text.startsWith("/") || text.includes("..")) return "redacted"
+  for (let i = 0; i < text.length; i++) {
+    const b = int(text.byteAt(i))
+    if ((b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57)) continue
+    if (b != 45 && b != 46 && b != 95 && b != 47) return "redacted"
+  }
+  return text
+}
+
+// JSON lines on standard error. No files, worker threads, or network calls.
+export function logger(): Logger {
+  return { minimum: 1, request: "", trace: "", span: "", sink: record => {
+    eprint(record)
+    return true
+  } }
+}
+
+// Copy the parent policy and sink, replacing only the request identifier.
+export function child(parent: Logger, request: string): Logger {
+  let result = parent
+  result.request = label(request)
+  return result
+}
+
+function summary(code: string): string {
+  return match (code) {
+    "io.read" => "Could not read file",
+    "io.write" => "Could not write file",
+    "work.cancelled" => "Work cancelled",
+    "work.disconnected" => "Peer disconnected",
+    "work.timeout" => "Deadline expired",
+    _ => "Operation failed",
+  }
+}
+
+// Translate a typed failure at its handling boundary. The caller retains
+// the original error and selects a safe code instead of forwarding raw text.
+export function diagnostic(code: string, source: string, line: int): Diagnostic {
+  return { code: label(code), message: summary(code), stackId: "", causes: [], source: label(source), line }
+}
+
+// Add one layer of context without logging. Keep the root cause on overflow.
+export function wrap(cause: Diagnostic, code: string): Diagnostic {
+  let result = cause
+  result.code = label(code)
+  result.message = summary(code)
+  if (result.causes.length < 8) result.causes.push(label(cause.code))
+  return result
+}
+
+function fields(data: Field[]): string {
+  let parts: string[] = []
+  let seen: string[] = []
+  for (const field of data.slice(0, min(data.length, 16))) {
+    const key = field.key
+    if (seen.includes(key)) continue
+    const value = match (field.value) {
+      n as int => ["count", "attempt", "status", "durationMs"].includes(key) ? quote(string(n)) : "",
+      b as bool => key == "retryable" ? string(b) : "",
+      s as string => key == "method" && ["GET", "POST", "PUT", "DELETE", "PATCH"].includes(s) ? quote(s) : "",
+    }
+    if (value == "") continue
+    seen.push(key)
+    parts.push(quote(key) + ":" + value)
+  }
+  return `"fields":{${parts.join(",")}},"omitted":${data.length - parts.length}`
+}
+
+// Construct fields lazily. False means the sink rejected the event; callers
+// must not retry recursively. Numbers in fields are decimal strings for JS.
+export function emit(log: Logger, level: int, name: string, make: () => Field[], failure: Diagnostic | null): bool {
+  if (level < log.minimum) return true
+  if (level < 0 || level > 3) return false
+  let out = `{"level":${level},"name":${quote(label(name))},"monotonicMs":${millis()},"timeUnixMs":${unixMillis()}`
+  out += `,"request":${quote(label(log.request))},"trace":${quote(label(log.trace))},"span":${quote(label(log.span))},`
+  out += fields(make())
+  if (failure != null) {
+    const causes = failure.causes.slice(0, min(failure.causes.length, 8)).map(c => quote(label(c)))
+    out += `,"diagnostic":{"code":${quote(label(failure.code))},"message":${quote(summary(failure.code))},"stackId":${quote(label(failure.stackId))},"causes":[${causes.join(",")}],"source":${quote(label(failure.source))},"line":${failure.line}}`
+  }
+  return log.sink(out + "}")
+}
+
+// One atomic view of a bounded in-memory sink, shared across child loggers.
+export type Records = {
+  // Accepted JSON events in sink order, unchanged by subsequent writes.
+  events: string[],
+  // Events rejected because the configured capacity was reached.
+  dropped: int
+}
+
+// An in-process logger and a synchronized snapshot reader. No background queue to flush.
+export type MemoryLogger = {
+  // Pass this logger or a contextual child to emit.
+  log: Logger,
+  // Observe records and losses together without clearing the buffer.
+  snapshot: () => Records
+}
+
+// Retain the first capacity records, clamped to 0 through 4096. A full sink returns false immediately.
+export function memoryLogger(capacity: int): MemoryLogger {
+  const limit = max(0, min(capacity, 4096))
+  const empty: Records = { events: [], dropped: 0 }
+  const state = new Mutex(empty)
+  let log = logger()
+  log.sink = record => state.lock((inout buffer) => {
+    if (buffer.events.length >= limit || record.length > 4096) {
+      buffer.dropped++
+      return false
+    }
+    buffer.events.push(record)
+    return true
+  })
+  return { log, snapshot: () => state.lock((inout buffer) => buffer) }
+}
+
+// Format an emitted record for a terminal. Recheck labels so forged JSON cannot introduce control sequences.
+export function readable(record: string): string {
+  if (record.length > 4096) return "invalid record"
+  const doc: Document | null = catch (parse(record)) { e => null }
+  if (doc == null) return "invalid record"
+  const level = parseInt(doc.raw("/level"))
+  if (level == null || level < 0 || level > 3) return "invalid record"
+  const levels = ["debug", "info", "warn", "error"]
+  let text = levels[level] + " " + label(doc.string("/name") ?? "")
+  for (const key of ["request", "trace", "span"]) {
+    const value = doc.string("/" + key) ?? ""
+    if (value != "") text += " " + key + "=" + label(value)
+  }
+  const code = doc.string("/diagnostic/code")
+  if (code != null) {
+    text += " " + label(code) + " " + summary(code)
+    const source = doc.string("/diagnostic/source") ?? ""
+    if (source != "") text += " " + label(source) + ":" + string(parseInt(doc.raw("/diagnostic/line")) ?? 0)
+    for (let i = 0; i < 8; i++) {
+      const cause = doc.string("/diagnostic/causes/" + string(i))
+      if (cause == null) break
+      text += " <- " + label(cause)
+    }
+  }
+  return text
+}
+
+// Write a compact summary with correlation IDs and cause codes to standard error only.
+export function terminalLogger(): Logger {
+  let log = logger()
+  log.sink = record => {
+    eprint(readable(record))
+    return true
+  }
+  return log
+}

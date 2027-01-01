@@ -1,0 +1,32 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gale · Installed reference</title>
+<style>
+body{max-width:65rem;margin:auto;padding:3vw;font:16px/1.55 system-ui;color:#222;background:#fafaf9}header{padding:1rem 0;border-bottom:2px solid}h1,h2{font-weight:550;letter-spacing:-.03em}input,select{font:inherit;padding:8px;border:1px solid #aaa;background:white;max-width:100%;margin:4px 4px 4px 0}article{padding:1rem 0;border-bottom:1px solid #ccc}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eee;padding:1em}small{color:#555}summary{cursor:pointer}
+</style>
+<header><h1>Gale / Installed reference</h1><p id="version">Loading…</p><select id="module" aria-label="Module"></select><input id="query" type="search" placeholder="Search declarations" aria-label="Search declarations"></header>
+<main></main><script>
+'use strict';
+const token=location.hash.slice(1);history.replaceState(null,'','/');
+const main=document.querySelector('main'), moduleSelect=document.querySelector('select'),query=document.querySelector('input'),version=document.getElementById('version');
+function add(parent,tag,text){const child=document.createElement(tag);child.textContent=text;parent.append(child);return child}
+async function load(){
+ const response=await fetch('/api.json',{headers:{Authorization:'Bearer '+token}});if(!response.ok)throw Error();
+ const snapshot=await response.json();version.textContent=`${snapshot.compilerVersion} · ${snapshot.target} · ${snapshot.revision||'local build'}`;
+ add(moduleSelect,'option','All modules').value='';for(const m of snapshot.modules)add(moduleSelect,'option',m.path);
+ function render(){
+  const terms=query.value.trim().toLowerCase().split(/\s+/);main.replaceChildren();
+  for(const m of snapshot.modules){
+   if(moduleSelect.value&&moduleSelect.value!==m.path)continue;
+   for(const s of m.symbols){
+    const text=`${s.id} ${s.signature} ${s.doc||''}`.toLowerCase();if(!terms.every(t=>text.includes(t)))continue;
+    const article=add(main,'article','');add(article,'small',m.path);add(article,'h2',s.owner?`${s.owner}.${s.name}`:s.name);add(article,'pre',s.signature);add(article,'p',s.doc||'');
+    if(s.source)add(article,'small',`${s.source.path}:${s.source.line}`);
+    for(const example of s.examples){const detail=add(article,'details','');add(detail,'summary','Example · '+example.id);add(detail,'pre',example.source);add(detail,'pre',example.stdout)}
+   }
+  }
+  if(!main.children.length)add(main,'p','No matching declarations.');
+ }
+ query.oninput=moduleSelect.onchange=render;render();
+}
+load().catch(()=>{version.textContent='Reference unavailable. Reopen the private link.'});
+</script></html>

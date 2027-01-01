@@ -1001,7 +1001,7 @@ export function main(): void {
 ```
 
 ```text
-{"type":"object","properties":{"row":{"type":"integer","minimum":-9223372036854775808,"maximum":9223372036854775807},"reserved":{"type":"boolean"}},"required":["row","reserved"],"additionalProperties":false}
+{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"row":{"type":"integer","minimum":-9223372036854775808,"maximum":9223372036854775807},"reserved":{"type":"boolean"}},"required":["row","reserved"],"additionalProperties":false}
 ```
 
 Run `glc run > seat.schema.json` to save the result. Both keys are required. An extra key or a quoted row number fails decoding. If you add a field to `Seat`, regenerate the published schema and check that existing clients still work.

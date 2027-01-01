@@ -21,7 +21,13 @@ HASHES
 python3 docs/build-handbook.py --pages i10e-co/gale --release-tag "$tag"
 mkdir -p target/site/handbook
 mv target/site/index.html target/site/handbook/index.html
-python3 docs/build-handbook.py --release-docs "$out/handbook.md" --release-tag "$tag"
+# Modern handbooks include tables and guides from the same pinned checkout.
+lessons="$out/handbook.md"
+if [ "$tag" != v0.1.5 ]; then
+    lessons=target/pinned-release/docs/handbook.md
+    cmp "$out/handbook.md" "$lessons"
+fi
+python3 docs/build-handbook.py --release-docs "$lessons" --release-tag "$tag"
 mkdir -p target/site/brand
 cp brand/web/* target/site/brand/
 cp brand/web/favicon-adaptive.svg target/site/gale.svg

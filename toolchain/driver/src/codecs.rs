@@ -42,7 +42,8 @@ import {{ Codec, Decoded, codecObject, codecField, codecArray, codecItem, codecN
         if !factories.insert(factory.clone()) {
             return Err(format!("conflicting generated codec name `{factory}`"));
         }
-        let schema = generator.record(name)?;
+        let mut schema = generator.record(name)?;
+        schema.insert_str(1, r#""$schema":"https://json-schema.org/draft/2020-12/schema","#);
         writeln!(
             generator.out,
             r#"

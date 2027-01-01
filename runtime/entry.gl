@@ -1,9 +1,37 @@
 // Keep main in its own archive member. Hosts with an existing main (glc)
 // call gale_start directly and never pull in this object.
+import { bytesAddress, loadByte, staticWord, loadInt, storeInt } from "std/memory"
+
 extern "C" {
+  function getenv(key: int): int
+  function unsetenv(key: int): i32
+  function fcntl(fd: i32, op: i32, arg: int, a: int, b: int, c: int, d: int, e: int, stack: int): i32
   function gale_start(argc: i32, argv: int): i32
 }
 
+// Consume the recorder endpoint before spawning any tasks. A command launched
+// by this program must not inherit either the handle or its descriptor number.
+function endpoint(): int { unsafe { return staticWord() } }
+export function gale_capture_fd(): int { unsafe { return loadInt(endpoint()) } }
+function capture(): void {
+  unsafe {
+    const key = bytesAddress("GALE_CAPTURE_FD")
+    let p = getenv(key)
+    if (p == 0) return
+    let fd = 0
+    while (loadByte(p) != 0) {
+      const digit = loadByte(p) - 48
+      if (digit < 0 || digit > 9 || fd > 214748364) return
+      fd = fd * 10 + digit
+      p++
+    }
+    unsetenv(key)
+    // F_SETFD, FD_CLOEXEC. Darwin arm64 takes the vararg on the stack.
+    if (fd >= 3 && fd <= 2147483647 && fcntl(i32(fd), 2, 1, 0, 0, 0, 0, 0, 1) == 0) storeInt(endpoint(), fd)
+  }
+}
+
 export function main(argc: i32, argv: int): i32 {
+  capture()
   unsafe { return gale_start(argc, argv) }
 }

@@ -341,6 +341,20 @@ const fake = `export function notPublic(): void {}`
             self.assertIn("refusing to overwrite", self.cli("doc", cwd=app, code=1).stderr)
             self.assertEqual(output.read_text(), existing)
 
+    def test_doc_comment_parity(self):
+        # Same fixture as check/tests/reference.rs::comments_and_type_metadata.
+        self.cli("init", "app", "--lib")
+        app = self.root / "app"
+        fixture = "const x = 1 // trailing\n/// Summary\n/** More\n * detail */\n"
+        source = app / "src/comments.gl"
+        for gap in ("", "\n"):
+            source.write_text(fixture + gap + "export const answer = 42\n")
+            self.cli("doc", cwd=app)
+            page = (app / ".gale/doc/index.html").read_text()
+            self.assertNotIn("trailing", page)
+            for word in ("Summary", "More", "detail"):
+                self.assertEqual(word in page, not gap)
+
     def test_custom_entry_and_sibling_sources(self):
         for entry in ("api.gl", "lib/custom.gl"):
             app = self.root / Path(entry).stem

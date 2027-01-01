@@ -6,11 +6,20 @@ pub struct Diagnostic {
     pub message: String,
     pub span: Span,
     pub help: Option<String>,
+    /// Earlier declaration in this source, when known.
+    pub related: Option<Span>,
+    /// Exact replacement for the primary span. Never applied implicitly.
+    pub replacement: Option<&'static str>,
 }
 
 impl Diagnostic {
     pub fn error(message: impl Into<String>, span: Span) -> Self {
-        Diagnostic { message: message.into(), span, help: None }
+        Diagnostic { message: message.into(), span, help: None, related: None, replacement: None }
+    }
+
+    pub fn with_replacement(mut self, text: &'static str) -> Self {
+        self.replacement = Some(text);
+        self
     }
 
     pub fn with_help(mut self, help: impl Into<String>) -> Self {

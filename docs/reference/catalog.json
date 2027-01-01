@@ -1,0 +1,53 @@
+{
+  "Language and data": {
+    "prelude": "Implicit names and built-in collection operations.",
+    "package": "Synthesized per importing package, not a runtime dependency.",
+    "reflect": "Compile-time structural queries, independent of serialization.",
+    "math": "Numeric operations without host I/O.",
+    "memory": "Unsafe memory access stays separate from safe conversions.",
+    "pool": "Typed handles and explicit lifetime management."
+  },
+  "Bytes and Unicode": {
+    "bytes": "Raw data may be malformed UTF-8. Keep conversion independent of validation.",
+    "utf8": "Opt in to Unicode scalar validation and byte offsets."
+  },
+  "Diagnostics and observations": {
+    "telemetry": "Opt-in scoped observations without a network exporter.",
+    "log": "Structured diagnostic events and local sinks, independent of RPC and network export."
+  },
+  "Files and paths": {
+    "io": "Console streams and throwing whole-file reads and writes.",
+    "fs": "Result-based reads, atomic replacement and filesystem metadata.",
+    "path": "Pure path operations without filesystem access."
+  },
+  "Processes and terminals": {
+    "process": "Access arguments and the current process without spawning children.",
+    "command": "Subprocesses may require tasks and a pseudo-terminal.",
+    "pty": "Host pseudo-terminal control is independent of rendering.",
+    "terminal": "Terminal presentation without subprocess management."
+  },
+  "Time and concurrency": {
+    "time": "Clocks without a task scheduler.",
+    "shared": "Shared ownership without scheduling.",
+    "task": "Concurrent work, synchronization and cancellation."
+  },
+  "Serialization": {
+    "json": "JSON syntax and document access. Retain existing imports during the codec cycle review.",
+    "codec": "Typed conversion and derivation. Do not assume format independence while JSON is required."
+  },
+  "Networking": {
+    "net": "Sockets without HTTP policy.",
+    "http": "Outgoing HTTP and host TLS dependencies.",
+    "server": "Incoming requests without a client TLS dependency.",
+    "assets": "Opt-in file serving and embedded resources."
+  },
+  "RPC": {
+    "rpc": "Contracts and handlers. The existing client still reaches the server through this module.",
+    "rpcClient": "Outgoing calls do not require the documentation renderer.",
+    "rpcDocs": "Documentation generation stays optional."
+  },
+  "Durable work": {
+    "durable": "Workflow semantics without a SQLite link requirement.",
+    "durable/adapters/sqlite": "Opt-in host SQLite dependency."
+  }
+}

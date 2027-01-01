@@ -1,0 +1,59 @@
+import { logger, child, diagnostic, wrap, emit, Field, memoryLogger, readable } from "std/log"
+import { readFile, IoError } from "std/io"
+import { route, typed, procedure, router, context, invoke, fail, ok } from "std/rpc"
+import { getString, getRaw } from "std/json"
+import { Channel, spawn } from "std/task"
+
+function load(): string throws IoError { return try readFile("/nonexistent/gale-secret-canary") }
+
+export function main(): void {
+  const events = new Channel<string>()
+  let base = logger()
+  base.sink = record => {
+    events.send(record)
+    return true
+  }
+  const log = child(base, "req-1")
+  assert(base.request == "")
+  assert(emit(log, 0, "disabled", () => panic("not lazy"), null))
+  let r = route("orders.load")
+  r.errors = [{ status: 503, code: "unavailable", message: "Unavailable" }]
+  const spec = typed<string, string>(r)
+  const endpoint = procedure(spec, (ctx, input) => {
+    const value = catch (load()) {
+      e as IoError => {
+        const cause = diagnostic("io.read", "orders.gl", 5)
+        const fields: Field[] = [{ key: "token", value: "secret-canary" }, { key: "status", value: 503 }]
+        assert(emit(log, 3, "orders.failure", () => fields, wrap(cause, "orders.load")))
+        return fail<string>({ status: 503, code: "unavailable", message: e.message })
+      }
+    }
+    return ok(value)
+  })
+  const fault = invoke(router([endpoint]), spec, context(), "").error
+  assert(fault != null && fault.message == "Unavailable")
+  const record = events.receive()
+  assert(!record.includes("secret-canary") && events.tryReceive() == null)
+  assert(getString(record, "/request") == "req-1")
+  assert(getString(record, "/diagnostic/causes/0") == "io.read")
+  assert(getString(record, "/fields/status") == "503" && getRaw(record, "/omitted") == "1")
+  const human = readable(record)
+  assert(human.includes("req-1") && human.includes("orders.load") && human.includes("io.read"))
+  assert(!human.includes("secret-canary"))
+  const memory = memoryLogger(2)
+  const done = new Channel<bool>()
+  for (const id of ["alpha", "beta"]) {
+    const scoped = child(memory.log, id)
+    spawn(() => done.send(emit(scoped, 1, "concurrent", () => [], null)))
+  }
+  assert(done.receive() && done.receive())
+  const first = memory.snapshot()
+  assert(first.events.length == 2 && first.dropped == 0)
+  const a = getString(first.events[0], "/request")
+  const b = getString(first.events[1], "/request")
+  assert((a == "alpha" && b == "beta") || (a == "beta" && b == "alpha"))
+  assert(!emit(memory.log, 1, "overflow", () => [], null))
+  assert(first.dropped == 0 && memory.snapshot().dropped == 1)
+  base.sink = record => false
+  assert(!emit(base, 1, "fail", () => [], null))
+}

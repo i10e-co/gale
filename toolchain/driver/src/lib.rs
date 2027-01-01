@@ -1,5 +1,7 @@
 //! Common build path for single files and projects.
 mod bootstrap;
+pub use gale_observations::{observations, trace};
+pub mod otel;
 use std::path::{Path, PathBuf};
 
 /// Compile a sibling Cargo target with the exact host runtime from this build.

@@ -2,8 +2,14 @@ import { fromByte } from "std/bytes"
 
 // Offsets and sizes are in bytes. A Unicode scalar need not be a whole
 // grapheme or occupy one display column.
-export type Scalar = { value: int, size: int }
+export type Scalar = {
+  // Unicode scalar value, not an encoded byte or UTF-16 code unit.
+  value: int,
+  // Number of UTF-8 bytes consumed, suitable for advancing a byte offset.
+  size: int
+}
 
+// Decode one scalar at a byte offset. Returns null for invalid offsets, malformed or truncated UTF-8.
 export function decodeAt(data: string, offset: int): Scalar | null {
   if (offset < 0 || offset >= data.length) return null
   const first = int(data.byteAt(offset))
@@ -22,6 +28,7 @@ export function decodeAt(data: string, offset: int): Scalar | null {
   return { value, size }
 }
 
+// Encode one Unicode scalar as UTF-8. Returns null for surrogates and out-of-range values.
 export function encode(value: int): string | null {
   if (value < 0 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) return null
   if (value < 128) return fromByte(value)

@@ -4,14 +4,54 @@ import { fromByte, toBytes } from "std/bytes"
 import { millis, sleepMs } from "std/time"
 import { address, bytesAddress } from "std/memory"
 
+// Shared ownership of a child and its host I/O endpoints, not a numeric file descriptor.
 export extern "C" { type Pty }
+// Configure the child environment and initial terminal dimensions before launch.
 export type PtyOptions = {
-  executable: string, args: string[], cwd: string, env: string[], clean: bool,
-  term: string, cols: int, rows: int
+  // Executable to launch, separate from its arguments.
+  executable: string,
+  // Individual arguments passed without shell interpolation.
+  args: string[],
+  // Child working directory, empty to inherit.
+  cwd: string,
+  // Additional child environment assignments.
+  env: string[],
+  // Discard the inherited environment before applying assignments.
+  clean: bool,
+  // Terminal type advertised to the child via TERM.
+  term: string,
+  // Initial terminal width in cells.
+  cols: int,
+  // Initial terminal height in rows.
+  rows: int
 }
-export type PtySize = { cols: int, rows: int }
-export type PtyExit = { code: int | null, signal: int | null }
-export type PtyError = { operation: string, kind: string, message: string, errno: int, written: int }
+// Window geometry reported by the host terminal.
+export type PtySize = {
+  // Width in terminal cells, not pixels.
+  cols: int,
+  // Number of character rows.
+  rows: int
+}
+// Termination status with exactly one of code or signal populated.
+export type PtyExit = {
+  // Normal process exit code, null after signal termination.
+  code: int | null,
+  // Terminating signal number, null for a normal exit.
+  signal: int | null
+}
+// Operation failure with a category and the progress of an interrupted write.
+export type PtyError = {
+  // Action that failed, such as read, write or wait.
+  operation: string,
+  // Category for recovery decisions rather than parsing the message.
+  kind: string,
+  // Description for humans; may contain host-specific details.
+  message: string,
+  // Underlying host error number when available, otherwise zero.
+  errno: int,
+  // Bytes transferred before failure; resending them may duplicate input.
+  written: int
+}
 
 extern "C" {
   function gale_pty_start(args: string[], cwd: string, changes: string[], clean: int, size: int): Pty
@@ -25,6 +65,7 @@ extern "C" {
   function gale_str_new(data: int, length: int): string
 }
 
+// Use an 80 by 24 xterm-256color terminal and inherit the environment and working directory.
 export function ptyOptions(executable: string, args: string[]): PtyOptions {
   return { executable, args, cwd: "", env: [], clean: false, term: "xterm-256color", cols: 80, rows: 24 }
 }
@@ -55,6 +96,7 @@ function timeout(ms: int): void throws PtyError {
   if (ms < 0 || ms > 2147483647) throw invalid("timeout", "expected 0..2147483647 milliseconds")
 }
 
+// Start a child on a new pseudoterminal or throw a structured launch error.
 export function spawnPty(options: PtyOptions): Pty throws PtyError {
   const size = try dimensions(options.cols, options.rows)
   return try start(options, size)
@@ -65,6 +107,7 @@ export function spawnDuplex(executable: string, args: string[], cwd: string, env
   return try start({ executable, args, cwd, env, clean, term: "", cols: 0, rows: 0 }, 0)
 }
 
+// Close the input half of a duplex child, keeping its output stream readable.
 export function finishInput(p: Pty): void throws PtyError {
   try command(p, "closeInput", 5, 0)
 }
@@ -124,7 +167,9 @@ function send(p: Pty, op: int, sig: int): void throws PtyError {
 }
 
 impl Pty {
+  // Return the operating system ID of the spawned process.
   function pid(self): int { unsafe { return gale_pty_pid(self) } }
+  // Force-close the shared child resources. Prefer closeGracefully when output matters.
   function close(self): void { unsafe { gale_pty_close(self) } }
   // Allow an orderly shutdown before force-closing. Keep a reader active
   // during the grace period if output matters. A timeout is not an error.
@@ -140,17 +185,24 @@ impl Pty {
     self.close()
     return try self.wait()
   }
+  // Query the current terminal dimensions from the host.
   function size(self): PtySize throws PtyError {
     const size = try command(self, "size", 0, 0)
     return { cols: size / 65536, rows: size % 65536 }
   }
+  // Set the window width and height in character cells, not pixels.
   function resize(self, cols: int, rows: int): void throws PtyError {
     try command(self, "resize", 1, try dimensions(cols, rows))
   }
+  // Send a signal directly to the child process.
   function signal(self, sig: int): void throws PtyError { try send(self, 2, sig) }
+  // Signal the child process group, not just the original process.
   function signalGroup(self, sig: int): void throws PtyError { try send(self, 3, sig) }
+  // Signal the terminal foreground group, which can change during job control.
   function signalForeground(self, sig: int): void throws PtyError { try send(self, 4, sig) }
+  // Write the Ctrl-C byte. Its effect depends on the terminal line discipline.
   function interrupt(self): void throws PtyError { try self.writeAll(fromByte(3)) }
+  // Check exit status once, returning null until the child terminates.
   function poll(self): PtyExit | null throws PtyError {
     let raw = 0
     unsafe { raw = gale_pty_status(self) }
@@ -160,9 +212,11 @@ impl Pty {
     if (sig == 0) return { code: ((raw - 1) & 65280) / 256, signal: null }
     return { code: null, signal: sig }
   }
+  // Wait indefinitely for exit; drain pending output separately to avoid blocking the child.
   function wait(self): PtyExit throws PtyError {
     return try self.waitCancellable(0, cancellationToken())
   }
+  // Poll until exit, cancellation or timeout. Zero disables the deadline, not cancellation.
   function waitCancellable(self, timeoutMs: int, stop: CancellationToken): PtyExit throws PtyError {
     try timeout(timeoutMs)
     const end = millis() + timeoutMs
@@ -175,9 +229,11 @@ impl Pty {
       sleepMs(timeoutMs > 0 && left < 10 ? left : 10)
     }
   }
+  // Read up to limit bytes, returning null at EOF. A chunk can split a UTF-8 sequence.
   function read(self, limit: int): string | null throws PtyError {
     return try self.readCancellable(limit, 0, cancellationToken())
   }
+  // Read 1 to 1048576 bytes at most. Cancellation and timeout throw rather than returning EOF.
   function readCancellable(self, limit: int, timeoutMs: int, stop: CancellationToken): string | null throws PtyError {
     try timeout(timeoutMs)
     if (limit < 1 || limit > 1048576) throw invalid("read", "expected 1..1048576 bytes")
@@ -194,19 +250,24 @@ impl Pty {
       return data
     }
   }
+  // Read a chunk as unsigned bytes, or null when the output stream ends.
   function readBytes(self, limit: int): u8[] | null throws PtyError {
     return try self.readBytesCancellable(limit, 0, cancellationToken())
   }
+  // Perform a cancellable bounded read and copy the result into a byte array.
   function readBytesCancellable(self, limit: int, timeoutMs: int, stop: CancellationToken): u8[] | null throws PtyError {
     const data = try self.readCancellable(limit, timeoutMs, stop)
     return data == null ? null : toBytes(data)
   }
+  // Attempt a partial write, returning the number of bytes actually accepted.
   function write(self, data: string): int throws PtyError {
     return try self.writeCancellable(data, 0, cancellationToken())
   }
+  // Write a prefix of the byte array and report its length. The caller owns any remainder.
   function writeBytes(self, data: u8[]): int throws PtyError {
     return try self.writeBytesCancellable(data, 0, cancellationToken())
   }
+  // Attempt up to 65536 bytes in one write with a timeout and a cooperative stop token.
   function writeBytesCancellable(self, data: u8[], timeoutMs: int, stop: CancellationToken): int throws PtyError {
     try timeout(timeoutMs)
     if (data.length == 0) return 0
@@ -216,13 +277,16 @@ impl Pty {
       return n
     }
   }
+  // Write a prefix of the string as raw bytes. Use the returned byte count to advance.
   function writeCancellable(self, data: string, timeoutMs: int, stop: CancellationToken): int throws PtyError {
     try timeout(timeoutMs)
     return try writePart(self, data, 0, timeoutMs, stop)
   }
+  // Loop over partial writes until all bytes have been accepted or an error occurs.
   function writeAll(self, data: string): void throws PtyError {
     try self.writeAllCancellable(data, 0, cancellationToken())
   }
+  // Apply one deadline across all partial writes and retain progress in the error on failure.
   function writeAllCancellable(self, data: string, timeoutMs: int, stop: CancellationToken): void throws PtyError {
     try timeout(timeoutMs)
     const end = millis() + timeoutMs

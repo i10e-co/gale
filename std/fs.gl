@@ -29,10 +29,12 @@ export function cwd(): string {
   unsafe { return gale_fs_cwd() }
 }
 
+// Change the process working directory for all threads. Return an empty string on success.
 export function chdir(path: string): string {
   unsafe { return gale_fs_chdir(path) }
 }
 
+// Request a random identifier from the host, returning an empty string on failure.
 export function randomUUID(): string {
   unsafe { return gale_fs_uuid() }
 }
@@ -58,7 +60,15 @@ export function lockFile(path: string): string {
   unsafe { return gale_fs_lock(path) }
 }
 
-export type FileRead = { data: string, missing: bool, error: string }
+// Distinguish an absent path from an empty file and a failed read.
+export type FileRead = {
+  // File contents on success; may include zero bytes.
+  data: string,
+  // True when the path was absent, not when the file was empty.
+  missing: bool,
+  // Host diagnostic for a read failure other than absence; empty otherwise.
+  error: string
+}
 
 function decodeRead(raw: string): FileRead {
   if (raw == "") return { data: "", missing: true, error: "" }
@@ -67,12 +77,22 @@ function decodeRead(raw: string): FileRead {
   return { data: payload, missing: false, error: "" }
 }
 
+// Read the whole file with absence reported separately from other errors.
 export function readOptional(path: string): FileRead {
   unsafe { return decodeRead(gale_fs_read(path)) }
 }
 
-export type DirectoryRead = { names: string[], missing: bool, error: string }
+// A directory listing with distinct missing and error outcomes.
+export type DirectoryRead = {
+  // Child names rather than joined paths. Empty on failure or absence.
+  names: string[],
+  // True for an absent path, not an empty directory.
+  missing: bool,
+  // Empty unless listing failed for a reason other than absence.
+  error: string
+}
 
+// List immediate children without recursing. Check missing and error before using names.
 export function readDir(path: string): DirectoryRead {
   let raw = ""
   unsafe { raw = gale_fs_list(path) }

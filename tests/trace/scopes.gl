@@ -1,0 +1,46 @@
+import { begin, childSpan, finish, measure, memoryRoot, parseParent, resume, spawnSpan, spanLogger, traceparent, observe, stopReason } from "std/telemetry"
+import { memoryLogger, emit, child, diagnostic } from "std/log"
+import { env } from "std/process"
+import { Channel, spawn } from "std/task"
+
+export function main(): void {
+  assert(env("GALE_CAPTURE_FD") == null)
+  const memory = memoryLogger(4)
+  const root = memoryRoot("service", "root", memory)
+  const quiet = childSpan(root, "test")
+  let disabled = quiet
+  disabled.context.sampled = false
+  assert(finish(disabled, diagnostic("skip.failure", "", 0)))
+  assert(emit(spanLogger(disabled), 3, "disabled", () => panic("not lazy"), null))
+  assert(memory.snapshot().events.length == 0)
+  const done = new Channel<bool>()
+  spawnSpan(root, "work", task => {
+    assert(task.context.trace == root.context.trace && task.parent == root.context.span)
+    assert(emit(child(spanLogger(task), "request-1"), 1, "start", () => [], null))
+    return null
+  }, ok => done.send(ok))
+  assert(done.receive())
+  assert(memory.snapshot().events.length == 2 && memory.snapshot().events[0].includes("request-1"))
+  const stopped = stopReason(true, false, 0)
+  assert(stopped != null && stopped.code == "work.cancelled")
+  const result = observe(root, "db.read", () => 17, value => stopReason(false, true, 0), ok => done.send(ok))
+  assert(result == 17 && done.receive() && memory.snapshot().events[3].includes("work.disconnected"))
+  const remote = parseParent("00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01")
+  assert(finish(begin("partial", "remote", remote), null))
+  const unsampled = parseParent("00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-00")
+  assert(finish(begin("quiet", "skip", unsampled), null))
+  const work = resume("durable", "retry", traceparent(root.context))
+  assert(work.parent == "" && work.link == traceparent(root.context))
+  assert(measure(work, "histogram", "duration", 7))
+  assert(measure(work, "gauge", "pending", 1))
+  assert(finish(work, diagnostic("work.timeout", "", 0)))
+  for (const request of ["alpha", "beta"]) {
+    spawn(() => {
+      const scope = begin("storage", request, null)
+      const log = child(spanLogger(scope), request)
+      const accepted = emit(log, 1, "connection", () => [{ key: "body", value: "secret-canary" }], null)
+      done.send(accepted && finish(scope, null))
+    })
+  }
+  assert(done.receive() && done.receive())
+}
