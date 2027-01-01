@@ -33,34 +33,8 @@
     reader.inert = $("#pager").inert = open;
     if (open) chapters.querySelector("[aria-current]").focus();
   }
-  // Keep bookmarks from the numbered handbook useful after regrouping topics.
-  const previous = {
-    "first-program": "getting-started--hello-world",
-    "getting-started--install-gale": "getting-started--installation",
-    "commandline-arguments": "process",
-    "values-variables-and-types": "variables",
-    "expressions-and-control-flow": "control-flow",
-    "ownership-and-inout": "functions--copies",
-    "your-own-types": "types",
-    "unions-and-match": "control-flow--unions",
-    "absent-values-null": "null",
-    errors: "errors-and-logging",
-    "generics-and-interfaces": "generics",
-    closures: "functions--firstclass-functions",
-    collections: "built-in-data-types--arrays",
-    "modules-and-programs": "modules",
-    "pools-and-handles": "pool",
-    tasks: "task",
-    "safety-at-run-time": "runtime-safety",
-    "standard-library-recipes": "library-guide",
-  };
   function route(focus = true) {
-    const hash = location.hash.slice(1);
-    const [oldPage, section] = hash.split("--");
-    const fallback = previous[hash] || previous[oldPage];
-    const target = document.getElementById(hash) ||
-      (fallback && section && document.getElementById(fallback.split("--")[0] + "--" + section)) ||
-      (fallback && document.getElementById(fallback));
+    const target = document.getElementById(location.hash.slice(1));
     const page = target?.closest("article") || pages[0];
     showMenu(false);
     for (const p of pages) p.hidden = p !== page;

@@ -237,7 +237,7 @@ def fragment(text):
     return re.sub(r"[^a-z0-9 -]", "", text.lower()).replace(" ", "-")
 
 
-def add_libraries(pages, inline, source_dir):
+def add_libraries(pages, inline):
     """Attach the standard library reference to its tutorials, one page per module."""
     titles = {
         "The prelude": "Prelude",
@@ -252,10 +252,10 @@ def add_libraries(pages, inline, source_dir):
         "rpcDocs": "RPC Docs",
         "durable/adapters/sqlite": "SQLite Adapter",
     }
-    tables = json.loads((source_dir / "reference/handbook.json").read_text())
+    tables = json.loads((HERE / "reference/handbook.json").read_text())
     tutorials = {p["name"]: p for p in pages if p["part"] == "Standard Libraries"}
     extra = []
-    for section in (source_dir / "std.md").read_text().split("\n## ")[1:]:
+    for section in (HERE / "std.md").read_text().split("\n## ")[1:]:
         module, text = section.split("\n", 1)
         key = module.removeprefix("std/")
         title = titles.get(key, key.capitalize())
@@ -278,7 +278,7 @@ def add_libraries(pages, inline, source_dir):
     pages[end:end] = sorted(extra, key=lambda page: page["name"])
 
 
-def parse(md: str, inline: Inline, source_dir=HERE):
+def parse(md: str, inline: Inline):
     pages = []
     part = None
     in_code = False
@@ -292,19 +292,10 @@ def parse(md: str, inline: Inline, source_dir=HERE):
         elif pages:
             pages[-1]["lines"].append(line)
 
-    # Older verified releases use numbered chapters and link out to their own reference.
-    numbered = md.startswith("# Part 1.")
-    if not numbered:
-        add_libraries(pages, inline, source_dir)
+    add_libraries(pages, inline)
     # Resolve links before rendering so the offline copy also supports forward links.
     for page in pages:
-        if numbered:
-            number, page["name"] = page["name"].split(". ", 1)
-            page["part"] = re.sub(r"^Part \d+\. ", "", page["part"])
-            key = slug(page["name"])
-            inline.chapter_links[f"#{number}-{fragment(page['name'])}"] = "#" + key
-        else:
-            key = fragment(page["name"])
+        key = fragment(page["name"])
         page["id"] = key
         inline.chapter_links["#" + key] = "#" + key
         for line in page["lines"]:
@@ -358,14 +349,14 @@ def installation(version, command, inline, hosted):
 </div>'''
 
 
-def build(body_only: bool, install_command=None, repo="", release_tag=None, source_path=HERE / "handbook.md") -> str:
+def build(body_only: bool, install_command=None, repo="", release_tag=None) -> str:
     version = gale_version(release_tag)
     command = install_command or install_for(version, repo or REPO)
-    md = source_path.read_text()
+    md = (HERE / "handbook.md").read_text()
     md = re.sub(r"<!-- gale-install -->.*?<!-- /gale-install -->", "INSTALL_PANEL", md, flags=re.S)
     md = md.replace("glc X.Y.Z", f"glc {version}", 1)
     inline = Inline(plain_doc_links=body_only or bool(install_command), repo=repo)
-    pages = parse(md, inline, source_path.parent)
+    pages = parse(md, inline)
     panel = installation(version, command, inline, bool(repo))
     pages[0]["html"] = pages[0]["html"].replace("<p>INSTALL_PANEL</p>", panel)
     menu, articles, outlines, pagers = [], [], [], []
@@ -447,7 +438,6 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--body", type=Path)
     mode.add_argument("--pages", metavar="OWNER/REPO")
-    mode.add_argument("--release-docs", type=Path, help="render verified release Markdown for the hosted docs")
     parser.add_argument("--release-tag", help="latest published GitHub release, e.g. v0.1.0")
     args = parser.parse_args()
     out = args.body or HERE / "handbook.html"
@@ -459,17 +449,7 @@ def main():
         out = HERE.parent / "target/site/docs/index.html"
         out.parent.mkdir(exist_ok=True, parents=True)
         (out.parent.parent / "llms.txt").write_text(agent_guide(gale_version(args.release_tag), repo))
-    if args.release_docs:
-        if not args.release_tag:
-            parser.error("--release-docs requires --release-tag")
-        page = build(False, repo=REPO, release_tag=args.release_tag, source_path=args.release_docs)
-        out = HERE.parent / "target/site/docs" / ("v" + gale_version(args.release_tag)) / "index.html"
-        out.parent.mkdir(exist_ok=True, parents=True)
-        page = page.replace('href="../brand/', 'href="../../brand/').replace(
-            'href="../llms.txt"', 'href="../../llms.txt"'
-        )
-    else:
-        page = build(bool(args.body), repo=repo, release_tag=args.release_tag)
+    page = build(bool(args.body), repo=repo, release_tag=args.release_tag)
     out.write_text(page)
     print(f"wrote {out}")
 

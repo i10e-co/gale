@@ -12,11 +12,11 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def verify_bundle(root, revision, version=None):
+def verify_bundle(root, revision):
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("expected full revision")
     manifest = json.loads((root / "bundle.json").read_bytes())
-    if manifest["revision"] != revision or (version and manifest["compilerVersion"] != version):
+    if manifest["revision"] != revision:
         raise ValueError("reference revision or compiler mismatch")
     if root.is_symlink() or any(p.is_symlink() for p in root.rglob("*")):
         raise ValueError("symlinks in bundle")
@@ -33,68 +33,27 @@ def verify_bundle(root, revision, version=None):
     return manifest
 
 
-def assemble(site, development, revision, tag, stable=None, stable_revision=None):
+def assemble(site, reference, revision, tag):
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
-        raise ValueError("expected pinned stable tag")
-    main = verify_bundle(development, revision)
-    if not re.fullmatch(r"[a-z0-9_-]+", main["target"]):
-        raise ValueError("invalid target")
+        raise ValueError("expected pinned installer tag")
+    verify_bundle(reference, revision)
     docs = site / "docs"
-    versioned = docs / tag
-    if (
-        (site / "handbook").exists()
-        or set(docs.iterdir()) != {docs / "index.html", versioned}
-        or set(versioned.iterdir()) != {versioned / "index.html"}
-    ):
+    page = docs / "index.html"
+    if (site / "handbook").exists() or set(docs.iterdir()) != {page} or (reference / "index.html").exists():
         raise ValueError("refusing to mix bundles in an existing tree")
-    if not (site / "install.sh").is_file() or f"/releases/download/{tag}" not in (site / "install.sh").read_text():
+    content = page.read_text()
+    if (
+        f"/releases/download/{tag}/install.sh" not in content
+        or f"/releases/download/{tag}" not in (site / "install.sh").read_text()
+    ):
         raise ValueError("wrong installer")
-    if stable is None:
-        if tag != "v0.1.5" or stable_revision is not None:
-            raise ValueError("no verified stable reference for this release")
-        availability = "This release predates the generated API reference."
-    else:
-        if not stable_revision or stable.resolve() == development.resolve():
-            raise ValueError("a separate pinned stable build is required")
-        verify_bundle(stable, stable_revision, tag[1:])
-        availability = '<a href="std/">Standard library reference</a>'
-        shutil.copytree(stable, versioned, dirs_exist_ok=True)
-    shutil.copytree(development, docs / "next")
-    current_links = f'<p><a href="next/std/">API reference</a> · <a href="{tag}/">Stable {tag}</a></p>'
-    stable_links = f'<p>Stable {tag} · {availability} <a href="../">Current docs</a></p>'
-    for root, links in ((docs, current_links), (versioned, stable_links)):
-        page = (root / "index.html").read_text()
-        if f"/releases/download/{tag}/install.sh" not in page:
-            raise ValueError("installer does not match stable release")
-        if '<main id="reader"' not in page or "<article " not in page:
-            raise ValueError("unexpected handbook layout")
-        page = re.sub(r"(<article [^>]*>)", lambda m: m[1] + links, page, count=1)
-        (root / "index.html").write_text(page)
-    # Navigation is host-specific, not part of the immutable API. Keep each
-    # bundle byte-identical; expose only targets actually built for a version.
-    selector = docs / "versions"
-    selector.mkdir()
-    links = [f'<a href="../next/std/">Development · {main["target"]}</a>']
-    if stable is not None:
-        stable_target = verify_bundle(stable, stable_revision, tag[1:])["target"]
-        if not re.fullmatch(r"[a-z0-9_-]+", stable_target):
-            raise ValueError("invalid target")
-        links.insert(0, f'<a href="../{tag}/std/">{tag} · {stable_target}</a>')
-    else:
-        links.insert(0, f'<a href="../{tag}/">{tag} · docs only</a>')
-    (selector / "index.html").write_text(
-        '<!doctype html><meta charset="utf-8"><title>Gale versions</title><h1>Version and target</h1>'
-        + "<p>".join(links)
-    )
+    anchor = '<div class="group">Standard Libraries</div>'
+    if anchor not in content:
+        raise ValueError("missing standard library navigation")
+    shutil.copytree(reference, docs, dirs_exist_ok=True)
+    page.write_text(content.replace(anchor, anchor + '<a href="std/">API Reference</a>', 1))
     home = site / "index.html"
-    if home.is_file():
-        destination = "./docs/next/std/"
-        home.write_text(home.read_text().replace('href="./docs/#library-guide"', f'href="{destination}"'))
-    targets = {
-        "stable": {"tag": tag, "revision": stable_revision, "reference": stable is not None},
-        "next": {"revision": revision, "target": main["target"], "snapshotId": main["snapshotId"]},
-    }
-    (docs / "versions.json").write_text(json.dumps(targets, sort_keys=True))
+    home.write_text(home.read_text().replace('href="./docs/#library-guide"', 'href="./docs/std/"'))
     files = {p.relative_to(site).as_posix(): digest(p) for p in site.rglob("*") if p.is_file()}
     (site / "site-manifest.json").write_text(json.dumps({"revision": revision, "files": files}, sort_keys=True))
     print(digest(site / "site-manifest.json"))
@@ -103,11 +62,9 @@ def assemble(site, development, revision, tag, stable=None, stable_revision=None
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--site", type=Path, required=True)
-    parser.add_argument("--development", type=Path, required=True)
+    parser.add_argument("--reference", type=Path, required=True)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--tag", required=True)
-    parser.add_argument("--stable", type=Path)
-    parser.add_argument("--stable-revision")
     assemble(**vars(parser.parse_args()))
 
 

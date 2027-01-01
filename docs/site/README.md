@@ -16,7 +16,7 @@ tools/prepare-website.sh
 python3 -m http.server 8000 --bind 127.0.0.1 --directory target/site
 ```
 
-`tools/prepare-website.sh` verifies the installer and release Markdown against their pinned digests. Update the tag and both digests together. `/docs/` renders the current lessons with module pages from `docs/std.md`. The pinned lessons live only at `/docs/vX.Y.Z/`. The original release download is unchanged. `brand/web/` supplies the fonts, logos and palette.
+`tools/prepare-website.sh` verifies the installer against its pinned digest. Update the installer tag and digest together. `/docs/` renders the current lessons with module pages from `docs/std.md`. Pages adds the matching API at `/docs/std/`. `brand/web/` supplies the fonts, logos and palette.
 
 The release tag sets the displayed version, the manual command, the agent prompt and `/llms.txt` (generated from [the template](llms.txt)). The prompt uses the public URL so it can be pasted into an agent outside the local preview. Offline builds use the CLI manifest version. Distribution builds can provide their own installer command.
 

@@ -3,7 +3,7 @@
 Run `cargo build --release --locked -p glc --bins`. No Gale installation or daemon is required. Set `GALE_REVISION` to the full source commit at build time **only for a clean checkout**. Unpinned builds omit source hyperlinks. Build a new directory, not the live site:
 
 ```sh
-python3 docs/build-reference.py --test --out target/reference/docs/next
+python3 docs/build-reference.py --test --out target/reference/docs
 python3 tests/test_reference.py
 ```
 
@@ -66,13 +66,13 @@ Before: client → rpc → server → net; after: client → core → codec and 
 
 `glc doc --test` runs only the installed examples, each in a temporary directory with a bounded build and execution time. `glc doc --serve` opens an authenticated loopback preview of that compiler's embedded data. Neither action is available through read-only `glc api`. An exact miss may supply up to eight `details.candidates` but never silently selects one. Search falls back to nearby ASCII names only when no textual results match.
 
-`docs/assemble-reference.py` accepts an unpublished staging tree, never a live directory. It checks bundle file digests and matches the embedded compiler revision to the checkout. The current topic-based documentation lives at `/docs/`. The pinned v0.1.5 lessons live at `/docs/v0.1.5/` and explicitly label the missing API. A new tag without a separately built, revision-pinned stable reference fails closed. The Pages job retains a complete site artifact for 30 days and checks main again under the deployment lock. To verify an artifact, compare the SHA-256 of `site-manifest.json` with the digest in its trusted artifact name and compare each relative file against the manifest before using it. Rollback must be an explicitly reviewed deployment of a previous verified artifact, never a rebuild of moving main.
+`docs/assemble-reference.py` accepts an unpublished staging tree, never a live directory. It checks bundle file digests and matches the embedded compiler revision to the checkout. The beta site serves a single current guide at `/docs/` and its matching reference at `/docs/std/`. The Pages job retains a complete site artifact for 30 days and checks main again under the deployment lock. To verify an artifact, compare the SHA-256 of `site-manifest.json` with the digest in its trusted artifact name and compare each relative file against the manifest before using it. Rollback must be an explicitly reviewed deployment of a previous verified artifact, never a rebuild of moving main.
 
 ### Contract and release checks
 
 `operations.json` is generated from the installed compiler's `capabilities`. Each operation has `params`, a `response` JSON Schema, possible errors and a risk. Only read operations run on stdin. Explicit CLI actions (tests, loopback preview, starting/stopping captures and writing exports) are advertised for discovery, not as grants: even a request containing `allowExecution` gets `unauthorized`. Observation errors additionally include `capture_failed` and `already_exists`. `glc check FILE --format json` supplies primary and related byte ranges and suggested edits when known. It never applies them. `diagnostics.explain` takes a stable `code`; unknown private codes are not guessed.
 
-`validation` is a runnable fixture alongside `files` and `scalars`. `tests/reference_drift.py` builds two independent Gust compilers, changes CSS, renames an export, checks that the old example fails and verifies the repaired CLI, editor and hosted data. `tests/install.sh` exercises exact lookup, search, examples, diagnostics and a scoped capture from the offline distribution. Source links use build-time revision pins. The target selector lists available builds only; no cross-target inference is made.
+`validation` is a runnable fixture alongside `files` and `scalars`. `tests/reference_drift.py` builds two independent Gust compilers, changes CSS, renames an export, checks that the old example fails and verifies the repaired CLI, editor and hosted data. `tests/install.sh` exercises exact lookup, search, examples, diagnostics and a scoped capture from the offline distribution. Source links use build-time revision pins. The reference reports its build target; no cross-target inference is made.
 
 Public and mirror deployments must consume the **same** `verified-site-REVISION-DIGEST` artifact. Run `python3 docs/verify-site.py STAGING REVISION DIGEST` before switching either host. Use revision and digest from the trusted successful run, not from the download. For rollback select the retained previous successful run explicitly, verify it again and promote without rerendering. Do not bypass the normal main-head guard to publish a stale build. Repository administrators control required checks, environment approvals and private mirror credentials.
 

@@ -205,10 +205,6 @@ def render(snapshot, out, capabilities=None):
     if capabilities:
         (out / "operations.json").write_text(json.dumps({**meta, **capabilities}, sort_keys=True))
         index += ' · <a href="../operations.json">Tool schemas</a>'
-    # Resolve the selector at either /docs/std or /docs/{version}/std.
-    # Standalone bundles have no versions sibling and no fabricated target.
-    index += """<script>if(location.pathname.endsWith('/std/') && /\\/docs\\/(next\\/|v[0-9.]+\\/)?std\\/$/.test(location.pathname)){
-const a=document.createElement('a');a.href=location.pathname.endsWith('/docs/std/')?'../versions/':'../../versions/';a.textContent='Versions and targets';document.currentScript.before(' · ',a)}</script>"""
     provenance = (
         f"Gale {meta['compilerVersion']} · {meta['target']} · {revision or 'local'} · snapshot {meta['snapshotId']}"
     )
