@@ -1,5 +1,6 @@
 import { PtyError, ptyOptions, spawnPty } from "std/terminal"
 import { cancellationToken } from "std/task"
+import { decode } from "std/text"
 import { env } from "std/process"
 import { address, addressOf } from "std/memory"
 
@@ -35,7 +36,8 @@ export function main(): void throws PtyError {
     }
     assert(catch (missing()) { e => e.errno == 2 })
     const p = try spawnPty(ptyOptions("/bin/sh", ["-c", "test ! -e /dev/fd/$1 && printf ok", "sh", fd]))
-    assert((try p.readCancellable(2, 2000, cancellationToken())) == "ok")
+    const data = try p.readCancellable(2, 2000, cancellationToken())
+    assert(data != null && decode(data) == "ok")
     assert((try p.waitCancellable(2000, cancellationToken())).code == 0)
     p.close()
     assert(count() == n)
